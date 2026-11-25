@@ -1,11 +1,14 @@
 /** Strict TypeScript WebSocket event contracts matching schemas/ws-events.schema.json. */
 
 import type {
+  ApprovalType,
   BlockId,
   CircuitState,
   Contour,
   CostTier,
   ExecutionMode,
+  ObsidianRefItem,
+  ObsidianSyncStatus,
   ProxyPolicy,
   QuotaMode,
 } from "./api";
@@ -60,6 +63,8 @@ export interface ChatReceiptPayload {
   egress_country?: string | null;
   activated_skills?: string[];
   obsidian_chunks_count?: number;
+  obsidian_refs?: ObsidianRefItem[];
+  attached_files?: string[];
   estimated_cost_usd?: number;
   estimated_cost_rub?: number;
   decision_reason: string;
@@ -97,6 +102,28 @@ export interface CircuitChangedPayload {
   reason?: string;
 }
 
+export interface ObsidianIndexProgressPayload {
+  sync_status: ObsidianSyncStatus;
+  indexed_notes: number;
+  total_notes: number;
+  last_note_path?: string | null;
+}
+
+export interface ApprovalRequestedPayload {
+  approval_id: string;
+  approval_type: ApprovalType;
+  title: string;
+  description: string;
+  payload?: Record<string, unknown>;
+  expires_at?: string | null;
+}
+
+export interface ApprovalResolvedPayload {
+  approval_id: string;
+  status: "APPROVED" | "REJECTED" | "EXPIRED";
+  decision_note?: string | null;
+}
+
 export interface SystemErrorPayload {
   error_code: string;
   message: string;
@@ -118,6 +145,9 @@ export type WsEventEnvelope =
   | WsEnvelopeBase<"chat.completed", ChatCompletedPayload>
   | WsEnvelopeBase<"quota.updated", QuotaUpdatedPayload>
   | WsEnvelopeBase<"circuit.changed", CircuitChangedPayload>
+  | WsEnvelopeBase<"obsidian.index_progress", ObsidianIndexProgressPayload>
+  | WsEnvelopeBase<"approval.requested", ApprovalRequestedPayload>
+  | WsEnvelopeBase<"approval.resolved", ApprovalResolvedPayload>
   | WsEnvelopeBase<"system.error", SystemErrorPayload>
   | WsEnvelopeBase<
       Exclude<
@@ -127,6 +157,9 @@ export type WsEventEnvelope =
         | "chat.completed"
         | "quota.updated"
         | "circuit.changed"
+        | "obsidian.index_progress"
+        | "approval.requested"
+        | "approval.resolved"
         | "system.error"
       >,
       Record<string, unknown>

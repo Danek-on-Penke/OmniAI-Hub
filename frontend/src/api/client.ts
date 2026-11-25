@@ -1,6 +1,9 @@
 /** Typed REST gateway client with Vite dev-session bootstrapping and manual token fallback. */
 
 import type {
+  ApprovalRequestItem,
+  ApprovalResolveRequest,
+  ApprovalStatus,
   ChatCompletionAcceptedResponse,
   ChatPromptRequest,
   ConversationDetail,
@@ -12,11 +15,34 @@ import type {
   GeoCheckResult,
   HealthResponse,
   LlmOpsAnalytics,
+  LocalMcpServerInfo,
+  McpServerCreateRequest,
+  McpServerStatus,
+  McpToolCallRequest,
+  McpToolCallResult,
+  McpToolInfo,
+  ObsidianConfigRequest,
+  ObsidianNoteDetail,
+  ObsidianNoteSummary,
+  ObsidianReindexResponse,
+  ObsidianSearchRequest,
+  ObsidianSearchResponse,
+  ObsidianStatus,
   PingResult,
+  Project,
+  ProjectAgentsMdResponse,
+  ProjectCreateRequest,
+  ProjectFileContentResponse,
+  ProjectFileEntry,
   ProviderStatus,
   ProxyProfileStatus,
   QuotaBucketStatus,
   QuotaCalibrateRequest,
+  SkillCreateRequest,
+  SkillDetail,
+  SkillHeader,
+  SkillReferenceResponse,
+  SkillTemplateResponse,
   StopGenerationResponse,
 } from "../types/api";
 
@@ -308,5 +334,208 @@ export class HubApiClient {
 
   getLlmOpsAnalytics(): Promise<LlmOpsAnalytics> {
     return this.request<LlmOpsAnalytics>("/analytics/llmops");
+  }
+
+  // Projects
+  listProjects(): Promise<Project[]> {
+    return this.request<Project[]>("/projects");
+  }
+
+  createProject(body: ProjectCreateRequest): Promise<Project> {
+    return this.request<Project>("/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  activateProject(projectId: string): Promise<Project> {
+    return this.request<Project>(
+      `/projects/${encodeURIComponent(projectId)}/activate`,
+      { method: "POST" },
+    );
+  }
+
+  getProjectAgentsMd(projectId: string): Promise<ProjectAgentsMdResponse> {
+    return this.request<ProjectAgentsMdResponse>(
+      `/projects/${encodeURIComponent(projectId)}/agents-md`,
+    );
+  }
+
+  listProjectFiles(
+    projectId: string,
+    q?: string,
+    limit = 50,
+  ): Promise<ProjectFileEntry[]> {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set("q", q.trim());
+    params.set("limit", String(limit));
+    return this.request<ProjectFileEntry[]>(
+      `/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
+    );
+  }
+
+  readProjectFile(
+    projectId: string,
+    relPath: string,
+  ): Promise<ProjectFileContentResponse> {
+    const params = new URLSearchParams({ path: relPath });
+    return this.request<ProjectFileContentResponse>(
+      `/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`,
+    );
+  }
+
+  // Obsidian Memory
+  getObsidianStatus(): Promise<ObsidianStatus> {
+    return this.request<ObsidianStatus>("/memory/obsidian/status");
+  }
+
+  updateObsidianConfig(body: ObsidianConfigRequest): Promise<ObsidianStatus> {
+    return this.request<ObsidianStatus>("/memory/obsidian/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  reindexObsidian(full = false): Promise<ObsidianReindexResponse> {
+    return this.request<ObsidianReindexResponse>("/memory/obsidian/reindex", {
+      method: "POST",
+      body: JSON.stringify({ full }),
+    });
+  }
+
+  searchObsidian(body: ObsidianSearchRequest): Promise<ObsidianSearchResponse> {
+    return this.request<ObsidianSearchResponse>("/memory/obsidian/search", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  listObsidianNotes(q?: string, limit = 30): Promise<ObsidianNoteSummary[]> {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set("q", q.trim());
+    params.set("limit", String(limit));
+    return this.request<ObsidianNoteSummary[]>(
+      `/memory/obsidian/notes?${params.toString()}`,
+    );
+  }
+
+  readObsidianNote(
+    relPath: string,
+    section?: string,
+  ): Promise<ObsidianNoteDetail> {
+    const params = new URLSearchParams({ rel_path: relPath });
+    if (section && section.trim()) params.set("section", section.trim());
+    return this.request<ObsidianNoteDetail>(
+      `/memory/obsidian/note?${params.toString()}`,
+    );
+  }
+
+  // Skills
+  listSkills(): Promise<SkillHeader[]> {
+    return this.request<SkillHeader[]>("/skills");
+  }
+
+  getSkillTemplate(): Promise<SkillTemplateResponse> {
+    return this.request<SkillTemplateResponse>("/skills/template");
+  }
+
+  createSkill(body: SkillCreateRequest): Promise<SkillDetail> {
+    return this.request<SkillDetail>("/skills", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getSkill(skillName: string): Promise<SkillDetail> {
+    return this.request<SkillDetail>(`/skills/${encodeURIComponent(skillName)}`);
+  }
+
+  putSkill(skillName: string, markdownContent: string): Promise<SkillDetail> {
+    return this.request<SkillDetail>(
+      `/skills/${encodeURIComponent(skillName)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ markdown_content: markdownContent }),
+      },
+    );
+  }
+
+  readSkillReference(
+    skillName: string,
+    relPath: string,
+  ): Promise<SkillReferenceResponse> {
+    const params = new URLSearchParams({ path: relPath });
+    return this.request<SkillReferenceResponse>(
+      `/skills/${encodeURIComponent(skillName)}/reference?${params.toString()}`,
+    );
+  }
+
+  // MCP
+  getLocalMcpInfo(): Promise<LocalMcpServerInfo> {
+    return this.request<LocalMcpServerInfo>("/mcp/local");
+  }
+
+  listMcpServers(): Promise<McpServerStatus[]> {
+    return this.request<McpServerStatus[]>("/mcp/servers");
+  }
+
+  registerMcpServer(body: McpServerCreateRequest): Promise<McpServerStatus> {
+    return this.request<McpServerStatus>("/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteMcpServer(serverId: string): Promise<void> {
+    return this.request<void>(`/mcp/servers/${encodeURIComponent(serverId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  reconnectMcpServer(serverId: string): Promise<McpServerStatus> {
+    return this.request<McpServerStatus>(
+      `/mcp/servers/${encodeURIComponent(serverId)}/reconnect`,
+      { method: "POST" },
+    );
+  }
+
+  listMcpServerTools(serverId: string): Promise<McpToolInfo[]> {
+    return this.request<McpToolInfo[]>(
+      `/mcp/servers/${encodeURIComponent(serverId)}/tools`,
+    );
+  }
+
+  callMcpServerTool(
+    serverId: string,
+    body: McpToolCallRequest,
+  ): Promise<McpToolCallResult> {
+    return this.request<McpToolCallResult>(
+      `/mcp/servers/${encodeURIComponent(serverId)}/call`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  // Approvals
+  listApprovals(statusFilter?: ApprovalStatus): Promise<ApprovalRequestItem[]> {
+    const query = statusFilter
+      ? `?status=${encodeURIComponent(statusFilter)}`
+      : "";
+    return this.request<ApprovalRequestItem[]>(`/approvals${query}`);
+  }
+
+  resolveApproval(
+    approvalId: string,
+    body: ApprovalResolveRequest,
+  ): Promise<ApprovalRequestItem> {
+    return this.request<ApprovalRequestItem>(
+      `/approvals/${encodeURIComponent(approvalId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
   }
 }

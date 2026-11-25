@@ -4,6 +4,10 @@ import { Globe, Settings, ShieldAlert, Wifi, WifiOff } from "lucide-react";
 import type { WsConnectionStatus } from "../api/ws";
 import type { Contour, CostPreference, ProviderStatus } from "../types/api";
 
+import { FolderGit2 } from "lucide-react";
+import type { MemoryTab } from "../store/useHubStore";
+import type { Project } from "../types/api";
+
 interface TopBarProps {
   providers: ProviderStatus[];
   selectionMode: "auto" | "explicit";
@@ -12,10 +16,13 @@ interface TopBarProps {
   costPreference: CostPreference;
   wsStatus: WsConnectionStatus;
   lastWsSeq: number;
+  activeProject: Project | null;
+  pendingApprovalsCount: number;
   onSelectAuto: () => void;
   onSelectModel: (providerId: string, modelId: string) => void;
   onChangeCostPreference: (pref: CostPreference) => void;
   onOpenSettings: () => void;
+  onOpenMemoryTab: (tab: MemoryTab) => void;
 }
 
 const CONTOUR_LABELS: Record<Contour, string> = {
@@ -47,10 +54,13 @@ export function TopBar({
   costPreference,
   wsStatus,
   lastWsSeq,
+  activeProject,
+  pendingApprovalsCount,
   onSelectAuto,
   onSelectModel,
   onChangeCostPreference,
   onOpenSettings,
+  onOpenMemoryTab,
 }: TopBarProps) {
   const activeProvider =
     selectionMode === "explicit" && selectedProviderId
@@ -182,8 +192,39 @@ export function TopBar({
         )}
       </div>
 
-      {/* Right side: WebSocket Status + Settings */}
-      <div className="flex shrink-0 items-center gap-2.5">
+      {/* Right side: Project / HITL / WebSocket Status + Settings */}
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenMemoryTab("projects")}
+          title={
+            activeProject
+              ? `Активный проект: ${activeProject.root_path}`
+              : "Выбрать активный проект"
+          }
+          className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition md:inline-flex ${
+            activeProject
+              ? "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+              : "border-hub-border bg-hub-bg text-slate-400 hover:border-slate-500 hover:text-slate-200"
+          }`}
+        >
+          <FolderGit2 className="h-3.5 w-3.5" />
+          <span className="max-w-[140px] truncate">
+            {activeProject ? activeProject.name : "Без проекта"}
+          </span>
+        </button>
+
+        {pendingApprovalsCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenMemoryTab("mcp")}
+            title="Ожидающие HITL-подтверждения MCP"
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+          >
+            <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+            <span>HITL: {pendingApprovalsCount}</span>
+          </button>
+        )}
         <div
           title={`WebSocket (${wsStatus}), seq=${lastWsSeq}`}
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${

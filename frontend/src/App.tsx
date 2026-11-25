@@ -11,7 +11,9 @@ import {
 } from "./api/client";
 import { HubWebSocketClient } from "./api/ws";
 import { AuthGateModal } from "./components/AuthGateModal";
-import { ChatView } from "./components/ChatView";
+import { ChatView, type SendChatPayload } from "./components/ChatView";
+import { MemorySkillsView } from "./components/MemorySkillsView";
+import type { MemoryTab } from "./store/useHubStore";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -29,6 +31,10 @@ export function App() {
     authErrorMessage,
     wsStatus,
     lastWsSeq,
+    activeView,
+    memoryTab,
+    obsidianProgress,
+    pendingApprovalsCount,
     activeConversationId,
     selectionMode,
     selectedProviderId,
@@ -42,6 +48,10 @@ export function App() {
     setSession,
     setWsStatus,
     setLastWsSeq,
+    setActiveView,
+    setMemoryTab,
+    setObsidianProgress,
+    setPendingApprovalsCount,
     setActiveConversationId,
     setAutoRoute,
     setExplicitTarget,
@@ -55,6 +65,10 @@ export function App() {
     openSettings,
     closeSettings,
   } = useHubStore();
+
+  const [memoryContextTarget, setMemoryContextTarget] = useState<string | null>(
+    null,
+  );
 
   const bootstrapAuth = useCallback(async () => {
     setSession(null, "bootstrapping", null);
@@ -126,6 +140,22 @@ export function App() {
           case "circuit.changed":
             void queryClient.invalidateQueries({ queryKey: ["providers"] });
             break;
+          case "obsidian.index_progress":
+            setObsidianProgress(event.payload);
+            if (event.payload.sync_status === "IDLE") {
+              void queryClient.invalidateQueries({
+                queryKey: ["obsidian-status"],
+              });
+              void queryClient.invalidateQueries({
+                queryKey: ["obsidian-notes"],
+              });
+            }
+            break;
+          case "approval.requested":
+          case "approval.resolved":
+            void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+            void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+            break;
           case "system.error":
             setSystemError(event.payload);
             break;
@@ -145,6 +175,7 @@ export function App() {
     queryClient,
     setWsStatus,
     setLastWsSeq,
+    setObsidianProgress,
     applyChatReceipt,
     applyChatDelta,
     applyChatCompleted,
@@ -182,6 +213,62 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready" && activeConversationId),
   });
 
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => apiClient!.listProjects(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const skillsQuery = useQuery({
+    queryKey: ["skills"],
+    queryFn: () => apiClient!.listSkills(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const obsidianNotesQuery = useQuery({
+    queryKey: ["obsidian-notes"],
+    queryFn: () => apiClient!.listObsidianNotes(undefined, 50),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const healthQuery = useQuery({
+    queryKey: ["health"],
+    queryFn: () => apiClient!.getHealth(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const pendingApprovalsQuery = useQuery({
+    queryKey: ["approvals", "PENDING"],
+    queryFn: () => apiClient!.listApprovals("PENDING"),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  useEffect(() => {
+    setPendingApprovalsCount(pendingApprovalsQuery.data?.length ?? 0);
+  }, [pendingApprovalsQuery.data, setPendingApprovalsCount]);
+
+  // Stage 1 UX fix: in dev mode with mock enabled & Ollama offline, avoid defaulting to Auto (local_only)
+  const providersData = providersQuery.data;
+  useEffect(() => {
+    const mode =
+      healthQuery.data?.mode ??
+      (session?.source === "vite_dev" ? "dev" : "prod");
+    if (mode !== "dev" || !providersData || providersData.length === 0) return;
+    const hasMock = providersData.some((p) => p.id === "mock" && p.enabled);
+    const ollamaHealthy = providersData.some(
+      (p) => p.id === "ollama_local" && p.health === "HEALTHY",
+    );
+    if (hasMock && !ollamaHealthy && costPreference === "local_only") {
+      setCostPreference("balanced");
+    }
+  }, [
+    costPreference,
+    healthQuery.data?.mode,
+    providersData,
+    session?.source,
+    setCostPreference,
+  ]);
+
   // Select latest conversation on initial load if none is active
   useEffect(() => {
     if (
@@ -214,21 +301,37 @@ export function App() {
   });
 
   const sendChatMutation = useMutation({
-    mutationFn: (prompt: string) => {
+    mutationFn: (
+      arg: SendChatPayload & {
+        overrideProviderId?: string;
+        overrideModelId?: string;
+      },
+    ) => {
+      const targetProviderId =
+        arg.overrideProviderId ??
+        (selectionMode === "explicit" ? selectedProviderId : null);
+      const targetModelId =
+        arg.overrideModelId ??
+        (selectionMode === "explicit" ? selectedModelId : null);
+      const effectiveCostPref =
+        arg.overrideProviderId === "mock" && costPreference === "local_only"
+          ? "balanced"
+          : costPreference;
+
       const payload: ChatPromptRequest = {
-        prompt,
-        cost_preference: costPreference,
+        prompt: arg.prompt,
+        cost_preference: effectiveCostPref,
+        mentioned_skills: arg.mentioned_skills,
+        mentioned_obsidian_notes: arg.mentioned_obsidian_notes,
+        mentioned_files: arg.mentioned_files,
+        project_id: arg.project_id,
       };
       if (activeConversationId) {
         payload.conversation_id = activeConversationId;
       }
-      if (
-        selectionMode === "explicit" &&
-        selectedProviderId &&
-        selectedModelId
-      ) {
-        payload.explicit_provider_id = selectedProviderId;
-        payload.explicit_model_id = selectedModelId;
+      if (targetProviderId && targetModelId) {
+        payload.explicit_provider_id = targetProviderId;
+        payload.explicit_model_id = targetModelId;
       }
       return apiClient!.sendChatCompletion(payload);
     },
@@ -322,6 +425,33 @@ export function App() {
   const proxies = proxiesQuery.data ?? [];
   const conversations = conversationsQuery.data ?? [];
   const messages = conversationDetailQuery.data?.messages ?? [];
+  const projects = projectsQuery.data ?? [];
+  const activeProject = projects.find((p) => p.is_active) ?? null;
+  const skills = skillsQuery.data ?? [];
+  const obsidianNotes = obsidianNotesQuery.data ?? [];
+
+  const handleSelectMockAndSend = (payload: SendChatPayload) => {
+    const mockProvider = providers.find((p) => p.id === "mock");
+    const mockFastModel =
+      mockProvider?.models.find((m) => m.id.includes("mock-fast"))?.id ??
+      mockProvider?.models[0]?.id ??
+      "mock/mock-fast";
+    setExplicitTarget("mock", mockFastModel);
+    if (costPreference === "local_only") {
+      setCostPreference("balanced");
+    }
+    sendChatMutation.mutate({
+      ...payload,
+      overrideProviderId: "mock",
+      overrideModelId: mockFastModel,
+    });
+  };
+
+  const handleOpenMemoryTab = (tab: MemoryTab, target?: string) => {
+    setMemoryTab(tab);
+    setMemoryContextTarget(target ?? null);
+    setActiveView("memory");
+  };
   const streamingMessageId = activeConversationId
     ? (streamingByConversation[activeConversationId] ?? null)
     : null;
@@ -329,6 +459,9 @@ export function App() {
   return (
     <div className="flex h-full overflow-hidden bg-hub-bg text-slate-100">
       <Sidebar
+        activeView={activeView}
+        pendingApprovalsCount={pendingApprovalsCount}
+        onChangeView={setActiveView}
         conversations={conversations}
         activeConversationId={activeConversationId}
         providers={providers}
@@ -345,6 +478,9 @@ export function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          activeProject={activeProject}
+          pendingApprovalsCount={pendingApprovalsCount}
+          onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
           providers={providers}
           selectionMode={selectionMode}
           selectedProviderId={selectedProviderId}
@@ -360,25 +496,50 @@ export function App() {
           onOpenSettings={() => openSettings("providers")}
         />
 
-        <ChatView
-          conversationId={activeConversationId}
-          messages={messages}
-          activeStreams={activeStreams}
-          streamingMessageId={streamingMessageId}
-          isSending={sendChatMutation.isPending}
-          sendError={sendError}
-          lastSystemError={lastSystemError}
-          onDismissErrors={() => {
-            setSendError(null);
-            setSystemError(null);
-          }}
-          onSendMessage={(prompt) => sendChatMutation.mutate(prompt)}
-          onStopGeneration={(messageId) => stopMutation.mutate(messageId)}
-          onEscalate={(receiptId, targetModelId) =>
-            escalateMutation.mutate({ receiptId, targetModelId })
-          }
-          onOpenSettings={() => openSettings("providers")}
-        />
+        {activeView === "chat" ? (
+          <ChatView
+            conversationId={activeConversationId}
+            messages={messages}
+            activeStreams={activeStreams}
+            streamingMessageId={streamingMessageId}
+            isSending={sendChatMutation.isPending}
+            sendError={sendError}
+            lastSystemError={lastSystemError}
+            activeProject={activeProject}
+            skills={skills}
+            obsidianNotes={obsidianNotes}
+            onFetchObsidianSuggestions={(q) =>
+              apiClient!.listObsidianNotes(q, 15)
+            }
+            onFetchProjectFileSuggestions={(projectId, q) =>
+              apiClient!.listProjectFiles(projectId, q, 20)
+            }
+            onDismissErrors={() => {
+              setSendError(null);
+              setSystemError(null);
+            }}
+            onSendMessage={(payload) => sendChatMutation.mutate(payload)}
+            onSelectMockAndSend={handleSelectMockAndSend}
+            onStopGeneration={(messageId) => stopMutation.mutate(messageId)}
+            onEscalate={(receiptId, targetModelId) =>
+              escalateMutation.mutate({ receiptId, targetModelId })
+            }
+            onOpenSettings={() => openSettings("providers")}
+            onNavigateToMemory={(tab, target) =>
+              handleOpenMemoryTab(tab, target)
+            }
+          />
+        ) : (
+          <MemorySkillsView
+            apiClient={apiClient}
+            activeTab={memoryTab}
+            onChangeTab={setMemoryTab}
+            obsidianProgress={obsidianProgress}
+            pendingApprovalsCount={pendingApprovalsCount}
+            initialContextTarget={memoryContextTarget}
+            onClearContextTarget={() => setMemoryContextTarget(null)}
+          />
+        )}
       </div>
 
       <SettingsModal

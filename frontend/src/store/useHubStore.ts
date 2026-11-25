@@ -12,6 +12,7 @@ import type {
   ChatCompletedPayload,
   ChatDeltaPayload,
   ChatReceiptPayload,
+  ObsidianIndexProgressPayload,
   SystemErrorPayload,
 } from "../types/ws";
 
@@ -22,6 +23,8 @@ export type AuthStatus =
   | "auth_error";
 
 export type SettingsTab = "providers" | "proxies";
+export type MainView = "chat" | "memory";
+export type MemoryTab = "obsidian" | "skills" | "projects" | "mcp";
 
 export interface ActiveStreamState {
   messageId: string;
@@ -54,6 +57,10 @@ interface HubStoreState {
 
   settingsOpen: boolean;
   settingsTab: SettingsTab;
+  activeView: MainView;
+  memoryTab: MemoryTab;
+  obsidianProgress: ObsidianIndexProgressPayload | null;
+  pendingApprovalsCount: number;
 
   setSession: (
     session: SessionCredentials | null,
@@ -81,6 +88,10 @@ interface HubStoreState {
   setSystemError: (err: SystemErrorPayload | null) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
+  setActiveView: (view: MainView) => void;
+  setMemoryTab: (tab: MemoryTab) => void;
+  setObsidianProgress: (progress: ObsidianIndexProgressPayload | null) => void;
+  setPendingApprovalsCount: (count: number) => void;
 }
 
 function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
@@ -99,6 +110,8 @@ function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
     egress_country: payload.egress_country ?? null,
     activated_skills: payload.activated_skills ?? [],
     obsidian_chunks_count: payload.obsidian_chunks_count ?? 0,
+    obsidian_refs: payload.obsidian_refs ?? [],
+    attached_files: payload.attached_files ?? [],
     estimated_cost_usd: payload.estimated_cost_usd ?? 0,
     estimated_cost_rub: payload.estimated_cost_rub ?? 0,
     decision_reason: payload.decision_reason,
@@ -126,6 +139,10 @@ export const useHubStore = create<HubStoreState>((set) => ({
 
   settingsOpen: false,
   settingsTab: "providers",
+  activeView: "chat",
+  memoryTab: "obsidian",
+  obsidianProgress: null,
+  pendingApprovalsCount: 0,
 
   setSession: (session, authStatus, authErrorMessage = null) =>
     set({ session, authStatus, authErrorMessage }),
@@ -298,4 +315,9 @@ export const useHubStore = create<HubStoreState>((set) => ({
     set({ settingsOpen: true, settingsTab: tab }),
 
   closeSettings: () => set({ settingsOpen: false }),
+  setActiveView: (activeView) => set({ activeView }),
+  setMemoryTab: (memoryTab) => set({ memoryTab }),
+  setObsidianProgress: (obsidianProgress) => set({ obsidianProgress }),
+  setPendingApprovalsCount: (pendingApprovalsCount) =>
+    set({ pendingApprovalsCount }),
 }));

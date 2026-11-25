@@ -41,6 +41,30 @@ export type BlockId = "I" | "II" | "III" | "IV" | "V" | "VI";
 
 export type AppMode = "dev" | "prod";
 
+export type ObsidianSyncStatus = "IDLE" | "SCANNING" | "EMBEDDING" | "ERROR";
+
+export type ObsidianEmbeddingMode =
+  | "local_deterministic"
+  | "ollama"
+  | "fts_only";
+
+export type McpDirection = "client" | "local_server";
+
+export type McpTransport = "stdio" | "streamable_http" | "sse";
+
+export type McpHealthStatus = "CONNECTED" | "DISCONNECTED" | "ERROR";
+
+export type GuardrailDecision = "AUTO_ALLOW" | "ASK_USER" | "HARD_DENY";
+
+export type ApprovalType =
+  | "DAG_PLAN"
+  | "GUARDRAIL_COMMAND"
+  | "MERGE_WORKTREE"
+  | "ESCALATION_OVERRIDE"
+  | "HANDOFF_SUBMIT";
+
+export type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
+
 export interface ErrorResponse {
   error_code: string;
   message: string;
@@ -156,6 +180,14 @@ export interface PingResult {
   detail: string;
 }
 
+export interface ObsidianRefItem {
+  rel_path: string;
+  note_title: string;
+  heading_path: string;
+  citation: string;
+  rrf_score: number;
+}
+
 export interface RoutingReceipt {
   id: string;
   block_id: BlockId;
@@ -171,6 +203,8 @@ export interface RoutingReceipt {
   egress_country: string | null;
   activated_skills: string[];
   obsidian_chunks_count: number;
+  obsidian_refs?: ObsidianRefItem[];
+  attached_files?: string[];
   estimated_cost_usd: number;
   estimated_cost_rub: number;
   decision_reason: string;
@@ -193,6 +227,9 @@ export interface ChatMessage {
   conversation_id: string;
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  attachments?: string[];
+  obsidian_refs?: ObsidianRefItem[];
+  skills_used?: string[];
   created_at: string;
   receipt?: RoutingReceipt | null;
   usage?: MessageUsage | null;
@@ -281,4 +318,236 @@ export interface DevSessionBridgeResponse {
   mode?: AppMode;
   pid?: number;
   error?: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  root_path: string;
+  default_branch: string;
+  is_active: boolean;
+}
+
+export interface ProjectCreateRequest {
+  name: string;
+  root_path: string;
+  default_branch?: string;
+}
+
+export interface ProjectAgentsMdResponse {
+  project_id: string;
+  exists: boolean;
+  content: string;
+  sha256?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProjectFileEntry {
+  rel_path: string;
+  size_bytes: number;
+}
+
+export interface ProjectFileContentResponse {
+  project_id: string;
+  rel_path: string;
+  content: string;
+  size_bytes: number;
+  truncated: boolean;
+}
+
+export interface ObsidianConfigRequest {
+  vault_path: string;
+  embedding_mode?: ObsidianEmbeddingMode;
+  auto_reindex?: boolean;
+}
+
+export interface ObsidianStatus {
+  vault_path?: string | null;
+  vault_configured: boolean;
+  sync_status: ObsidianSyncStatus;
+  watcher_active: boolean;
+  embedding_mode: ObsidianEmbeddingMode;
+  embedding_dim: number;
+  sqlite_vec_available: boolean;
+  notes_count: number;
+  chunks_count: number;
+  last_indexed_at?: string | null;
+  last_error?: string | null;
+}
+
+export interface ObsidianReindexResponse {
+  status: ObsidianStatus;
+  indexed_notes: number;
+  skipped_notes: number;
+  deleted_notes: number;
+  total_chunks: number;
+}
+
+export interface ObsidianSearchRequest {
+  query: string;
+  tags?: string[];
+  folder?: string;
+  mode?: "hybrid" | "fts" | "vec";
+  limit?: number;
+}
+
+export interface ObsidianSearchChunk {
+  chunk_id: number;
+  note_id: string;
+  rel_path: string;
+  note_title: string;
+  heading_path: string;
+  citation: string;
+  content: string;
+  tags: string[];
+  token_count: number;
+  rrf_score: number;
+  fts_rank?: number | null;
+  vec_rank?: number | null;
+}
+
+export interface ObsidianSearchResponse {
+  query: string;
+  mode_used: string;
+  total_hits: number;
+  chunks: ObsidianSearchChunk[];
+}
+
+export interface ObsidianNoteSummary {
+  id: string;
+  rel_path: string;
+  title: string;
+  tags: string[];
+  word_count: number;
+  last_indexed_at?: string | null;
+}
+
+export interface ObsidianNoteDetail {
+  rel_path: string;
+  title: string;
+  frontmatter: Record<string, unknown>;
+  tags: string[];
+  outgoing_links: string[];
+  sections: string[];
+  content: string;
+}
+
+export interface SkillHeader {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  file_path: string;
+  source: "workspace" | "project" | "global";
+  categories: number[];
+  triggers: string[];
+  is_meta_skill: boolean;
+  composed_skills: string[];
+  required_contours: string[];
+  required_mcp_tools: string[];
+  has_references: boolean;
+  has_scripts: boolean;
+  enabled: boolean;
+}
+
+export interface SkillDetail {
+  header: SkillHeader;
+  markdown_content: string;
+  body: string;
+  references: string[];
+  scripts: string[];
+  resources: string[];
+}
+
+export interface SkillCreateRequest {
+  name: string;
+  description: string;
+  version?: string;
+  categories?: number[];
+  triggers?: string[];
+  markdown_content?: string;
+}
+
+export interface SkillTemplateResponse {
+  markdown_content: string;
+}
+
+export interface SkillReferenceResponse {
+  skill_name: string;
+  rel_path: string;
+  content: string;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  is_mutating: boolean;
+}
+
+export interface McpServerCreateRequest {
+  name: string;
+  transport: McpTransport;
+  command_or_url: string;
+  args?: string[];
+  env_refs?: Record<string, string>;
+  mutating_tools?: string[];
+}
+
+export interface McpServerStatus {
+  id: string;
+  name: string;
+  direction: McpDirection;
+  transport: McpTransport;
+  command_or_url: string;
+  args: string[];
+  env_refs: Record<string, string>;
+  mutating_tools: string[];
+  enabled: boolean;
+  health_status: McpHealthStatus;
+  last_connected_at?: string | null;
+  tools_count: number;
+  last_error?: string | null;
+}
+
+export interface McpToolCallRequest {
+  tool_name: string;
+  arguments?: Record<string, unknown>;
+  approval_id?: string | null;
+}
+
+export interface McpToolCallResult {
+  server_id: string;
+  tool_name: string;
+  status: "COMPLETED" | "APPROVAL_REQUIRED" | "DENIED" | "ERROR";
+  guardrail_decision: GuardrailDecision;
+  approval_id?: string | null;
+  content: Record<string, unknown>[];
+  is_error: boolean;
+}
+
+export interface LocalMcpServerInfo {
+  http_endpoint: string;
+  stdio_command: string;
+  stdio_args: string[];
+  tools: McpToolInfo[];
+  client_snippets: Record<string, string>;
+}
+
+export interface ApprovalRequestItem {
+  id: string;
+  approval_type: ApprovalType;
+  status: ApprovalStatus;
+  mcp_server_id?: string | null;
+  title: string;
+  description: string;
+  payload: Record<string, unknown>;
+  decision_note?: string | null;
+  created_at: string;
+  resolved_at?: string | null;
+}
+
+export interface ApprovalResolveRequest {
+  decision: "APPROVED" | "REJECTED";
+  decision_note?: string;
 }

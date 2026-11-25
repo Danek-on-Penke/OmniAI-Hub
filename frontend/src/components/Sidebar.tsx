@@ -14,11 +14,17 @@ import type {
   ProviderStatus,
 } from "../types/api";
 
+import { BrainCircuit, MessageSquare as NavChatIcon } from "lucide-react";
+import type { MainView } from "../store/useHubStore";
+
 interface SidebarProps {
   conversations: ConversationSummary[];
   activeConversationId: string | null;
   providers: ProviderStatus[];
   analytics: LlmOpsAnalytics | undefined;
+  activeView: MainView;
+  pendingApprovalsCount: number;
+  onChangeView: (view: MainView) => void;
   onSelectConversation: (id: string) => void;
   onCreateConversation: () => void;
   onDeleteConversation: (id: string) => void;
@@ -76,6 +82,9 @@ export function Sidebar({
   activeConversationId,
   providers,
   analytics,
+  activeView,
+  pendingApprovalsCount,
+  onChangeView,
   onSelectConversation,
   onCreateConversation,
   onDeleteConversation,
@@ -120,12 +129,48 @@ export function Sidebar({
         </div>
         <button
           type="button"
-          onClick={onCreateConversation}
+          onClick={() => {
+            onChangeView("chat");
+            onCreateConversation();
+          }}
           title="Новый диалог"
           className="inline-flex items-center gap-1 rounded-lg bg-hub-accent px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>Чат</span>
+        </button>
+      </div>
+
+      {/* Primary Navigation Switcher */}
+      <div className="grid grid-cols-2 gap-1.5 border-b border-hub-border px-3 py-2">
+        <button
+          type="button"
+          onClick={() => onChangeView("chat")}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+            activeView === "chat"
+              ? "bg-hub-accent text-white"
+              : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
+          }`}
+        >
+          <NavChatIcon className="h-3.5 w-3.5" />
+          <span>Чат</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView("memory")}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+            activeView === "memory"
+              ? "bg-hub-accent text-white"
+              : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
+          }`}
+        >
+          <BrainCircuit className="h-3.5 w-3.5" />
+          <span>Память</span>
+          {pendingApprovalsCount > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-slate-950">
+              {pendingApprovalsCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -147,10 +192,14 @@ export function Sidebar({
                   <div
                     role="button"
                     tabIndex={0}
-                    onClick={() => onSelectConversation(conv.id)}
+                    onClick={() => {
+                      onChangeView("chat");
+                      onSelectConversation(conv.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
+                        onChangeView("chat");
                         onSelectConversation(conv.id);
                       }
                     }}
