@@ -1,0 +1,312 @@
+/** Typed REST gateway client with Vite dev-session bootstrapping and manual token fallback. */
+
+import type {
+  ChatCompletionAcceptedResponse,
+  ChatPromptRequest,
+  ConversationDetail,
+  ConversationSummary,
+  CostPreference,
+  DevSessionBridgeResponse,
+  ErrorResponse,
+  EscalateRequest,
+  GeoCheckResult,
+  HealthResponse,
+  LlmOpsAnalytics,
+  PingResult,
+  ProviderStatus,
+  ProxyProfileStatus,
+  QuotaBucketStatus,
+  QuotaCalibrateRequest,
+  StopGenerationResponse,
+} from "../types/api";
+
+export interface SessionCredentials {
+  host: string;
+  port: number;
+  token: string;
+  httpBaseUrl: string;
+  wsUrl: string;
+  source: "vite_dev" | "manual";
+}
+
+const SESSION_STORAGE_KEY = "omniai_manual_session_v1";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly errorCode: string;
+  readonly details: Record<string, unknown> | null;
+
+  constructor(
+    status: number,
+    errorCode: string,
+    message: string,
+    details: Record<string, unknown> | null = null,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.errorCode = errorCode;
+    this.details = details;
+  }
+}
+
+export function buildSessionCredentials(
+  host: string,
+  port: number,
+  token: string,
+  source: "vite_dev" | "manual",
+): SessionCredentials {
+  const cleanHost = host.trim() || "127.0.0.1";
+  return {
+    host: cleanHost,
+    port,
+    token: token.trim(),
+    httpBaseUrl: `http://${cleanHost}:${port}/api/v1`,
+    wsUrl: `ws://${cleanHost}:${port}/api/v1/ws`,
+    source,
+  };
+}
+
+export function loadManualSession(): SessionCredentials | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SessionCredentials>;
+    if (!parsed.host || !parsed.port || !parsed.token) return null;
+    return buildSessionCredentials(parsed.host, parsed.port, parsed.token, "manual");
+  } catch {
+    return null;
+  }
+}
+
+export function saveManualSession(creds: SessionCredentials): void {
+  sessionStorage.setItem(
+    SESSION_STORAGE_KEY,
+    JSON.stringify({ host: creds.host, port: creds.port, token: creds.token }),
+  );
+}
+
+export function clearManualSession(): void {
+  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+export async function fetchViteDevSession(): Promise<SessionCredentials | null> {
+  if (!import.meta.env.DEV) {
+    return null;
+  }
+  try {
+    const resp = await fetch("/__omniai_dev_session", { cache: "no-store" });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as DevSessionBridgeResponse;
+    if (!data.available || !data.token) {
+      return null;
+    }
+    return buildSessionCredentials(
+      data.host ?? "127.0.0.1",
+      data.port ?? 18470,
+      data.token,
+      "vite_dev",
+    );
+  } catch {
+    return null;
+  }
+}
+
+export class HubApiClient {
+  private readonly baseUrl: string;
+  private readonly token: string;
+
+  constructor(creds: SessionCredentials) {
+    this.baseUrl = creds.httpBaseUrl.replace(/\/+$/, "");
+    this.token = creds.token;
+  }
+
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    authenticated = true,
+  ): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (authenticated) {
+      headers.set("Authorization", `Bearer ${this.token}`);
+    }
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+
+    if (!response.ok) {
+      let parsedError: ErrorResponse | null = null;
+      try {
+        const raw = (await response.json()) as Partial<ErrorResponse>;
+        if (raw && typeof raw.message === "string") {
+          parsedError = {
+            error_code: raw.error_code ?? `HTTP_${response.status}`,
+            message: raw.message,
+            details: raw.details ?? null,
+          };
+        }
+      } catch {
+        // Fallback when server returned non-JSON body
+      }
+      throw new ApiError(
+        response.status,
+        parsedError?.error_code ?? `HTTP_${response.status}`,
+        parsedError?.message ?? `${response.status} ${response.statusText}`,
+        parsedError?.details ?? null,
+      );
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    return (await response.json()) as T;
+  }
+
+  getHealth(): Promise<HealthResponse> {
+    return this.request<HealthResponse>("/health", {}, false);
+  }
+
+  listConversations(): Promise<ConversationSummary[]> {
+    return this.request<ConversationSummary[]>("/conversations");
+  }
+
+  createConversation(body?: {
+    title?: string;
+    cost_preference?: CostPreference;
+  }): Promise<ConversationSummary> {
+    return this.request<ConversationSummary>("/conversations", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    });
+  }
+
+  getConversation(conversationId: string): Promise<ConversationDetail> {
+    return this.request<ConversationDetail>(
+      `/conversations/${encodeURIComponent(conversationId)}`,
+    );
+  }
+
+  updateConversation(
+    conversationId: string,
+    body: { title?: string; cost_preference?: CostPreference },
+  ): Promise<ConversationSummary> {
+    return this.request<ConversationSummary>(
+      `/conversations/${encodeURIComponent(conversationId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  deleteConversation(conversationId: string): Promise<void> {
+    return this.request<void>(
+      `/conversations/${encodeURIComponent(conversationId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  sendChatCompletion(
+    body: ChatPromptRequest,
+  ): Promise<ChatCompletionAcceptedResponse> {
+    return this.request<ChatCompletionAcceptedResponse>("/chat/completions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  stopChatCompletion(messageId: string): Promise<StopGenerationResponse> {
+    return this.request<StopGenerationResponse>(
+      `/chat/completions/${encodeURIComponent(messageId)}/stop`,
+      { method: "POST" },
+    );
+  }
+
+  escalateChat(body: EscalateRequest): Promise<ChatCompletionAcceptedResponse> {
+    return this.request<ChatCompletionAcceptedResponse>("/chat/escalate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  listProviders(): Promise<ProviderStatus[]> {
+    return this.request<ProviderStatus[]>("/providers");
+  }
+
+  patchProvider(providerId: string, enabled: boolean): Promise<ProviderStatus> {
+    return this.request<ProviderStatus>(
+      `/providers/${encodeURIComponent(providerId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ enabled }),
+      },
+    );
+  }
+
+  putProviderSecret(providerId: string, secretValue: string): Promise<void> {
+    return this.request<void>(
+      `/providers/${encodeURIComponent(providerId)}/secret`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ secret_value: secretValue }),
+      },
+    );
+  }
+
+  deleteProviderSecret(providerId: string): Promise<void> {
+    return this.request<void>(
+      `/providers/${encodeURIComponent(providerId)}/secret`,
+      { method: "DELETE" },
+    );
+  }
+
+  pingProvider(providerId: string): Promise<PingResult> {
+    return this.request<PingResult>(
+      `/providers/${encodeURIComponent(providerId)}/ping`,
+      { method: "POST" },
+    );
+  }
+
+  resetProviderCircuit(providerId: string): Promise<ProviderStatus> {
+    return this.request<ProviderStatus>(
+      `/providers/${encodeURIComponent(providerId)}/circuit/reset`,
+      { method: "POST" },
+    );
+  }
+
+  calibrateProviderQuota(
+    providerId: string,
+    body: QuotaCalibrateRequest,
+  ): Promise<QuotaBucketStatus> {
+    return this.request<QuotaBucketStatus>(
+      `/providers/${encodeURIComponent(providerId)}/quota/calibrate`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  listProxies(): Promise<ProxyProfileStatus[]> {
+    return this.request<ProxyProfileStatus[]>("/proxies");
+  }
+
+  checkProxiesGeo(proxyProfileId?: string): Promise<GeoCheckResult[]> {
+    return this.request<GeoCheckResult[]>("/proxies/check-geo", {
+      method: "POST",
+      body: JSON.stringify(
+        proxyProfileId ? { proxy_profile_id: proxyProfileId } : {},
+      ),
+    });
+  }
+
+  getLlmOpsAnalytics(): Promise<LlmOpsAnalytics> {
+    return this.request<LlmOpsAnalytics>("/analytics/llmops");
+  }
+}

@@ -11,3 +11,9 @@
     color: #f1f5f9;
   }
 }
+
+/* Override highlight.js background so our custom code container bg shows cleanly */
+.hljs {
+  background: transparent !important;
+  padding: 0 !important;
+}
