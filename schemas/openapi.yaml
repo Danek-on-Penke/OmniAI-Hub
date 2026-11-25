@@ -403,12 +403,7 @@ paths:
           description: Вердикт Triage и выбранный маршрут
           content:
             application/json:
-              schema:
-                type: object
-                required: [triage, receipt_preview]
-                properties:
-                  triage: { type: object }
-                  receipt_preview: { $ref: "#/components/schemas/RoutingReceipt" }
+              schema: { $ref: "#/components/schemas/TriagePreviewResponse" }
 
   /chat/completions:
     post:
@@ -1333,10 +1328,13 @@ paths:
   /analytics/llmops:
     get:
       tags: [LLMOps]
-      summary: Метрики latency, escalation rate, first-pass verification и расходов в USD/RUB
+      summary: Метрики latency, escalation rate, fallback rate, экономии и расходов в USD/RUB
       responses:
         "200":
           description: Аналитика LLMOps
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LlmOpsAnalytics" }
 
 components:
   securitySchemes:
@@ -1378,6 +1376,9 @@ components:
     ExecutionMode:
       type: string
       enum: [direct_chat, single_cli_agent, multi_agent_orchestrator, specialized_pipeline, web_handoff]
+    TriageSource:
+      type: string
+      enum: [llm_triage, heuristic_fallback, manual_override]
 
     Project:
       type: object
@@ -1413,6 +1414,10 @@ components:
         category_slug: { type: string }
         complexity: { type: integer, minimum: 1, maximum: 5 }
         execution_mode: { $ref: "#/components/schemas/ExecutionMode" }
+        triage_source: { $ref: "#/components/schemas/TriageSource" }
+        triage_latency_ms: { type: integer, minimum: 0 }
+        fallback_used: { type: boolean, default: false }
+        fallback_reason: { type: string, nullable: true }
         provider_id: { type: string }
         model_id: { type: string }
         contour: { $ref: "#/components/schemas/Contour" }
@@ -1429,6 +1434,29 @@ components:
         estimated_cost_rub: { type: number }
         decision_reason: { type: string }
         escalation_targets: { type: array, items: { type: string } }
+
+    TriagePreviewResponse:
+      type: object
+      required:
+        - triage
+        - triage_source
+        - triage_latency_ms
+        - required_contours
+        - suggested_skills
+        - escalation_recommended
+        - receipt_preview
+      properties:
+        triage: { type: object }
+        triage_source: { $ref: "#/components/schemas/TriageSource" }
+        triage_latency_ms: { type: integer, minimum: 0 }
+        required_contours:
+          type: array
+          items: { $ref: "#/components/schemas/Contour" }
+        suggested_skills:
+          type: array
+          items: { type: string }
+        escalation_recommended: { type: boolean }
+        receipt_preview: { $ref: "#/components/schemas/RoutingReceipt" }
 
     ProviderModel:
       type: object
@@ -1824,3 +1852,79 @@ components:
         decision_note: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
         resolved_at: { type: string, format: date-time, nullable: true }
+
+    LlmOpsProviderBreakdown:
+      type: object
+      required: [provider_id, requests, tokens, cost_usd, cost_rub]
+      properties:
+        provider_id: { type: string }
+        requests: { type: integer }
+        tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+
+    LlmOpsCategoryBreakdown:
+      type: object
+      required: [category_id, category_slug, block_id, requests, tokens, cost_usd, cost_rub, escalated_count]
+      properties:
+        category_id: { type: integer, minimum: 1, maximum: 25 }
+        category_slug: { type: string }
+        block_id: { type: string, enum: [I, II, III, IV, V, VI] }
+        requests: { type: integer }
+        tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+        escalated_count: { type: integer }
+
+    LlmOpsDayBreakdown:
+      type: object
+      required: [date, requests, tokens, cost_usd, cost_rub]
+      properties:
+        date: { type: string }
+        requests: { type: integer }
+        tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+
+    LlmOpsAnalytics:
+      type: object
+      required:
+        - total_requests
+        - total_prompt_tokens
+        - total_completion_tokens
+        - total_cost_usd
+        - total_cost_rub
+        - avg_latency_ms
+        - escalation_rate_pct
+        - fallback_count
+        - fallback_rate_pct
+        - circuit_trip_count
+        - estimated_savings_usd
+        - estimated_savings_rub
+        - fx_usd_rub
+        - by_provider
+        - by_category
+        - by_day
+      properties:
+        total_requests: { type: integer }
+        total_prompt_tokens: { type: integer }
+        total_completion_tokens: { type: integer }
+        total_cost_usd: { type: number }
+        total_cost_rub: { type: number }
+        avg_latency_ms: { type: number }
+        escalation_rate_pct: { type: number }
+        fallback_count: { type: integer }
+        fallback_rate_pct: { type: number }
+        circuit_trip_count: { type: integer }
+        estimated_savings_usd: { type: number }
+        estimated_savings_rub: { type: number }
+        fx_usd_rub: { type: number }
+        by_provider:
+          type: array
+          items: { $ref: "#/components/schemas/LlmOpsProviderBreakdown" }
+        by_category:
+          type: array
+          items: { $ref: "#/components/schemas/LlmOpsCategoryBreakdown" }
+        by_day:
+          type: array
+          items: { $ref: "#/components/schemas/LlmOpsDayBreakdown" }

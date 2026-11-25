@@ -1,10 +1,11 @@
-"""Stage 1 deterministic router: keyword triage, gate evaluation, fallback chain, and RoutingReceipt persistence."""
+"""Stage 3 deterministic Rule Engine with 25-cat TriageEngine, context-window gate, and fallback candidates."""
 
 from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.core.database import DatabaseManager
@@ -14,21 +15,34 @@ from app.core.models import (
     ChatPromptRequest,
     Contour,
     CostPreference,
-    ExecutionMode,
     ObsidianRefItem,
+    Project,
+    ProviderHealth,
     ProviderModel,
     ProviderStatus,
     ProxyPolicy,
     RoutingMatrixConfig,
     RoutingReceipt,
+    SkillHeader,
     TriageOutput,
     TriageSource,
     utc_now_iso,
 )
+from app.memory.embeddings import estimate_tokens
 from app.network.geo_drift import GeoDriftChecker
 from app.providers.circuit_breaker import CircuitBreakerService
 from app.providers.quota_ledger import QuotaLedgerService
 from app.providers.registry import ProviderRegistryService
+from app.router.triage_engine import (
+    LlmTriageCallable,
+    TriageAssessment,
+    TriageEngine,
+    heuristic_classify_prompt_full,
+)
+
+if TYPE_CHECKING:
+    from app.projects.project_service import ProjectService
+    from app.skills.skill_loader import SkillLoaderService
 
 
 class RouteExhaustedError(RuntimeError):
@@ -38,6 +52,11 @@ class RouteExhaustedError(RuntimeError):
         super().__init__(message)
         self.message = message
         self.reasons = reasons
+
+
+_PIPELINE_ONLY_LOCAL_RUNTIMES = frozenset(
+    {"comfyui_local", "f5_tts_local", "gigaam_whisper_local", "slidev_marp_local"}
+)
 
 
 @dataclass(slots=True)
@@ -50,57 +69,24 @@ class SelectedRoute:
     egress_country: str | None
     decision_reason: str
     escalation_targets: list[str]
+    required_contours: list[str] = field(default_factory=list)
+    escalation_recommended: bool = False
+    fallback_used: bool = False
+    fallback_reason: str | None = None
 
 
 def heuristic_classify_prompt(
     prompt: str,
     matrix: RoutingMatrixConfig,
 ) -> tuple[TriageOutput, CategoryRoutingRule]:
-    """Deterministic <5ms keyword classifier conforming to triage-output.schema.json."""
-    low = prompt.lower()
-    category_id = 1
-    complexity = 2
-    needs_web = False
-
-    if any(kw in low for kw in ("sql", "pandas", "csv", "таблиц", "анализ данных", "bi ")):
-        category_id = 4
-    elif any(
-        kw in low
-        for kw in ("код", "python", "react", "typescript", "fastapi", "bug", "ошибк", "refactor", "тест", "def ", "class ")
-    ):
-        category_id = 5
-        complexity = 2
-    elif any(kw in low for kw in ("напиши статью", "редактура", "перевед", "copywriting", "текст")):
-        category_id = 3
-    elif any(kw in low for kw in ("найди в интернете", "исследование", "deep research", "источники")):
-        category_id = 2
-        needs_web = True
-    elif any(kw in low for kw in ("формул", "матем", "докажи", "теорем", "физик")):
-        category_id = 20
-        complexity = 3
-
-    if len(prompt) > 800:
-        complexity = max(complexity, 3)
-
-    rule = next((c for c in matrix.categories if c.category_id == category_id), matrix.categories[0])
-    triage = TriageOutput(
-        block_id=rule.block_id,
-        category_id=rule.category_id,
-        category_slug=rule.category_slug,
-        complexity=complexity,
-        needs_web_search=needs_web,
-        skills=list(rule.default_skills[:5]),
-        obsidian_queries=[],
-        execution_mode=ExecutionMode.DIRECT_CHAT,
-        recommended_pipeline_id=None,
-        confidence=0.72,
-        reasoning_brief=f"Deterministic keyword classification: category #{rule.category_id} ({rule.category_slug}).",
-    )
-    return triage, rule
+    """Deterministic <5ms 25-category classifier conforming to triage-output.schema.json."""
+    return heuristic_classify_prompt_full(prompt=prompt, matrix=matrix)
 
 
 class Stage1Router:
-    """Evaluates explicit or matrix-based candidate routes through safety/quota/CB gates."""
+    """Evaluates Triage Engine + deterministic Rule Engine candidate chains across safety/quota/CB/context gates."""
+
+    _OFFLINE_PING_TTL_SEC = 15.0
 
     def __init__(
         self,
@@ -112,6 +98,9 @@ class Stage1Router:
         matrix: RoutingMatrixConfig,
         *,
         enable_mock: bool = False,
+        skill_loader: SkillLoaderService | None = None,
+        project_service: ProjectService | None = None,
+        llm_triage_caller: LlmTriageCallable | None = None,
     ) -> None:
         self._db = db
         self._registry = registry
@@ -120,10 +109,114 @@ class Stage1Router:
         self._geo = geo_checker
         self._matrix = matrix
         self._enable_mock = enable_mock
+        self._skill_loader = skill_loader
+        self._project_service = project_service
+        self._custom_llm_caller = llm_triage_caller
+        self._offline_runtime_until: dict[str, float] = {}
+        self._triage_engine = TriageEngine(
+            repo_root=db.schema_sql_path.parent.parent,
+            matrix=matrix,
+            llm_caller=llm_triage_caller if llm_triage_caller is not None else self._invoke_live_triage_llm,
+        )
+
+    async def _invoke_live_triage_llm(
+        self,
+        model_ref: str,
+        triage_prompt: str,
+        timeout_ms: int,
+    ) -> str:
+        """Invoke a configured fast LLM / local Ollama adapter for JSON triage under bounded timeout."""
+        pid, slug = model_ref.split("/", 1) if "/" in model_ref else (model_ref, "")
+        providers = await self._registry.list_providers()
+        provider = next((p for p in providers if p.id == pid and p.enabled), None)
+        if provider is None:
+            raise RuntimeError(f"Triage provider {pid!r} unavailable")
+        model = next(
+            (m for m in provider.models if m.enabled and (not slug or m.model_slug == slug or m.id == model_ref)),
+            None,
+        )
+        if model is None:
+            raise RuntimeError(f"Triage model {model_ref!r} unavailable")
+        adapter = self._registry.resolve_adapter(provider)
+        if adapter is None:
+            raise RuntimeError(f"No adapter for triage provider {pid!r}")
+
+        chunks: list[str] = []
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are OmniAI Hub Triage Classifier. Respond ONLY with a single valid JSON object "
+                    "matching triage-output.schema.json (no markdown prose)."
+                ),
+            },
+            {"role": "user", "content": triage_prompt},
+        ]
+        async for chunk in adapter.stream_chat(
+            provider=provider,
+            model_slug=model.model_slug,
+            messages=messages,
+            timeout_sec=max(0.2, timeout_ms / 1000.0),
+        ):
+            if chunk.delta_text:
+                chunks.append(chunk.delta_text)
+        return "".join(chunks)
+
+    async def _select_live_triage_model_ref(self, providers: list[ProviderStatus]) -> str | None:
+        """Pick primary or fallback triage model ONLY if fast & genuinely reachable without blocking."""
+        provider_map = {p.id: p for p in providers}
+        candidates = [
+            self._matrix.triage_config.primary_triage_model_id,
+            self._matrix.triage_config.fallback_triage_model_id,
+        ]
+        for ref in candidates:
+            if not ref or "/" not in ref:
+                continue
+            pid, _slug = ref.split("/", 1)
+            provider = provider_map.get(pid)
+            if provider is None or not provider.enabled:
+                continue
+            if provider.contour not in {Contour.DIRECT_API, Contour.LOCAL_RUNTIME}:
+                continue
+            if provider.contour == Contour.DIRECT_API:
+                if provider.id == "mock" or not provider.has_secret:
+                    continue
+                if provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY:
+                    geo = await self._geo.ensure_provider_geo_ok(provider.id)
+                    if geo is not None and not geo.is_healthy:
+                        continue
+            if provider.contour == Contour.LOCAL_RUNTIME:
+                offline_until = self._offline_runtime_until.get(provider.id, 0.0)
+                if time.monotonic() < offline_until:
+                    continue
+                if provider.health != ProviderHealth.HEALTHY:
+                    ping_res = await self._probe_local_runtime(provider.id)
+                    if ping_res is None or not ping_res:
+                        continue
+
+            cb_ok, _, _ = await self._cb.can_execute(provider.id)
+            if not cb_ok:
+                continue
+            quota_ok, _ = await self._quota.has_available_quota(provider.id)
+            if quota_ok:
+                return ref
+        return None
+
+    async def _probe_local_runtime(self, provider_id: str) -> bool:
+        now = time.monotonic()
+        if now < self._offline_runtime_until.get(provider_id, 0.0):
+            return False
+        ping_res = await self._registry.ping_provider(provider_id)
+        if ping_res is not None and ping_res.ok:
+            self._offline_runtime_until.pop(provider_id, None)
+            return True
+        self._offline_runtime_until[provider_id] = now + self._OFFLINE_PING_TTL_SEC
+        return False
 
     def _build_candidate_refs(
         self,
         request: ChatPromptRequest,
+        triage: TriageOutput,
         rule: CategoryRoutingRule,
     ) -> list[str]:
         if request.explicit_provider_id or request.explicit_model_id:
@@ -135,26 +228,41 @@ class Stage1Router:
                 return [f"{request.explicit_provider_id}/*"]
             return [f"*/{request.explicit_model_id}"]
 
+        complexity_targets: list[str] = []
+        for cr in rule.complexity_rules:
+            if cr.min_complexity <= triage.complexity <= cr.max_complexity:
+                complexity_targets.extend(cr.preferred_targets)
+
         ordered: list[str] = []
         if request.cost_preference == CostPreference.LOCAL_ONLY:
-            ordered.extend(t for t in rule.free_local_targets if t.startswith("ollama_local/"))
+            ordered.extend(
+                t
+                for t in [*complexity_targets, *rule.free_local_targets, *rule.fallback_chain]
+                if t.startswith("ollama_local/") or "local" in t.split("/", 1)[0]
+            )
         elif request.cost_preference == CostPreference.ECO_FIRST:
             ordered.extend(rule.free_local_targets)
+            ordered.extend(complexity_targets)
             ordered.extend(rule.fallback_chain)
             ordered.extend(rule.top_targets)
         elif request.cost_preference == CostPreference.QUALITY_FIRST:
             ordered.extend(rule.top_targets)
+            ordered.extend(rule.escalation_targets)
+            ordered.extend(complexity_targets)
             ordered.extend(rule.fallback_chain)
             ordered.extend(rule.free_local_targets)
         else:
+            ordered.extend(complexity_targets)
             ordered.extend(rule.top_targets)
             ordered.extend(rule.fallback_chain)
             ordered.extend(rule.free_local_targets)
 
         if self._enable_mock and request.cost_preference != CostPreference.LOCAL_ONLY:
-            ordered.append("mock/mock-fast")
+            if request.cost_preference == CostPreference.QUALITY_FIRST:
+                ordered.extend(["mock/mock-reasoning", "mock/mock-fast"])
+            else:
+                ordered.extend(["mock/mock-fast", "mock/mock-reasoning"])
 
-        # Preserve order without duplicates
         seen: set[str] = set()
         deduped: list[str] = []
         for item in ordered:
@@ -163,20 +271,54 @@ class Stage1Router:
                 deduped.append(item)
         return deduped
 
-    async def preview_route(self, request: ChatPromptRequest) -> tuple[TriageOutput, SelectedRoute]:
-        t0 = time.perf_counter()
-        triage, rule = heuristic_classify_prompt(request.prompt, self._matrix)
-        triage_source = (
-            TriageSource.MANUAL_OVERRIDE
-            if (request.explicit_provider_id or request.explicit_model_id)
-            else TriageSource.HEURISTIC_FALLBACK
-        )
-
+    async def select_candidate_routes(
+        self,
+        request: ChatPromptRequest,
+        *,
+        extra_context_tokens: int = 0,
+        max_candidates: int = 6,
+    ) -> tuple[TriageAssessment, list[SelectedRoute], list[str]]:
+        """Classify prompt and resolve ordered list of eligible fallback-ready routes."""
         providers = await self._registry.list_providers()
         provider_map = {p.id: p for p in providers}
-        candidate_refs = self._build_candidate_refs(request, rule)
+        contours_map = {p.id: p.contour.value for p in providers}
+
+        skill_headers: list[SkillHeader] = []
+        if self._skill_loader is not None:
+            skill_headers = await self._skill_loader.sync_and_list_headers()
+
+        active_project: Project | None = None
+        if self._project_service is not None:
+            active_project = (
+                await self._project_service.get_project(request.project_id)
+                if request.project_id
+                else await self._project_service.get_active_project()
+            )
+
+        triage_model_ref: str | None = None
+        if not (request.explicit_provider_id or request.explicit_model_id):
+            if self._custom_llm_caller is None:
+                triage_model_ref = await self._select_live_triage_model_ref(providers)
+            else:
+                triage_model_ref = self._matrix.triage_config.primary_triage_model_id
+
+        assessment = await self._triage_engine.classify(
+            request=request,
+            skill_headers=skill_headers,
+            active_project=active_project,
+            provider_contours_map=contours_map,
+            triage_model_ref=triage_model_ref,
+        )
+
+        triage = assessment.triage
+        rule = assessment.rule
+        candidate_refs = self._build_candidate_refs(request, triage, rule)
         explicit_pinned = bool(request.explicit_provider_id or request.explicit_model_id)
+        estimated_input_tokens = estimate_tokens(request.prompt) + max(0, extra_context_tokens)
+
         rejection_reasons: list[str] = []
+        eligible: list[SelectedRoute] = []
+        seen_model_ids: set[str] = set()
 
         for ref in candidate_refs:
             pid_part, slug_part = ref.split("/", 1) if "/" in ref else (ref, "*")
@@ -198,13 +340,12 @@ class Stage1Router:
                     continue
 
                 if slug_part == "*":
-                    model = next((m for m in provider.models if m.enabled), None)
+                    matched_models = [m for m in provider.models if m.enabled]
                 else:
-                    model = next(
-                        (m for m in provider.models if m.enabled and (m.model_slug == slug_part or m.id == ref)),
-                        None,
-                    )
-                if model is None:
+                    matched_models = [
+                        m for m in provider.models if m.enabled and (m.model_slug == slug_part or m.id == ref)
+                    ]
+                if not matched_models:
                     rejection_reasons.append(f"{ref}: model not found or disabled")
                     continue
 
@@ -235,44 +376,84 @@ class Stage1Router:
                     if geo_res is not None and geo_res.actual_country:
                         egress_country = geo_res.actual_country
 
-                # Gate 5: In auto mode, probe local_runtime availability quickly so offline Ollama falls back cleanly
+                # Gate 5: In auto mode, skip Stage 5 pipeline-only runtimes and probe local LLM runtime
                 if not explicit_pinned and provider.contour == Contour.LOCAL_RUNTIME:
-                    ping_res = await self._registry.ping_provider(provider.id)
-                    if ping_res is None or not ping_res.ok:
-                        detail = ping_res.detail if ping_res else "offline"
-                        rejection_reasons.append(f"{provider.id}: local runtime unavailable ({detail})")
+                    if provider.id in _PIPELINE_ONLY_LOCAL_RUNTIMES:
+                        rejection_reasons.append(f"{provider.id}: requires Stage 5 specialized pipeline")
+                        continue
+                    local_ok = await self._probe_local_runtime(provider.id)
+                    if not local_ok:
+                        rejection_reasons.append(f"{provider.id}: local runtime unavailable")
                         continue
 
-                latency_ms = int((time.perf_counter() - t0) * 1000)
-                if explicit_pinned:
-                    reason = f"Explicit selection: {provider.display_name} ({model.model_slug}) via {provider.proxy_policy.value}"
-                else:
-                    reason = (
-                        f"Category #{rule.category_id} ({rule.category_slug}) -> {model.id} "
-                        f"({model.cost_tier.value}, {provider.proxy_policy.value})"
+                for model in matched_models:
+                    if model.id in seen_model_ids:
+                        continue
+                    if not explicit_pinned and "text" not in model.modalities and "code" not in model.modalities:
+                        rejection_reasons.append(f"{model.id}: missing text/chat modality")
+                        continue
+                    # Gate 6: Context window sufficiency
+                    if model.context_window < estimated_input_tokens + 256:
+                        rejection_reasons.append(
+                            f"{model.id}: context window {model.context_window} too small for ~{estimated_input_tokens} tokens"
+                        )
+                        continue
+
+                    seen_model_ids.add(model.id)
+                    if explicit_pinned:
+                        reason = f"Explicit selection: {provider.display_name} ({model.model_slug}) via {provider.proxy_policy.value}"
+                    else:
+                        reason = (
+                            f"Category #{rule.category_id} ({rule.category_slug}, c={triage.complexity}) -> {model.id} "
+                            f"({model.cost_tier.value}, {provider.proxy_policy.value}, {assessment.triage_source.value})"
+                        )
+                        if rejection_reasons:
+                            reason += f"; skipped: {'; '.join(rejection_reasons[:3])}"
+
+                    escalations = list(rule.escalation_targets[:3])
+                    if (
+                        self._enable_mock
+                        and "mock/mock-reasoning" not in escalations
+                        and model.id != "mock/mock-reasoning"
+                    ):
+                        escalations.append("mock/mock-reasoning")
+
+                    eligible.append(
+                        SelectedRoute(
+                            provider=provider,
+                            model=model,
+                            triage=triage,
+                            triage_source=assessment.triage_source,
+                            triage_latency_ms=assessment.triage_latency_ms,
+                            egress_country=egress_country,
+                            decision_reason=reason,
+                            escalation_targets=escalations,
+                            required_contours=list(assessment.required_contours),
+                            escalation_recommended=assessment.escalation_recommended,
+                        )
                     )
-                    if rejection_reasons:
-                        reason += f"; skipped: {'; '.join(rejection_reasons[:3])}"
+                    if len(eligible) >= max_candidates:
+                        return assessment, eligible, rejection_reasons
 
-                escalations = list(rule.escalation_targets[:3])
-                if self._enable_mock and "mock/mock-reasoning" not in escalations and model.id != "mock/mock-reasoning":
-                    escalations.append("mock/mock-reasoning")
+        if not eligible:
+            raise RouteExhaustedError(
+                "No eligible provider/model passed routing gates.",
+                reasons=rejection_reasons or ["No matching candidates"],
+            )
+        return assessment, eligible, rejection_reasons
 
-                return triage, SelectedRoute(
-                    provider=provider,
-                    model=model,
-                    triage=triage,
-                    triage_source=triage_source,
-                    triage_latency_ms=latency_ms,
-                    egress_country=egress_country,
-                    decision_reason=reason,
-                    escalation_targets=escalations,
-                )
-
-        raise RouteExhaustedError(
-            "No eligible provider/model passed routing gates.",
-            reasons=rejection_reasons or ["No matching candidates"],
+    async def preview_route(
+        self,
+        request: ChatPromptRequest,
+        *,
+        extra_context_tokens: int = 0,
+    ) -> tuple[TriageOutput, SelectedRoute]:
+        assessment, eligible, _reasons = await self.select_candidate_routes(
+            request,
+            extra_context_tokens=extra_context_tokens,
+            max_candidates=1,
         )
+        return assessment.triage, eligible[0]
 
     async def create_and_persist_receipt(
         self,
@@ -294,19 +475,7 @@ class Stage1Router:
         obs_list = list(obsidian_refs or [])
         files_list = list(attached_files or [])
         obs_count = len(obs_list)
-        est_usd = 0.0
-        est_rub = 0.0
-        if selected.model.billing_unit == "per_1m_tokens":
-            # Rough preview estimate for ~500 prompt + ~500 completion tokens
-            est_cost = (500 / 1_000_000.0) * selected.model.input_price + (
-                500 / 1_000_000.0
-            ) * selected.model.output_price
-            if selected.model.currency == "USD":
-                est_usd = round(est_cost, 6)
-                est_rub = round(est_cost * self._quota.fx_usd_rub, 4)
-            elif selected.model.currency == "RUB":
-                est_rub = round(est_cost, 4)
-                est_usd = round(est_cost / self._quota.fx_usd_rub, 6)
+        est_usd, est_rub = self.estimate_receipt_cost(selected.model)
 
         now = utc_now_iso()
         conn = await self._db.open_connection()
@@ -360,6 +529,10 @@ class Stage1Router:
             category_slug=selected.triage.category_slug,
             complexity=selected.triage.complexity,
             execution_mode=selected.triage.execution_mode,
+            triage_source=selected.triage_source,
+            triage_latency_ms=selected.triage_latency_ms,
+            fallback_used=selected.fallback_used,
+            fallback_reason=selected.fallback_reason,
             provider_id=selected.provider.id,
             model_id=selected.model.id,
             contour=selected.provider.contour,
@@ -375,3 +548,81 @@ class Stage1Router:
             decision_reason=selected.decision_reason,
             escalation_targets=selected.escalation_targets,
         )
+
+    async def update_receipt_after_fallback(
+        self,
+        *,
+        receipt: RoutingReceipt,
+        fallback_route: SelectedRoute,
+        fallback_reason: str,
+    ) -> RoutingReceipt:
+        """Persist fallback route transition on an active RoutingReceipt before first token."""
+        est_usd, est_rub = self.estimate_receipt_cost(fallback_route.model)
+        updated_reason = f"[Fallback: {fallback_reason}] {fallback_route.decision_reason}"
+
+        conn = await self._db.open_connection()
+        try:
+            await conn.execute(
+                """
+                UPDATE routing_receipts
+                SET provider_id = ?,
+                    model_id = ?,
+                    contour = ?,
+                    cost_tier = ?,
+                    proxy_policy_applied = ?,
+                    egress_country = ?,
+                    estimated_cost_usd = ?,
+                    estimated_cost_rub = ?,
+                    decision_reason = ?,
+                    escalation_targets_json = ?
+                WHERE id = ?;
+                """,
+                (
+                    fallback_route.provider.id,
+                    fallback_route.model.id,
+                    fallback_route.provider.contour.value,
+                    fallback_route.model.cost_tier.value,
+                    fallback_route.provider.proxy_policy.value,
+                    fallback_route.egress_country,
+                    est_usd,
+                    est_rub,
+                    updated_reason,
+                    json.dumps(fallback_route.escalation_targets, ensure_ascii=False),
+                    receipt.id,
+                ),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        return receipt.model_copy(
+            update={
+                "provider_id": fallback_route.provider.id,
+                "model_id": fallback_route.model.id,
+                "contour": fallback_route.provider.contour,
+                "cost_tier": fallback_route.model.cost_tier,
+                "proxy_policy_applied": fallback_route.provider.proxy_policy,
+                "egress_country": fallback_route.egress_country,
+                "estimated_cost_usd": est_usd,
+                "estimated_cost_rub": est_rub,
+                "decision_reason": updated_reason,
+                "escalation_targets": fallback_route.escalation_targets,
+                "fallback_used": True,
+                "fallback_reason": fallback_reason,
+            }
+        )
+
+    def estimate_receipt_cost(self, model: ProviderModel) -> tuple[float, float]:
+        est_usd = 0.0
+        est_rub = 0.0
+        if model.billing_unit == "per_1m_tokens":
+            est_cost = (500 / 1_000_000.0) * model.input_price + (
+                500 / 1_000_000.0
+            ) * model.output_price
+            if model.currency == "USD":
+                est_usd = round(est_cost, 6)
+                est_rub = round(est_cost * self._quota.fx_usd_rub, 4)
+            elif model.currency == "RUB":
+                est_rub = round(est_cost, 4)
+                est_usd = round(est_cost / self._quota.fx_usd_rub, 6) if self._quota.fx_usd_rub > 0 else 0.0
+        return est_usd, est_rub

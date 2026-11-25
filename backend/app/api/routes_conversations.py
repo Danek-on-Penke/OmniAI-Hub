@@ -22,6 +22,7 @@ from app.core.models import (
     ObsidianRefItem,
     ProxyPolicy,
     RoutingReceipt,
+    TriageSource,
     utc_now_iso,
 )
 
@@ -171,6 +172,11 @@ async def get_conversation(
         receipt: RoutingReceipt | None = None
         if rec_raw is not None:
             obs_count = int(rec_raw["obsidian_chunks_count"] or 0)
+            reason_str = str(rec_raw["decision_reason"])
+            fb_used = reason_str.startswith("[Fallback:")
+            fb_reason: str | None = None
+            if fb_used and "]" in reason_str:
+                fb_reason = reason_str[len("[Fallback:") : reason_str.index("]")].strip()
             receipt = RoutingReceipt(
                 id=str(rec_raw["id"]),
                 block_id=BlockId(str(rec_raw["block_id"])),
@@ -178,6 +184,10 @@ async def get_conversation(
                 category_slug=str(rec_raw["category_slug"]),
                 complexity=int(rec_raw["complexity"]),
                 execution_mode=ExecutionMode(str(rec_raw["execution_mode"])),
+                triage_source=TriageSource(str(rec_raw["triage_source"] or "heuristic_fallback")),
+                triage_latency_ms=int(rec_raw["triage_latency_ms"] or 0),
+                fallback_used=fb_used,
+                fallback_reason=fb_reason,
                 provider_id=str(rec_raw["provider_id"]),
                 model_id=str(rec_raw["model_id"]),
                 contour=Contour(str(rec_raw["contour"])),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from typing import Any
@@ -13,15 +14,19 @@ from pydantic import BaseModel
 
 from app.api.deps import AppContainer, ContainerDep
 from app.core.models import (
+    AuditSeverity,
     ChatPromptRequest,
+    Contour,
     CostPreference,
     ExecutionMode,
     RoutingReceipt,
+    TriageSource,
     WsDirection,
     WsEventType,
     utc_now_iso,
 )
 from app.core.security import PathSecurityError
+from app.memory.embeddings import estimate_tokens
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
 
@@ -30,6 +35,11 @@ router = APIRouter(prefix="/api/v1/chat", tags=["Chat & Router"])
 
 class TriagePreviewResponse(BaseModel):
     triage: dict[str, Any]
+    triage_source: TriageSource
+    triage_latency_ms: int
+    required_contours: list[Contour]
+    suggested_skills: list[str]
+    escalation_recommended: bool
     receipt_preview: RoutingReceipt
 
 
@@ -101,12 +111,63 @@ async def _update_message_content(
         await conn.close()
 
 
+def _receipt_ws_payload(
+    *,
+    receipt: RoutingReceipt,
+    conversation_id: str,
+    message_id: str,
+) -> dict[str, Any]:
+    return {
+        "receipt_id": receipt.id,
+        "conversation_id": conversation_id,
+        "message_id": message_id,
+        "block_id": receipt.block_id.value,
+        "category_id": receipt.category_id,
+        "category_slug": receipt.category_slug,
+        "complexity": receipt.complexity,
+        "execution_mode": receipt.execution_mode.value,
+        "triage_source": receipt.triage_source.value,
+        "triage_latency_ms": receipt.triage_latency_ms,
+        "fallback_used": receipt.fallback_used,
+        "fallback_reason": receipt.fallback_reason,
+        "provider_id": receipt.provider_id,
+        "model_id": receipt.model_id,
+        "contour": receipt.contour.value,
+        "cost_tier": receipt.cost_tier.value,
+        "proxy_policy_applied": receipt.proxy_policy_applied.value,
+        "egress_country": receipt.egress_country,
+        "activated_skills": receipt.activated_skills,
+        "obsidian_chunks_count": receipt.obsidian_chunks_count,
+        "obsidian_refs": [ref.model_dump() for ref in receipt.obsidian_refs],
+        "attached_files": receipt.attached_files,
+        "estimated_cost_usd": receipt.estimated_cost_usd,
+        "estimated_cost_rub": receipt.estimated_cost_rub,
+        "decision_reason": receipt.decision_reason,
+        "escalation_targets": receipt.escalation_targets,
+    }
+
+
+async def _pick_next_fallback_route(
+    container: AppContainer,
+    remaining_candidates: list[SelectedRoute],
+) -> tuple[int, SelectedRoute] | None:
+    for offset, cand in enumerate(remaining_candidates):
+        cb_ok, _, _ = await container.circuit_breaker.can_execute(cand.provider.id)
+        if not cb_ok:
+            continue
+        quota_ok, _ = await container.quota_ledger.has_available_quota(cand.provider.id)
+        if not quota_ok:
+            continue
+        return offset, cand
+    return None
+
+
 async def _stream_chat_task(
     *,
     container: AppContainer,
     conversation_id: str,
     assistant_message_id: str,
-    selected: SelectedRoute,
+    candidate_routes: list[SelectedRoute],
     receipt: RoutingReceipt,
     escalated: bool,
     system_prompt: str = "",
@@ -117,53 +178,152 @@ async def _stream_chat_task(
     completion_tokens = 0
     reasoning_tokens = 0
 
+    active_idx = 0
+    active_route = candidate_routes[0]
+    active_receipt = receipt
+
     try:
         # Yield briefly so the HTTP 202 response can reach the client before deltas fly.
         await asyncio.sleep(0)
         history = await _load_history_messages(container, conversation_id, assistant_message_id)
         if system_prompt.strip():
             history = [{"role": "system", "content": system_prompt}, *history]
-        adapter = container.registry.resolve_adapter(selected.provider)
-        if adapter is None:
-            raise ProviderCallError(
-                f"No adapter available for contour {selected.provider.contour.value}",
-                error_code="ADAPTER_UNAVAILABLE",
-            )
 
-        async for chunk in adapter.stream_chat(
-            provider=selected.provider,
-            model_slug=selected.model.model_slug,
-            messages=history,
-        ):
-            if chunk.delta_text:
-                accumulated.append(chunk.delta_text)
+        while True:
+            current_route = candidate_routes[active_idx]
+            active_route = current_route
+            try:
+                adapter = container.registry.resolve_adapter(current_route.provider)
+                if adapter is None:
+                    raise ProviderCallError(
+                        f"No adapter available for contour {current_route.provider.contour.value}",
+                        error_code="ADAPTER_UNAVAILABLE",
+                    )
+
+                async for chunk in adapter.stream_chat(
+                    provider=current_route.provider,
+                    model_slug=current_route.model.model_slug,
+                    messages=history,
+                ):
+                    if chunk.delta_text:
+                        accumulated.append(chunk.delta_text)
+                        await container.ws_hub.broadcast(
+                            WsDirection.SERVER_TO_CLIENT,
+                            WsEventType.CHAT_DELTA,
+                            {
+                                "conversation_id": conversation_id,
+                                "message_id": assistant_message_id,
+                                "delta_text": chunk.delta_text,
+                                "is_reasoning": chunk.is_reasoning,
+                            },
+                        )
+                    if chunk.prompt_tokens is not None:
+                        prompt_tokens = chunk.prompt_tokens
+                    if chunk.completion_tokens is not None:
+                        completion_tokens = chunk.completion_tokens
+                    if chunk.reasoning_tokens is not None:
+                        reasoning_tokens = chunk.reasoning_tokens
+                break
+            except ProviderCallError as exc:
+                safe_msg = container.redactor.redact(exc.message)
+                await container.circuit_breaker.record_failure(
+                    current_route.provider.id,
+                    status_code=exc.status_code,
+                    error_code=exc.error_code,
+                    message=safe_msg,
+                    retry_after_sec=exc.retry_after_sec,
+                    geo_blocked=exc.is_geo_blocked,
+                )
+
+                # Runtime automatic fallback only before first token arrives to client
+                next_pick = (
+                    await _pick_next_fallback_route(container, candidate_routes[active_idx + 1 :])
+                    if not accumulated
+                    else None
+                )
+                if next_pick is not None:
+                    offset, fallback_route = next_pick
+                    fallback_reason = f"{current_route.model.id}: {safe_msg}"
+                    await container.audit.log_event(
+                        event_type="ROUTE_FALLBACK",
+                        actor="router",
+                        severity=AuditSeverity.WARN,
+                        target_type="routing_receipt",
+                        target_id=active_receipt.id,
+                        payload={
+                            "from_provider": current_route.provider.id,
+                            "from_model": current_route.model.id,
+                            "to_provider": fallback_route.provider.id,
+                            "to_model": fallback_route.model.id,
+                            "error_code": exc.error_code,
+                            "reason": safe_msg,
+                        },
+                    )
+                    active_receipt = await container.router.update_receipt_after_fallback(
+                        receipt=active_receipt,
+                        fallback_route=fallback_route,
+                        fallback_reason=fallback_reason,
+                    )
+                    await container.ws_hub.broadcast(
+                        WsDirection.SERVER_TO_CLIENT,
+                        WsEventType.CHAT_RECEIPT,
+                        _receipt_ws_payload(
+                            receipt=active_receipt,
+                            conversation_id=conversation_id,
+                            message_id=assistant_message_id,
+                        ),
+                    )
+                    active_idx = active_idx + 1 + offset
+                    continue
+
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                partial_text = "".join(accumulated)
+                stored_text = (
+                    partial_text
+                    if partial_text
+                    else f"[Ошибка {current_route.provider.id}: {safe_msg}]"
+                )
+                await _update_message_content(
+                    container,
+                    assistant_message_id,
+                    conversation_id,
+                    stored_text,
+                )
                 await container.ws_hub.broadcast(
                     WsDirection.SERVER_TO_CLIENT,
-                    WsEventType.CHAT_DELTA,
+                    WsEventType.SYSTEM_ERROR,
+                    {
+                        "error_code": exc.error_code,
+                        "message": safe_msg,
+                        "recoverable": True,
+                    },
+                )
+                await container.ws_hub.broadcast(
+                    WsDirection.SERVER_TO_CLIENT,
+                    WsEventType.CHAT_COMPLETED,
                     {
                         "conversation_id": conversation_id,
                         "message_id": assistant_message_id,
-                        "delta_text": chunk.delta_text,
-                        "is_reasoning": chunk.is_reasoning,
+                        "finish_reason": "fallback_required",
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": max(0, len(partial_text) // 4),
+                        "cost_usd": 0.0,
+                        "cost_rub": 0.0,
+                        "latency_ms": latency_ms,
                     },
                 )
-            if chunk.prompt_tokens is not None:
-                prompt_tokens = chunk.prompt_tokens
-            if chunk.completion_tokens is not None:
-                completion_tokens = chunk.completion_tokens
-            if chunk.reasoning_tokens is not None:
-                reasoning_tokens = chunk.reasoning_tokens
+                return
 
         full_text = "".join(accumulated)
         latency_ms = int((time.perf_counter() - t0) * 1000)
 
         await _update_message_content(container, assistant_message_id, conversation_id, full_text)
-        await container.circuit_breaker.record_success(selected.provider.id)
+        await container.circuit_breaker.record_success(active_route.provider.id)
         usage = await container.quota_ledger.record_usage(
-            provider_id=selected.provider.id,
-            model=selected.model,
-            receipt_id=receipt.id,
-            category_id=receipt.category_id,
+            provider_id=active_route.provider.id,
+            model=active_route.model,
+            receipt_id=active_receipt.id,
+            category_id=active_receipt.category_id,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             reasoning_tokens=reasoning_tokens,
@@ -209,43 +369,6 @@ async def _stream_chat_task(
             },
         )
         raise
-    except ProviderCallError as exc:
-        safe_msg = container.redactor.redact(exc.message)
-        latency_ms = int((time.perf_counter() - t0) * 1000)
-        await container.circuit_breaker.record_failure(
-            selected.provider.id,
-            status_code=exc.status_code,
-            error_code=exc.error_code,
-            message=safe_msg,
-            retry_after_sec=exc.retry_after_sec,
-            geo_blocked=exc.is_geo_blocked,
-        )
-        partial_text = "".join(accumulated)
-        stored_text = partial_text if partial_text else f"[Ошибка {selected.provider.id}: {safe_msg}]"
-        await _update_message_content(container, assistant_message_id, conversation_id, stored_text)
-        await container.ws_hub.broadcast(
-            WsDirection.SERVER_TO_CLIENT,
-            WsEventType.SYSTEM_ERROR,
-            {
-                "error_code": exc.error_code,
-                "message": safe_msg,
-                "recoverable": True,
-            },
-        )
-        await container.ws_hub.broadcast(
-            WsDirection.SERVER_TO_CLIENT,
-            WsEventType.CHAT_COMPLETED,
-            {
-                "conversation_id": conversation_id,
-                "message_id": assistant_message_id,
-                "finish_reason": "fallback_required",
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": max(0, len(partial_text) // 4),
-                "cost_usd": 0.0,
-                "cost_rub": 0.0,
-                "latency_ms": latency_ms,
-            },
-        )
     except Exception as exc:  # unexpected runtime error
         safe_msg = container.redactor.redact(f"{type(exc).__name__}: {exc}")
         latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -307,7 +430,7 @@ async def _start_completion(
             conv_project_id = str(existing["project_id"])
 
     try:
-        _triage, selected = await container.router.preview_route(req)
+        assessment, candidate_routes, _reasons = await container.router.select_candidate_routes(req)
     except RouteExhaustedError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -321,7 +444,7 @@ async def _start_completion(
     try:
         assembled = await container.context_builder.build(
             request=req,
-            triage=_triage,
+            triage=assessment.triage,
             conversation_project_id=conv_project_id,
         )
     except PathSecurityError as exc:
@@ -339,6 +462,26 @@ async def _start_completion(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"error_code": "CONTEXT_ERROR", "message": str(exc)},
         ) from exc
+
+    # Re-evaluate candidate routes when assembled context exceeds primary model's context window
+    total_tokens_est = estimate_tokens(req.prompt) + assembled.total_tokens_est
+    if candidate_routes[0].model.context_window < total_tokens_est + 256:
+        try:
+            assessment, candidate_routes, _reasons = await container.router.select_candidate_routes(
+                req,
+                extra_context_tokens=assembled.total_tokens_est,
+            )
+        except RouteExhaustedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error_code": "ROUTE_EXHAUSTED",
+                    "message": exc.message,
+                    "details": {"reasons": exc.reasons},
+                },
+            ) from exc
+
+    selected = candidate_routes[0]
 
     now = utc_now_iso()
     user_msg_id = uuid4().hex
@@ -411,30 +554,11 @@ async def _start_completion(
     await container.ws_hub.broadcast(
         WsDirection.SERVER_TO_CLIENT,
         WsEventType.CHAT_RECEIPT,
-        {
-            "receipt_id": receipt.id,
-            "conversation_id": conv_id,
-            "message_id": assistant_msg_id,
-            "block_id": receipt.block_id.value,
-            "category_id": receipt.category_id,
-            "category_slug": receipt.category_slug,
-            "complexity": receipt.complexity,
-            "execution_mode": receipt.execution_mode.value,
-            "provider_id": receipt.provider_id,
-            "model_id": receipt.model_id,
-            "contour": receipt.contour.value,
-            "cost_tier": receipt.cost_tier.value,
-            "proxy_policy_applied": receipt.proxy_policy_applied.value,
-            "egress_country": receipt.egress_country,
-            "activated_skills": receipt.activated_skills,
-            "obsidian_chunks_count": receipt.obsidian_chunks_count,
-            "obsidian_refs": obsidian_refs_payload,
-            "attached_files": receipt.attached_files,
-            "estimated_cost_usd": receipt.estimated_cost_usd,
-            "estimated_cost_rub": receipt.estimated_cost_rub,
-            "decision_reason": receipt.decision_reason,
-            "escalation_targets": receipt.escalation_targets,
-        },
+        _receipt_ws_payload(
+            receipt=receipt,
+            conversation_id=conv_id,
+            message_id=assistant_msg_id,
+        ),
     )
 
     task = asyncio.create_task(
@@ -442,7 +566,7 @@ async def _start_completion(
             container=container,
             conversation_id=conv_id,
             assistant_message_id=assistant_msg_id,
-            selected=selected,
+            candidate_routes=candidate_routes,
             receipt=receipt,
             escalated=escalated_from_receipt_id is not None,
             system_prompt=assembled.system_prompt,
@@ -463,7 +587,10 @@ async def preview_triage(
     container: ContainerDep,
 ) -> TriagePreviewResponse:
     try:
-        triage, selected = await container.router.preview_route(req)
+        assessment, candidate_routes, _reasons = await container.router.select_candidate_routes(
+            req,
+            max_candidates=2,
+        )
     except RouteExhaustedError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -477,7 +604,7 @@ async def preview_triage(
     try:
         assembled = await container.context_builder.build(
             request=req,
-            triage=triage,
+            triage=assessment.triage,
             conversation_project_id=req.project_id,
         )
     except PathSecurityError as exc:
@@ -491,6 +618,35 @@ async def preview_triage(
             detail={"error_code": "CONTEXT_NOT_FOUND", "message": str(exc)},
         ) from exc
 
+    total_tokens_est = estimate_tokens(req.prompt) + assembled.total_tokens_est
+    if candidate_routes[0].model.context_window < total_tokens_est + 256:
+        try:
+            assessment, candidate_routes, _reasons = await container.router.select_candidate_routes(
+                req,
+                extra_context_tokens=assembled.total_tokens_est,
+                max_candidates=2,
+            )
+        except RouteExhaustedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error_code": "ROUTE_EXHAUSTED",
+                    "message": exc.message,
+                    "details": {"reasons": exc.reasons},
+                },
+            ) from exc
+
+    selected = candidate_routes[0]
+    triage = assessment.triage
+    est_usd, est_rub = container.router.estimate_receipt_cost(selected.model)
+    suggested_skills = assembled.activated_skills or list(triage.skills)
+    contours: list[Contour] = []
+    for raw_c in selected.required_contours:
+        with contextlib.suppress(ValueError):
+            contours.append(Contour(raw_c))
+    if not contours:
+        contours = [selected.provider.contour]
+
     receipt = RoutingReceipt(
         id="preview",
         block_id=triage.block_id,
@@ -498,23 +654,32 @@ async def preview_triage(
         category_slug=triage.category_slug,
         complexity=triage.complexity,
         execution_mode=triage.execution_mode,
+        triage_source=selected.triage_source,
+        triage_latency_ms=selected.triage_latency_ms,
+        fallback_used=False,
+        fallback_reason=None,
         provider_id=selected.provider.id,
         model_id=selected.model.id,
         contour=selected.provider.contour,
         cost_tier=selected.model.cost_tier,
         proxy_policy_applied=selected.provider.proxy_policy,
         egress_country=selected.egress_country,
-        activated_skills=assembled.activated_skills,
+        activated_skills=suggested_skills,
         obsidian_chunks_count=assembled.obsidian_chunks_count,
         obsidian_refs=assembled.obsidian_refs,
         attached_files=assembled.attached_files,
-        estimated_cost_usd=0.0,
-        estimated_cost_rub=0.0,
+        estimated_cost_usd=est_usd,
+        estimated_cost_rub=est_rub,
         decision_reason=selected.decision_reason,
         escalation_targets=selected.escalation_targets,
     )
     return TriagePreviewResponse(
         triage=triage.model_dump(mode="json"),
+        triage_source=selected.triage_source,
+        triage_latency_ms=selected.triage_latency_ms,
+        required_contours=contours,
+        suggested_skills=suggested_skills,
+        escalation_recommended=selected.escalation_recommended,
         receipt_preview=receipt,
     )
 

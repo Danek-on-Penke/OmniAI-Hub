@@ -91,6 +91,13 @@
                 "type": "string",
                 "enum": ["direct_chat", "single_cli_agent", "multi_agent_orchestrator", "specialized_pipeline", "web_handoff"]
               },
+              "triage_source": {
+                "type": "string",
+                "enum": ["llm_triage", "heuristic_fallback", "manual_override"]
+              },
+              "triage_latency_ms": { "type": "integer", "minimum": 0 },
+              "fallback_used": { "type": "boolean" },
+              "fallback_reason": { "type": ["string", "null"] },
               "provider_id": { "type": "string" },
               "model_id": { "type": "string" },
               "contour": {

@@ -432,6 +432,10 @@ class RoutingReceipt(BaseModel):
     category_slug: str
     complexity: int = Field(ge=1, le=5)
     execution_mode: ExecutionMode
+    triage_source: TriageSource = TriageSource.HEURISTIC_FALLBACK
+    triage_latency_ms: int = 0
+    fallback_used: bool = False
+    fallback_reason: str | None = None
     provider_id: str
     model_id: str
     contour: Contour
@@ -860,3 +864,49 @@ class ApprovalRequestItem(BaseModel):
 class ApprovalResolveRequest(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     decision_note: str | None = None
+
+
+class LlmOpsProviderBreakdown(BaseModel):
+    provider_id: str
+    requests: int
+    tokens: int
+    cost_usd: float
+    cost_rub: float
+
+
+class LlmOpsCategoryBreakdown(BaseModel):
+    category_id: int = Field(ge=1, le=25)
+    category_slug: str
+    block_id: BlockId
+    requests: int
+    tokens: int
+    cost_usd: float
+    cost_rub: float
+    escalated_count: int = 0
+
+
+class LlmOpsDayBreakdown(BaseModel):
+    date: str
+    requests: int
+    tokens: int
+    cost_usd: float
+    cost_rub: float
+
+
+class LlmOpsAnalytics(BaseModel):
+    total_requests: int
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_cost_usd: float
+    total_cost_rub: float
+    avg_latency_ms: float
+    escalation_rate_pct: float
+    fallback_count: int = 0
+    fallback_rate_pct: float = 0.0
+    circuit_trip_count: int = 0
+    estimated_savings_usd: float = 0.0
+    estimated_savings_rub: float = 0.0
+    fx_usd_rub: float
+    by_provider: list[LlmOpsProviderBreakdown] = Field(default_factory=list)
+    by_category: list[LlmOpsCategoryBreakdown] = Field(default_factory=list)
+    by_day: list[LlmOpsDayBreakdown] = Field(default_factory=list)

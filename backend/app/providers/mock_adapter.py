@@ -66,7 +66,7 @@ class MockProviderAdapter(ProviderAdapter):
                 section_excerpts.append(stripped[:160])
 
         if section_excerpts:
-            lines.append("\n> " + " | ".join(section_excerpts[:10]) + "\n")
+            lines.append("\n> " + " | ".join(section_excerpts[:10]) + "\n\n")
 
         return lines
 
@@ -122,10 +122,12 @@ class MockProviderAdapter(ProviderAdapter):
                 "- Контур: `direct_api` (`DIRECT`)\n",
                 "- Стриминг: WebSocket `chat.delta` -> `chat.completed`\n",
                 *context_chunks,
-                "\n```python\ndef omniai_ping() -> dict[str, str]:\n",
+                "\n\n```python\ndef omniai_ping() -> dict[str, str]:\n",
                 f'    return {{"model": "{model_slug}", "status": "ok"}}\n```\n\n',
-                "| Параметр | Значение |\n| :--- | :--- |\n",
-                f"| Модель | `{model_slug}` |\n| Режим | `mock_deterministic` |\n",
+                "| Параметр | Значение |\n",
+                "| :--- | :--- |\n",
+                f"| Модель | `{model_slug}` |\n",
+                "| Режим | `mock_deterministic` |\n\n",
             ]
             delay = 0.01
 

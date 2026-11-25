@@ -178,16 +178,6 @@ def create_app(
         )
         await registry.preload_secrets_into_redactor()
 
-        stage1_router = Stage1Router(
-            db=db,
-            registry=registry,
-            circuit_breaker=circuit_breaker,
-            quota_ledger=quota_ledger,
-            geo_checker=geo_checker,
-            matrix=routing_matrix_cfg,
-            enable_mock=resolved_settings.is_mock_enabled,
-        )
-
         skill_loader = SkillLoaderService(
             db=db,
             repo_root=resolved_settings.repo_root,
@@ -201,6 +191,18 @@ def create_app(
         )
         await project_service.ensure_default_project()
         await skill_loader.sync_and_list_headers()
+
+        stage1_router = Stage1Router(
+            db=db,
+            registry=registry,
+            circuit_breaker=circuit_breaker,
+            quota_ledger=quota_ledger,
+            geo_checker=geo_checker,
+            matrix=routing_matrix_cfg,
+            enable_mock=resolved_settings.is_mock_enabled,
+            skill_loader=skill_loader,
+            project_service=project_service,
+        )
 
         obsidian_indexer = ObsidianIndexerService(
             db=db,
