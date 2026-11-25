@@ -19,6 +19,7 @@ from app.core.models import (
     CostTier,
     ExecutionMode,
     MessageUsage,
+    ObsidianRefItem,
     ProxyPolicy,
     RoutingReceipt,
     utc_now_iso,
@@ -146,11 +147,30 @@ async def get_conversation(
         await conn.close()
 
     messages: list[ChatMessage] = []
+    last_user_obs_refs: list[ObsidianRefItem] = []
+    last_user_files: list[str] = []
+
     for mr in msg_rows:
         msg_id = str(mr["id"])
+        role = mr["role"]
+        msg_attachments = [str(x) for x in json.loads(str(mr["attachments_json"] or "[]"))]
+        raw_obs = json.loads(str(mr["obsidian_refs_json"] or "[]"))
+        msg_obs_refs = [
+            ObsidianRefItem.model_validate(item)
+            if isinstance(item, dict)
+            else ObsidianRefItem(rel_path=str(item), note_title=str(item), citation=f"[[{item}]]")
+            for item in raw_obs
+        ]
+        msg_skills = [str(x) for x in json.loads(str(mr["skills_used_json"] or "[]"))]
+
+        if role == "user":
+            last_user_obs_refs = msg_obs_refs
+            last_user_files = msg_attachments
+
         rec_raw = receipts_by_msg.get(msg_id)
         receipt: RoutingReceipt | None = None
         if rec_raw is not None:
+            obs_count = int(rec_raw["obsidian_chunks_count"] or 0)
             receipt = RoutingReceipt(
                 id=str(rec_raw["id"]),
                 block_id=BlockId(str(rec_raw["block_id"])),
@@ -165,7 +185,9 @@ async def get_conversation(
                 proxy_policy_applied=ProxyPolicy(str(rec_raw["proxy_policy_applied"])),
                 egress_country=rec_raw["egress_country"],
                 activated_skills=json.loads(str(rec_raw["activated_skills_json"] or "[]")),
-                obsidian_chunks_count=int(rec_raw["obsidian_chunks_count"] or 0),
+                obsidian_chunks_count=obs_count,
+                obsidian_refs=last_user_obs_refs if obs_count > 0 else [],
+                attached_files=last_user_files,
                 estimated_cost_usd=float(rec_raw["estimated_cost_usd"] or 0.0),
                 estimated_cost_rub=float(rec_raw["estimated_cost_rub"] or 0.0),
                 decision_reason=str(rec_raw["decision_reason"]),
@@ -190,8 +212,11 @@ async def get_conversation(
             ChatMessage(
                 id=msg_id,
                 conversation_id=conversation_id,
-                role=mr["role"],
+                role=role,
                 content=str(mr["content"]),
+                attachments=msg_attachments,
+                obsidian_refs=msg_obs_refs,
+                skills_used=msg_skills,
                 created_at=str(mr["created_at"]),
                 receipt=receipt,
                 usage=usage,

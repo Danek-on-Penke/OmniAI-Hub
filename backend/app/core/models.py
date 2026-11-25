@@ -130,6 +130,51 @@ class WsEventType(StrEnum):
     SYSTEM_ERROR = "system.error"
 
 
+class ObsidianSyncStatus(StrEnum):
+    IDLE = "IDLE"
+    SCANNING = "SCANNING"
+    EMBEDDING = "EMBEDDING"
+    ERROR = "ERROR"
+
+
+class ObsidianEmbeddingMode(StrEnum):
+    LOCAL_DETERMINISTIC = "local_deterministic"
+    OLLAMA = "ollama"
+    FTS_ONLY = "fts_only"
+
+
+class McpDirection(StrEnum):
+    CLIENT = "client"
+    LOCAL_SERVER = "local_server"
+
+
+class McpTransport(StrEnum):
+    STDIO = "stdio"
+    STREAMABLE_HTTP = "streamable_http"
+    SSE = "sse"
+
+
+class McpHealthStatus(StrEnum):
+    CONNECTED = "CONNECTED"
+    DISCONNECTED = "DISCONNECTED"
+    ERROR = "ERROR"
+
+
+class ApprovalType(StrEnum):
+    DAG_PLAN = "DAG_PLAN"
+    GUARDRAIL_COMMAND = "GUARDRAIL_COMMAND"
+    MERGE_WORKTREE = "MERGE_WORKTREE"
+    ESCALATION_OVERRIDE = "ESCALATION_OVERRIDE"
+    HANDOFF_SUBMIT = "HANDOFF_SUBMIT"
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
 # ---------------------------------------------------------------------------
 # YAML Config Models (providers.schema.json, routing-matrix.schema.json, guardrails.schema.json)
 # ---------------------------------------------------------------------------
@@ -372,6 +417,14 @@ class ChatPromptRequest(BaseModel):
     mentioned_skills: list[str] = Field(default_factory=list)
 
 
+class ObsidianRefItem(BaseModel):
+    rel_path: str
+    note_title: str
+    heading_path: str = ""
+    citation: str
+    rrf_score: float = 0.0
+
+
 class RoutingReceipt(BaseModel):
     id: str
     block_id: BlockId
@@ -387,6 +440,8 @@ class RoutingReceipt(BaseModel):
     egress_country: str | None = None
     activated_skills: list[str] = Field(default_factory=list)
     obsidian_chunks_count: int = 0
+    obsidian_refs: list[ObsidianRefItem] = Field(default_factory=list)
+    attached_files: list[str] = Field(default_factory=list)
     estimated_cost_usd: float = 0.0
     estimated_cost_rub: float = 0.0
     decision_reason: str
@@ -504,6 +559,9 @@ class ChatMessage(BaseModel):
     conversation_id: str
     role: Literal["system", "user", "assistant", "tool"]
     content: str
+    attachments: list[str] = Field(default_factory=list)
+    obsidian_refs: list[ObsidianRefItem] = Field(default_factory=list)
+    skills_used: list[str] = Field(default_factory=list)
     created_at: str
     receipt: RoutingReceipt | None = None
     usage: MessageUsage | None = None
@@ -557,3 +615,248 @@ class WsEventEnvelope(BaseModel):
     direction: WsDirection
     event_type: WsEventType
     payload: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 Contracts: Projects, Obsidian Memory, Skills, MCP & Approvals
+# ---------------------------------------------------------------------------
+
+
+class Project(BaseModel):
+    id: str
+    name: str
+    root_path: str
+    default_branch: str = "main"
+    is_active: bool = False
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    root_path: str = Field(min_length=1)
+    default_branch: str = "main"
+
+
+class ProjectAgentsMdResponse(BaseModel):
+    project_id: str
+    exists: bool
+    content: str
+    sha256: str | None = None
+    updated_at: str | None = None
+
+
+class ProjectFileEntry(BaseModel):
+    rel_path: str
+    size_bytes: int
+
+
+class ProjectFileContentResponse(BaseModel):
+    project_id: str
+    rel_path: str
+    content: str
+    size_bytes: int
+    truncated: bool = False
+
+
+class ObsidianConfigRequest(BaseModel):
+    vault_path: str = Field(min_length=1)
+    embedding_mode: ObsidianEmbeddingMode | None = None
+    auto_reindex: bool = True
+
+
+class ObsidianStatus(BaseModel):
+    vault_path: str | None = None
+    vault_configured: bool
+    sync_status: ObsidianSyncStatus
+    watcher_active: bool
+    embedding_mode: ObsidianEmbeddingMode
+    embedding_dim: int
+    sqlite_vec_available: bool
+    notes_count: int
+    chunks_count: int
+    last_indexed_at: str | None = None
+    last_error: str | None = None
+
+
+class ObsidianReindexRequest(BaseModel):
+    full: bool = False
+
+
+class ObsidianReindexResponse(BaseModel):
+    status: ObsidianStatus
+    indexed_notes: int
+    skipped_notes: int
+    deleted_notes: int
+    total_chunks: int
+
+
+class ObsidianSearchRequest(BaseModel):
+    query: str = Field(min_length=1)
+    tags: list[str] = Field(default_factory=list)
+    folder: str | None = None
+    mode: Literal["hybrid", "fts", "vec"] = "hybrid"
+    limit: int = Field(default=8, ge=1, le=50)
+
+
+class ObsidianSearchChunk(BaseModel):
+    chunk_id: int
+    note_id: str
+    rel_path: str
+    note_title: str
+    heading_path: str
+    citation: str
+    content: str
+    tags: list[str] = Field(default_factory=list)
+    token_count: int
+    rrf_score: float
+    fts_rank: int | None = None
+    vec_rank: int | None = None
+
+
+class ObsidianSearchResponse(BaseModel):
+    query: str
+    mode_used: str
+    total_hits: int
+    chunks: list[ObsidianSearchChunk] = Field(default_factory=list)
+
+
+class ObsidianNoteSummary(BaseModel):
+    id: str
+    rel_path: str
+    title: str
+    tags: list[str] = Field(default_factory=list)
+    word_count: int
+    last_indexed_at: str | None = None
+
+
+class ObsidianNoteDetail(BaseModel):
+    rel_path: str
+    title: str
+    frontmatter: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
+    outgoing_links: list[str] = Field(default_factory=list)
+    sections: list[str] = Field(default_factory=list)
+    content: str
+
+
+class SkillHeader(BaseModel):
+    id: str
+    name: str
+    description: str
+    version: str = "1.0.0"
+    file_path: str
+    source: Literal["workspace", "project", "global"] = "workspace"
+    categories: list[int] = Field(default_factory=list)
+    triggers: list[str] = Field(default_factory=list)
+    is_meta_skill: bool = False
+    composed_skills: list[str] = Field(default_factory=list)
+    required_contours: list[str] = Field(default_factory=list)
+    required_mcp_tools: list[str] = Field(default_factory=list)
+    has_references: bool = False
+    has_scripts: bool = False
+    enabled: bool = True
+
+
+class SkillDetail(BaseModel):
+    header: SkillHeader
+    markdown_content: str
+    body: str
+    references: list[str] = Field(default_factory=list)
+    scripts: list[str] = Field(default_factory=list)
+    resources: list[str] = Field(default_factory=list)
+
+
+class SkillCreateRequest(BaseModel):
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    version: str = "1.0.0"
+    categories: list[int] = Field(default_factory=lambda: [1])
+    triggers: list[str] = Field(default_factory=list)
+    markdown_content: str | None = None
+
+
+class SkillPutRequest(BaseModel):
+    markdown_content: str = Field(min_length=1)
+
+
+class SkillTemplateResponse(BaseModel):
+    markdown_content: str
+
+
+class SkillReferenceResponse(BaseModel):
+    skill_name: str
+    rel_path: str
+    content: str
+
+
+class McpToolInfo(BaseModel):
+    name: str
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    is_mutating: bool = False
+
+
+class McpServerCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    transport: McpTransport
+    command_or_url: str = Field(min_length=1)
+    args: list[str] = Field(default_factory=list)
+    env_refs: dict[str, str] = Field(default_factory=dict)
+    mutating_tools: list[str] = Field(default_factory=list)
+
+
+class McpServerStatus(BaseModel):
+    id: str
+    name: str
+    direction: McpDirection
+    transport: McpTransport
+    command_or_url: str
+    args: list[str] = Field(default_factory=list)
+    env_refs: dict[str, str] = Field(default_factory=dict)
+    mutating_tools: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    health_status: McpHealthStatus
+    last_connected_at: str | None = None
+    tools_count: int = 0
+    last_error: str | None = None
+
+
+class McpToolCallRequest(BaseModel):
+    tool_name: str = Field(min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    approval_id: str | None = None
+
+
+class McpToolCallResult(BaseModel):
+    server_id: str
+    tool_name: str
+    status: Literal["COMPLETED", "APPROVAL_REQUIRED", "DENIED", "ERROR"]
+    guardrail_decision: GuardrailDecision
+    approval_id: str | None = None
+    content: list[dict[str, Any]] = Field(default_factory=list)
+    is_error: bool = False
+
+
+class LocalMcpServerInfo(BaseModel):
+    http_endpoint: str
+    stdio_command: str
+    stdio_args: list[str] = Field(default_factory=list)
+    tools: list[McpToolInfo] = Field(default_factory=list)
+    client_snippets: dict[str, str] = Field(default_factory=dict)
+
+
+class ApprovalRequestItem(BaseModel):
+    id: str
+    approval_type: ApprovalType
+    status: ApprovalStatus
+    mcp_server_id: str | None = None
+    title: str
+    description: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    decision_note: str | None = None
+    created_at: str
+    resolved_at: str | None = None
+
+
+class ApprovalResolveRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    decision_note: str | None = None

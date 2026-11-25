@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from typing import Any
 from uuid import uuid4
@@ -20,6 +21,7 @@ from app.core.models import (
     WsEventType,
     utc_now_iso,
 )
+from app.core.security import PathSecurityError
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
 
@@ -107,6 +109,7 @@ async def _stream_chat_task(
     selected: SelectedRoute,
     receipt: RoutingReceipt,
     escalated: bool,
+    system_prompt: str = "",
 ) -> None:
     t0 = time.perf_counter()
     accumulated: list[str] = []
@@ -118,6 +121,8 @@ async def _stream_chat_task(
         # Yield briefly so the HTTP 202 response can reach the client before deltas fly.
         await asyncio.sleep(0)
         history = await _load_history_messages(container, conversation_id, assistant_message_id)
+        if system_prompt.strip():
+            history = [{"role": "system", "content": system_prompt}, *history]
         adapter = container.registry.resolve_adapter(selected.provider)
         if adapter is None:
             raise ProviderCallError(
@@ -283,6 +288,24 @@ async def _start_completion(
     req: ChatPromptRequest,
     escalated_from_receipt_id: str | None = None,
 ) -> ChatCompletionAcceptedResponse:
+    conv_id = req.conversation_id
+    conv_project_id: str | None = req.project_id
+    if conv_id:
+        conn_check = await container.db.open_connection()
+        try:
+            cur = await conn_check.execute(
+                "SELECT id, project_id FROM conversations WHERE id = ?;",
+                (conv_id,),
+            )
+            existing = await cur.fetchone()
+            await cur.close()
+        finally:
+            await conn_check.close()
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Conversation {conv_id!r} not found")
+        if conv_project_id is None and existing["project_id"]:
+            conv_project_id = str(existing["project_id"])
+
     try:
         _triage, selected = await container.router.preview_route(req)
     except RouteExhaustedError as exc:
@@ -295,20 +318,36 @@ async def _start_completion(
             },
         ) from exc
 
+    try:
+        assembled = await container.context_builder.build(
+            request=req,
+            triage=_triage,
+            conversation_project_id=conv_project_id,
+        )
+    except PathSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "PATH_SECURITY_ERROR", "message": str(exc)},
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "CONTEXT_NOT_FOUND", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "CONTEXT_ERROR", "message": str(exc)},
+        ) from exc
+
     now = utc_now_iso()
-    conv_id = req.conversation_id
     user_msg_id = uuid4().hex
     assistant_msg_id = uuid4().hex
+    obsidian_refs_payload = [ref.model_dump() for ref in assembled.obsidian_refs]
 
     conn = await container.db.open_connection()
     try:
-        if conv_id:
-            cur = await conn.execute("SELECT id FROM conversations WHERE id = ?;", (conv_id,))
-            existing = await cur.fetchone()
-            await cur.close()
-            if existing is None:
-                raise HTTPException(status_code=404, detail=f"Conversation {conv_id!r} not found")
-        else:
+        if not conv_id:
             conv_id = uuid4().hex
             auto_title = req.prompt.strip().splitlines()[0][:64] or "Новый диалог"
             await conn.execute(
@@ -316,15 +355,32 @@ async def _start_completion(
                 INSERT INTO conversations (id, project_id, title, cost_preference, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?);
                 """,
-                (conv_id, req.project_id, auto_title, req.cost_preference.value, now, now),
+                (
+                    conv_id,
+                    assembled.project_id or req.project_id,
+                    auto_title,
+                    req.cost_preference.value,
+                    now,
+                    now,
+                ),
             )
 
         await conn.execute(
             """
-            INSERT INTO messages (id, conversation_id, role, content, created_at)
-            VALUES (?, ?, 'user', ?, ?);
+            INSERT INTO messages (
+                id, conversation_id, role, content, attachments_json,
+                obsidian_refs_json, skills_used_json, created_at
+            ) VALUES (?, ?, 'user', ?, ?, ?, ?, ?);
             """,
-            (user_msg_id, conv_id, req.prompt, now),
+            (
+                user_msg_id,
+                conv_id,
+                req.prompt,
+                json.dumps(assembled.attached_files, ensure_ascii=False),
+                json.dumps(obsidian_refs_payload, ensure_ascii=False),
+                json.dumps(assembled.activated_skills, ensure_ascii=False),
+                now,
+            ),
         )
         await conn.execute(
             """
@@ -346,6 +402,9 @@ async def _start_completion(
         conversation_id=conv_id,
         message_id=assistant_msg_id,
         selected=selected,
+        activated_skills=assembled.activated_skills,
+        obsidian_refs=assembled.obsidian_refs,
+        attached_files=assembled.attached_files,
         escalated_from_receipt_id=escalated_from_receipt_id,
     )
 
@@ -369,6 +428,8 @@ async def _start_completion(
             "egress_country": receipt.egress_country,
             "activated_skills": receipt.activated_skills,
             "obsidian_chunks_count": receipt.obsidian_chunks_count,
+            "obsidian_refs": obsidian_refs_payload,
+            "attached_files": receipt.attached_files,
             "estimated_cost_usd": receipt.estimated_cost_usd,
             "estimated_cost_rub": receipt.estimated_cost_rub,
             "decision_reason": receipt.decision_reason,
@@ -384,6 +445,7 @@ async def _start_completion(
             selected=selected,
             receipt=receipt,
             escalated=escalated_from_receipt_id is not None,
+            system_prompt=assembled.system_prompt,
         )
     )
     container.ws_hub.register_stream(assistant_msg_id, task)
@@ -412,6 +474,23 @@ async def preview_triage(
             },
         ) from exc
 
+    try:
+        assembled = await container.context_builder.build(
+            request=req,
+            triage=triage,
+            conversation_project_id=req.project_id,
+        )
+    except PathSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "PATH_SECURITY_ERROR", "message": str(exc)},
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "CONTEXT_NOT_FOUND", "message": str(exc)},
+        ) from exc
+
     receipt = RoutingReceipt(
         id="preview",
         block_id=triage.block_id,
@@ -425,8 +504,10 @@ async def preview_triage(
         cost_tier=selected.model.cost_tier,
         proxy_policy_applied=selected.provider.proxy_policy,
         egress_country=selected.egress_country,
-        activated_skills=triage.skills,
-        obsidian_chunks_count=0,
+        activated_skills=assembled.activated_skills,
+        obsidian_chunks_count=assembled.obsidian_chunks_count,
+        obsidian_refs=assembled.obsidian_refs,
+        attached_files=assembled.attached_files,
         estimated_cost_usd=0.0,
         estimated_cost_rub=0.0,
         decision_reason=selected.decision_reason,
@@ -480,9 +561,17 @@ async def escalate_chat_completion(
             raise HTTPException(status_code=404, detail=f"Receipt {body.receipt_id!r} not found")
 
         conv_id = str(rec["conversation_id"])
+        c_cur = await conn.execute(
+            "SELECT project_id FROM conversations WHERE id = ?;",
+            (conv_id,),
+        )
+        conv_row = await c_cur.fetchone()
+        await c_cur.close()
+
         m_cur = await conn.execute(
             """
-            SELECT content FROM messages
+            SELECT content, attachments_json, obsidian_refs_json, skills_used_json
+            FROM messages
             WHERE conversation_id = ? AND role = 'user'
             ORDER BY created_at DESC, rowid DESC
             LIMIT 1;
@@ -499,17 +588,28 @@ async def escalate_chat_completion(
 
     target_model = body.target_model_id
     if not target_model:
-        import json
-
         targets = json.loads(str(rec["escalation_targets_json"] or "[]"))
         if targets:
             target_model = str(targets[0])
 
+    prev_files = [str(x) for x in json.loads(str(msg_row["attachments_json"] or "[]"))]
+    prev_obs_raw = json.loads(str(msg_row["obsidian_refs_json"] or "[]"))
+    prev_obs: list[str] = []
+    for item in prev_obs_raw:
+        rel = item.get("rel_path") if isinstance(item, dict) else str(item)
+        if rel and rel not in prev_obs:
+            prev_obs.append(str(rel))
+    prev_skills = [str(x) for x in json.loads(str(msg_row["skills_used_json"] or "[]"))]
+
     req = ChatPromptRequest(
         conversation_id=conv_id,
+        project_id=str(conv_row["project_id"]) if conv_row and conv_row["project_id"] else None,
         prompt=str(msg_row["content"]),
         cost_preference=CostPreference.QUALITY_FIRST,
         explicit_model_id=target_model,
+        mentioned_files=prev_files,
+        mentioned_obsidian_notes=prev_obs,
+        mentioned_skills=prev_skills,
     )
     return await _start_completion(
         container=container,

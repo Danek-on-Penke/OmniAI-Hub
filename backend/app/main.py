@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -22,7 +23,10 @@ from app.api.middleware import GatewaySecurityMiddleware
 from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
 from app.api.routes_future import router as future_router
+from app.api.routes_memory import router as memory_router
+from app.api.routes_projects import router as projects_router
 from app.api.routes_providers import router as providers_router
+from app.api.routes_skills import router as skills_router
 from app.api.routes_system import router as system_router
 from app.api.ws_hub import WsHub, ws_router
 from app.core.config import AppSettings, load_settings
@@ -35,8 +39,12 @@ from app.core.yaml_loader import (
     load_providers_config,
     load_routing_matrix_config,
 )
+from app.memory.context_builder import ContextBuilder
+from app.memory.obsidian_indexer import ObsidianIndexerService
+from app.memory.obsidian_search import ObsidianSearchService
 from app.network.geo_drift import GeoDriftChecker
 from app.network.proxy_router import ProxyRouter
+from app.projects.project_service import ProjectService
 from app.providers.base import ProviderAdapter
 from app.providers.circuit_breaker import CircuitBreakerService
 from app.providers.direct_api import DirectApiAdapter
@@ -45,6 +53,7 @@ from app.providers.mock_adapter import MockProviderAdapter
 from app.providers.quota_ledger import QuotaLedgerService
 from app.providers.registry import ProviderRegistryService
 from app.router.stage1_router import Stage1Router
+from app.skills.skill_loader import SkillLoaderService
 
 logger = logging.getLogger("omniai.main")
 
@@ -69,6 +78,8 @@ def create_app(
     keyring_backend: KeyringBackendProtocol | None = None,
     proxy_transport_factory: Any | None = None,
     geo_check_endpoint_override: str | None = None,
+    skills_dir_override: Path | None = None,
+    obsidian_debounce_sec: float = 0.75,
 ) -> FastAPI:
     """Create configured FastAPI application with strict lifespan isolation."""
     resolved_settings = settings or load_settings(argv=[])
@@ -159,6 +170,40 @@ def create_app(
             enable_mock=resolved_settings.is_mock_enabled,
         )
 
+        skill_loader = SkillLoaderService(
+            db=db,
+            repo_root=resolved_settings.repo_root,
+            workspace_skills_dir=skills_dir_override,
+            scan_global=skills_dir_override is None,
+        )
+        project_service = ProjectService(
+            db=db,
+            repo_root=resolved_settings.repo_root,
+            skill_loader=skill_loader,
+        )
+        await project_service.ensure_default_project()
+        await skill_loader.sync_and_list_headers()
+
+        obsidian_indexer = ObsidianIndexerService(
+            db=db,
+            settings=resolved_settings,
+            audit=audit,
+            ws_emit=ws_hub.broadcast,
+            debounce_sec=obsidian_debounce_sec,
+        )
+        obsidian_search = ObsidianSearchService(db=db, indexer=obsidian_indexer)
+        context_builder = ContextBuilder(
+            project_service=project_service,
+            skill_loader=skill_loader,
+            obsidian_search=obsidian_search,
+            redactor=redactor,
+        )
+
+        obsidian_boot_task: asyncio.Task[Any] | None = None
+        if obsidian_indexer.vault_path is not None:
+            await obsidian_indexer.start_watcher()
+            obsidian_boot_task = asyncio.create_task(obsidian_indexer.reindex_all(full=False))
+
         dev_session_path: Path | None = None
         if resolved_settings.mode == "dev":
             dev_session_path = _write_dev_session_file(resolved_settings)
@@ -177,6 +222,11 @@ def create_app(
             registry=registry,
             router=stage1_router,
             ws_hub=ws_hub,
+            obsidian_indexer=obsidian_indexer,
+            obsidian_search=obsidian_search,
+            skill_loader=skill_loader,
+            project_service=project_service,
+            context_builder=context_builder,
             providers_cfg=providers_cfg,
             routing_matrix_cfg=routing_matrix_cfg,
             guardrails_cfg=guardrails_cfg,
@@ -208,6 +258,11 @@ def create_app(
         try:
             yield
         finally:
+            if obsidian_boot_task is not None and not obsidian_boot_task.done():
+                obsidian_boot_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await obsidian_boot_task
+            await obsidian_indexer.stop_watcher()
             await ws_hub.shutdown()
             await proxy_router.aclose()
             if dev_session_path is not None and dev_session_path.exists():
@@ -240,6 +295,9 @@ def create_app(
         return JSONResponse(status_code=exc.status_code, content=err.model_dump())
 
     app.include_router(system_router)
+    app.include_router(projects_router)
+    app.include_router(memory_router)
+    app.include_router(skills_router)
     app.include_router(conversations_router)
     app.include_router(providers_router)
     app.include_router(chat_router)

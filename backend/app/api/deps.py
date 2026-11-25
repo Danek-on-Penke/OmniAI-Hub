@@ -13,12 +13,17 @@ if TYPE_CHECKING:
     from app.core.database import AuditLogger, DatabaseManager
     from app.core.models import GuardrailsConfig, ProvidersRegistryConfig, RoutingMatrixConfig
     from app.core.security import SecretRedactor, SecretVault
+    from app.memory.context_builder import ContextBuilder
+    from app.memory.obsidian_indexer import ObsidianIndexerService
+    from app.memory.obsidian_search import ObsidianSearchService
     from app.network.geo_drift import GeoDriftChecker
     from app.network.proxy_router import ProxyRouter
+    from app.projects.project_service import ProjectService
     from app.providers.circuit_breaker import CircuitBreakerService
     from app.providers.quota_ledger import QuotaLedgerService
     from app.providers.registry import ProviderRegistryService
     from app.router.stage1_router import Stage1Router
+    from app.skills.skill_loader import SkillLoaderService
 
 
 @dataclass
@@ -36,6 +41,11 @@ class AppContainer:
     registry: ProviderRegistryService
     router: Stage1Router
     ws_hub: WsHub
+    obsidian_indexer: ObsidianIndexerService
+    obsidian_search: ObsidianSearchService
+    skill_loader: SkillLoaderService
+    project_service: ProjectService
+    context_builder: ContextBuilder
     providers_cfg: ProvidersRegistryConfig
     routing_matrix_cfg: RoutingMatrixConfig
     guardrails_cfg: GuardrailsConfig

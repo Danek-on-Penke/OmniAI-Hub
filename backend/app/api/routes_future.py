@@ -59,22 +59,6 @@ async def handoff_sessions_submit(session_id: str) -> None:
     _not_implemented("Browser Handoff")
 
 
-@router.get("/projects", tags=["Projects"])
-async def projects_list() -> None:
-    _not_implemented("Projects management")
-
-
-@router.post("/projects", tags=["Projects"])
-async def projects_create() -> None:
-    _not_implemented("Projects management")
-
-
-@router.post("/projects/{project_id}/activate", tags=["Projects"])
-async def projects_activate(project_id: str) -> None:
-    del project_id
-    _not_implemented("Projects management")
-
-
 @router.get("/orchestrator/runs", tags=["Code Orchestrator"])
 async def orchestrator_runs_list() -> None:
     _not_implemented("Code Orchestrator")
@@ -141,38 +125,6 @@ async def artifacts_pin(artifact_id: str) -> None:
 async def artifacts_download(artifact_id: str) -> None:
     del artifact_id
     _not_implemented("Artifact Store")
-
-
-@router.get("/memory/obsidian/status", tags=["Memory & Skills & MCP"])
-async def obsidian_status() -> None:
-    _not_implemented("Obsidian RAG")
-
-
-@router.post("/memory/obsidian/reindex", tags=["Memory & Skills & MCP"])
-async def obsidian_reindex() -> None:
-    _not_implemented("Obsidian RAG")
-
-
-@router.post("/memory/obsidian/search", tags=["Memory & Skills & MCP"])
-async def obsidian_search() -> None:
-    _not_implemented("Obsidian RAG")
-
-
-@router.get("/skills", tags=["Memory & Skills & MCP"])
-async def skills_list() -> None:
-    _not_implemented("Skills loader")
-
-
-@router.get("/skills/{skill_name}", tags=["Memory & Skills & MCP"])
-async def skills_get(skill_name: str) -> None:
-    del skill_name
-    _not_implemented("Skills loader")
-
-
-@router.put("/skills/{skill_name}", tags=["Memory & Skills & MCP"])
-async def skills_put(skill_name: str) -> None:
-    del skill_name
-    _not_implemented("Skills loader")
 
 
 @router.get("/mcp/servers", tags=["Memory & Skills & MCP"])

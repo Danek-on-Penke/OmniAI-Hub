@@ -108,6 +108,21 @@
               "egress_country": { "type": ["string", "null"] },
               "activated_skills": { "type": "array", "items": { "type": "string" } },
               "obsidian_chunks_count": { "type": "integer", "minimum": 0 },
+              "obsidian_refs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["rel_path", "note_title", "citation"],
+                  "properties": {
+                    "rel_path": { "type": "string" },
+                    "note_title": { "type": "string" },
+                    "heading_path": { "type": "string" },
+                    "citation": { "type": "string" },
+                    "rrf_score": { "type": "number" }
+                  }
+                }
+              },
+              "attached_files": { "type": "array", "items": { "type": "string" } },
               "estimated_cost_usd": { "type": "number", "minimum": 0 },
               "estimated_cost_rub": { "type": "number", "minimum": 0 },
               "decision_reason": { "type": "string" },

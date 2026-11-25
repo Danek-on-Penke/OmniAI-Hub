@@ -15,6 +15,7 @@ from app.core.models import (
     Contour,
     CostPreference,
     ExecutionMode,
+    ObsidianRefItem,
     ProviderModel,
     ProviderStatus,
     ProxyPolicy,
@@ -279,9 +280,20 @@ class Stage1Router:
         conversation_id: str,
         message_id: str,
         selected: SelectedRoute,
+        activated_skills: list[str] | None = None,
+        obsidian_refs: list[ObsidianRefItem] | None = None,
+        attached_files: list[str] | None = None,
         escalated_from_receipt_id: str | None = None,
     ) -> RoutingReceipt:
         receipt_id = uuid4().hex
+        skills_list = (
+            list(activated_skills)
+            if activated_skills is not None
+            else list(selected.triage.skills)
+        )
+        obs_list = list(obsidian_refs or [])
+        files_list = list(attached_files or [])
+        obs_count = len(obs_list)
         est_usd = 0.0
         est_rub = 0.0
         if selected.model.billing_unit == "per_1m_tokens":
@@ -308,7 +320,7 @@ class Stage1Router:
                     egress_country, activated_skills_json, obsidian_chunks_count,
                     estimated_cost_usd, estimated_cost_rub, decision_reason,
                     escalation_targets_json, escalated_from_receipt_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?);
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     receipt_id,
@@ -327,7 +339,8 @@ class Stage1Router:
                     selected.model.cost_tier.value,
                     selected.provider.proxy_policy.value,
                     selected.egress_country,
-                    json.dumps(selected.triage.skills, ensure_ascii=False),
+                    json.dumps(skills_list, ensure_ascii=False),
+                    obs_count,
                     est_usd,
                     est_rub,
                     selected.decision_reason,
@@ -353,8 +366,10 @@ class Stage1Router:
             cost_tier=selected.model.cost_tier,
             proxy_policy_applied=selected.provider.proxy_policy,
             egress_country=selected.egress_country,
-            activated_skills=selected.triage.skills,
-            obsidian_chunks_count=0,
+            activated_skills=skills_list,
+            obsidian_chunks_count=obs_count,
+            obsidian_refs=obs_list,
+            attached_files=files_list,
             estimated_cost_usd=est_usd,
             estimated_cost_rub=est_rub,
             decision_reason=selected.decision_reason,

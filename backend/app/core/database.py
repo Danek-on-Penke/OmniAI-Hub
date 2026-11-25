@@ -167,6 +167,8 @@ class DatabaseManager:
         try:
             conn.row_factory = aiosqlite.Row
             await apply_connection_pragmas(conn)
+            if self.sqlite_vec_available:
+                await try_load_sqlite_vec(conn)
             return conn
         except BaseException:
             await conn.close()

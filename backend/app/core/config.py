@@ -36,6 +36,7 @@ class AppSettings(BaseModel):
     artifacts_dir: Path | None = None
     worktree_dir: Path | None = None
     obsidian_vault: Path | None = None
+    obsidian_embedding_mode: Literal["local_deterministic", "ollama", "fts_only"] = "local_deterministic"
     config_file: Path | None = None
     repo_root: Path = Field(default_factory=default_repo_root)
     enable_mock: bool | None = None
@@ -101,6 +102,34 @@ class AppSettings(BaseModel):
         return self.data_dir / "cache"
 
     @property
+    def effective_config_file(self) -> Path:
+        return self.config_file or (self.data_dir / "config.yaml")
+
+    def persist_obsidian_config(
+        self,
+        *,
+        vault_path: Path | None,
+        embedding_mode: Literal["local_deterministic", "ollama", "fts_only"],
+    ) -> Path:
+        """Persist Obsidian Vault path and embedding mode to local config.yaml."""
+        cfg_path = self.effective_config_file
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = _read_yaml_mapping(cfg_path)
+        if vault_path is not None:
+            existing["obsidian_vault"] = str(vault_path)
+        else:
+            existing.pop("obsidian_vault", None)
+        existing["obsidian_embedding_mode"] = embedding_mode
+        cfg_path.write_text(
+            yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        self.obsidian_vault = vault_path
+        self.obsidian_embedding_mode = embedding_mode
+        self.config_file = cfg_path
+        return cfg_path
+
+    @property
     def is_mock_enabled(self) -> bool:
         if self.enable_mock is not None:
             return self.enable_mock
@@ -156,6 +185,11 @@ def build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--artifacts-dir", type=str, default=None)
     parser.add_argument("--worktree-dir", type=str, default=None)
     parser.add_argument("--obsidian-vault", type=str, default=None)
+    parser.add_argument(
+        "--obsidian-embedding-mode",
+        choices=["local_deterministic", "ollama", "fts_only"],
+        default=None,
+    )
     parser.add_argument("--config", type=str, default=None)
     parser.add_argument("--enable-mock", dest="enable_mock", action="store_true", default=None)
     parser.add_argument("--disable-mock", dest="enable_mock", action="store_false")
@@ -230,6 +264,21 @@ def load_settings(
             raw_enable_mock = bool(yaml_cfg["enable_mock"])
 
     mode_val = str(pick(parsed.mode, "OMNIAI_MODE", "mode", "prod"))
+    emb_mode_raw = str(
+        pick(
+            parsed.obsidian_embedding_mode,
+            "OMNIAI_OBSIDIAN_EMBEDDING_MODE",
+            "obsidian_embedding_mode",
+            "local_deterministic",
+        )
+    )
+    emb_mode: Literal["local_deterministic", "ollama", "fts_only"]
+    if emb_mode_raw == "ollama":
+        emb_mode = "ollama"
+    elif emb_mode_raw == "fts_only":
+        emb_mode = "fts_only"
+    else:
+        emb_mode = "local_deterministic"
     dev_token = env.get("OMNIAI_DEV_TOKEN")
     token = dev_token.strip() if (mode_val == "dev" and dev_token and dev_token.strip()) else secrets.token_urlsafe(32)
 
@@ -241,6 +290,7 @@ def load_settings(
         artifacts_dir=pick(parsed.artifacts_dir, "OMNIAI_ARTIFACTS_DIR", "artifacts_dir"),
         worktree_dir=pick(parsed.worktree_dir, "OMNIAI_WORKTREE_DIR", "worktree_dir"),
         obsidian_vault=pick(parsed.obsidian_vault, "OMNIAI_OBSIDIAN_VAULT", "obsidian_vault"),
+        obsidian_embedding_mode=emb_mode,
         config_file=cfg_path if cfg_path.exists() else None,
         repo_root=repo_root or default_repo_root(),
         enable_mock=raw_enable_mock,

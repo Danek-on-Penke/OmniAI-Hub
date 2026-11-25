@@ -223,6 +223,78 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Project" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /projects/{project_id}/agents-md:
+    get:
+      tags: [Projects]
+      summary: Чтение контракта AGENTS.md выбранного проекта
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Содержимое AGENTS.md
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectAgentsMdResponse" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /projects/{project_id}/files:
+    get:
+      tags: [Projects]
+      summary: Поиск и список файлов проекта для автодополнения @file
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: Список относительных путей файлов проекта
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProjectFileEntry" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /projects/{project_id}/file:
+    get:
+      tags: [Projects]
+      summary: Безопасное чтение файла проекта через SafePathResolver
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Содержимое текстового файла проекта
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFileContentResponse" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /conversations:
     get:
@@ -765,14 +837,56 @@ paths:
       responses:
         "200":
           description: Статус индексации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObsidianStatus" }
+
+  /memory/obsidian/config:
+    put:
+      tags: [Memory & Skills & MCP]
+      summary: Настройка пути к Obsidian Vault и режима эмбеддингов
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vault_path]
+              properties:
+                vault_path: { type: string }
+                embedding_mode:
+                  type: string
+                  enum: [local_deterministic, ollama, fts_only]
+                auto_reindex: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Конфигурация Vault обновлена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObsidianStatus" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
 
   /memory/obsidian/reindex:
     post:
       tags: [Memory & Skills & MCP]
       summary: Принудительная полная или инкрементальная переиндексация Vault
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full: { type: boolean, default: false }
       responses:
         "202":
-          description: Переиндексация запущена
+          description: Переиндексация выполнена или запущена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObsidianReindexResponse" }
 
   /memory/obsidian/search:
     post:
@@ -788,23 +902,121 @@ paths:
               properties:
                 query: { type: string }
                 tags: { type: array, items: { type: string } }
+                folder: { type: string }
+                mode: { type: string, enum: [hybrid, fts, vec], default: hybrid }
                 limit: { type: integer, default: 8, minimum: 1, maximum: 50 }
       responses:
         "200":
           description: Ранжированные фрагменты заметок
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObsidianSearchResponse" }
+
+  /memory/obsidian/notes:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Список проиндексированных заметок Obsidian (для @obsidian автодополнения)
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 30, minimum: 1, maximum: 200 }
+      responses:
+        "200":
+          description: Список заметок Vault
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ObsidianNoteSummary" }
+
+  /memory/obsidian/note:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Безопасное чтение заметки Obsidian или её секции через SafePathResolver
+      parameters:
+        - name: rel_path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: section
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Содержимое заметки Obsidian
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObsidianNoteDetail" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /skills:
     get:
       tags: [Memory & Skills & MCP]
-      summary: Список YAML-заголовков скиллов (Progressive Disclosure)
+      summary: Список YAML-заголовков скиллов (Progressive Disclosure Фаза 1)
       responses:
         "200":
           description: Заголовки скиллов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SkillHeader" }
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Создание нового пользовательского скилла в .agents/skills/
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description]
+              properties:
+                name: { type: string }
+                description: { type: string }
+                version: { type: string, default: "1.0.0" }
+                categories: { type: array, items: { type: integer } }
+                triggers: { type: array, items: { type: string } }
+                markdown_content: { type: string }
+      responses:
+        "201":
+          description: Скилл создан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SkillDetail" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /skills/template:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Эталонный шаблон _template/SKILL.md для создания новых скиллов
+      responses:
+        "200":
+          description: Содержимое шаблона SKILL.md
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [markdown_content]
+                properties:
+                  markdown_content: { type: string }
 
   /skills/{skill_name}:
     get:
       tags: [Memory & Skills & MCP]
-      summary: Полное содержимое SKILL.md и перечень references/scripts
+      summary: Полное содержимое SKILL.md и перечень references/scripts (Фаза 2)
       parameters:
         - name: skill_name
           in: path
@@ -813,9 +1025,14 @@ paths:
       responses:
         "200":
           description: Полный скилл
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SkillDetail" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
     put:
       tags: [Memory & Skills & MCP]
-      summary: Обновление содержимого SKILL.md с проверкой YAML-схемы
+      summary: Обновление или сохранение SKILL.md с проверкой YAML-схемы
       parameters:
         - name: skill_name
           in: path
@@ -833,6 +1050,52 @@ paths:
       responses:
         "200":
           description: Скилл сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SkillDetail" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /skills/{skill_name}/reference:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Ленивое чтение файла из references/ скилла (Фаза 3 Progressive Disclosure)
+      parameters:
+        - name: skill_name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Содержимое reference-файла
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [skill_name, rel_path, content]
+                properties:
+                  skill_name: { type: string }
+                  rel_path: { type: string }
+                  content: { type: string }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /mcp/local:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Статус локального MCP-сервера Hub и сниппеты подключения для внешних агентов
+      responses:
+        "200":
+          description: Информация о локальном MCP-сервере Hub
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LocalMcpServerInfo" }
 
   /mcp/servers:
     get:
@@ -841,6 +1104,11 @@ paths:
       responses:
         "200":
           description: Список MCP
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/McpServerStatus" }
     post:
       tags: [Memory & Skills & MCP]
       summary: Добавление внешнего MCP-сервера
@@ -856,9 +1124,31 @@ paths:
                 transport: { type: string, enum: [stdio, streamable_http, sse] }
                 command_or_url: { type: string }
                 args: { type: array, items: { type: string } }
+                env_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                mutating_tools: { type: array, items: { type: string } }
       responses:
         "201":
           description: MCP-сервер зарегистрирован
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpServerStatus" }
+
+  /mcp/servers/{server_id}:
+    delete:
+      tags: [Memory & Skills & MCP]
+      summary: Удаление внешнего MCP-сервера
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: MCP-сервер удалён
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /mcp/servers/{server_id}/reconnect:
     post:
@@ -872,6 +1162,56 @@ paths:
       responses:
         "200":
           description: Переподключено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpServerStatus" }
+
+  /mcp/servers/{server_id}/tools:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Каталог discovered-инструментов подключённого MCP-сервера
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Список инструментов MCP-сервера
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/McpToolInfo" }
+
+  /mcp/servers/{server_id}/call:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Вызов инструмента MCP-сервера с проверкой Guardrails и записью в audit_logs
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool_name]
+              properties:
+                tool_name: { type: string }
+                arguments: { type: object }
+                approval_id: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Результат вызова инструмента (или запрос подтверждения HITL)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpToolCallResult" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
 
   /approvals:
     get:
@@ -884,6 +1224,11 @@ paths:
       responses:
         "200":
           description: Список запросов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ApprovalRequestItem" }
 
   /approvals/{approval_id}/resolve:
     post:
@@ -907,6 +1252,9 @@ paths:
       responses:
         "200":
           description: Решение зафиксировано
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalRequestItem" }
 
   /handoff/sessions:
     get:
@@ -1073,6 +1421,10 @@ components:
         egress_country: { type: string, nullable: true }
         activated_skills: { type: array, items: { type: string } }
         obsidian_chunks_count: { type: integer }
+        obsidian_refs:
+          type: array
+          items: { $ref: "#/components/schemas/ObsidianRefItem" }
+        attached_files: { type: array, items: { type: string } }
         estimated_cost_usd: { type: number }
         estimated_cost_rub: { type: number }
         decision_reason: { type: string }
@@ -1192,6 +1544,11 @@ components:
         conversation_id: { type: string }
         role: { type: string, enum: [system, user, assistant, tool] }
         content: { type: string }
+        attachments: { type: array, items: { type: string } }
+        obsidian_refs:
+          type: array
+          items: { $ref: "#/components/schemas/ObsidianRefItem" }
+        skills_used: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         receipt:
           allOf:
@@ -1252,3 +1609,218 @@ components:
         size_bytes: { type: integer }
         sha256: { type: string }
         pinned: { type: boolean }
+
+    ProjectAgentsMdResponse:
+      type: object
+      required: [project_id, exists, content]
+      properties:
+        project_id: { type: string }
+        exists: { type: boolean }
+        content: { type: string }
+        sha256: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    ProjectFileEntry:
+      type: object
+      required: [rel_path, size_bytes]
+      properties:
+        rel_path: { type: string }
+        size_bytes: { type: integer }
+
+    ProjectFileContentResponse:
+      type: object
+      required: [project_id, rel_path, content, size_bytes, truncated]
+      properties:
+        project_id: { type: string }
+        rel_path: { type: string }
+        content: { type: string }
+        size_bytes: { type: integer }
+        truncated: { type: boolean }
+
+    ObsidianStatus:
+      type: object
+      required: [vault_configured, sync_status, watcher_active, embedding_mode, embedding_dim, sqlite_vec_available, notes_count, chunks_count]
+      properties:
+        vault_path: { type: string, nullable: true }
+        vault_configured: { type: boolean }
+        sync_status: { type: string, enum: [IDLE, SCANNING, EMBEDDING, ERROR] }
+        watcher_active: { type: boolean }
+        embedding_mode: { type: string, enum: [local_deterministic, ollama, fts_only] }
+        embedding_dim: { type: integer }
+        sqlite_vec_available: { type: boolean }
+        notes_count: { type: integer }
+        chunks_count: { type: integer }
+        last_indexed_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string, nullable: true }
+
+    ObsidianReindexResponse:
+      type: object
+      required: [status, indexed_notes, skipped_notes, deleted_notes, total_chunks]
+      properties:
+        status: { $ref: "#/components/schemas/ObsidianStatus" }
+        indexed_notes: { type: integer }
+        skipped_notes: { type: integer }
+        deleted_notes: { type: integer }
+        total_chunks: { type: integer }
+
+    ObsidianRefItem:
+      type: object
+      required: [rel_path, note_title, citation]
+      properties:
+        rel_path: { type: string }
+        note_title: { type: string }
+        heading_path: { type: string }
+        citation: { type: string }
+        rrf_score: { type: number }
+
+    ObsidianSearchChunk:
+      type: object
+      required: [chunk_id, note_id, rel_path, note_title, heading_path, citation, content, token_count, rrf_score]
+      properties:
+        chunk_id: { type: integer }
+        note_id: { type: string }
+        rel_path: { type: string }
+        note_title: { type: string }
+        heading_path: { type: string }
+        citation: { type: string }
+        content: { type: string }
+        tags: { type: array, items: { type: string } }
+        token_count: { type: integer }
+        rrf_score: { type: number }
+        fts_rank: { type: integer, nullable: true }
+        vec_rank: { type: integer, nullable: true }
+
+    ObsidianSearchResponse:
+      type: object
+      required: [query, mode_used, total_hits, chunks]
+      properties:
+        query: { type: string }
+        mode_used: { type: string }
+        total_hits: { type: integer }
+        chunks:
+          type: array
+          items: { $ref: "#/components/schemas/ObsidianSearchChunk" }
+
+    ObsidianNoteSummary:
+      type: object
+      required: [id, rel_path, title, tags, word_count]
+      properties:
+        id: { type: string }
+        rel_path: { type: string }
+        title: { type: string }
+        tags: { type: array, items: { type: string } }
+        word_count: { type: integer }
+        last_indexed_at: { type: string, format: date-time, nullable: true }
+
+    ObsidianNoteDetail:
+      type: object
+      required: [rel_path, title, frontmatter, tags, outgoing_links, sections, content]
+      properties:
+        rel_path: { type: string }
+        title: { type: string }
+        frontmatter: { type: object }
+        tags: { type: array, items: { type: string } }
+        outgoing_links: { type: array, items: { type: string } }
+        sections: { type: array, items: { type: string } }
+        content: { type: string }
+
+    SkillHeader:
+      type: object
+      required: [id, name, description, version, file_path, categories, triggers, is_meta_skill, composed_skills, enabled]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        version: { type: string }
+        file_path: { type: string }
+        source: { type: string, enum: [workspace, project, global] }
+        categories: { type: array, items: { type: integer } }
+        triggers: { type: array, items: { type: string } }
+        is_meta_skill: { type: boolean }
+        composed_skills: { type: array, items: { type: string } }
+        required_contours: { type: array, items: { type: string } }
+        required_mcp_tools: { type: array, items: { type: string } }
+        has_references: { type: boolean }
+        has_scripts: { type: boolean }
+        enabled: { type: boolean }
+
+    SkillDetail:
+      type: object
+      required: [header, markdown_content, body, references, scripts, resources]
+      properties:
+        header: { $ref: "#/components/schemas/SkillHeader" }
+        markdown_content: { type: string }
+        body: { type: string }
+        references: { type: array, items: { type: string } }
+        scripts: { type: array, items: { type: string } }
+        resources: { type: array, items: { type: string } }
+
+    McpToolInfo:
+      type: object
+      required: [name, description, is_mutating]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        input_schema: { type: object }
+        is_mutating: { type: boolean }
+
+    McpServerStatus:
+      type: object
+      required: [id, name, direction, transport, command_or_url, args, mutating_tools, enabled, health_status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        direction: { type: string, enum: [client, local_server] }
+        transport: { type: string, enum: [stdio, streamable_http, sse] }
+        command_or_url: { type: string }
+        args: { type: array, items: { type: string } }
+        env_refs:
+          type: object
+          additionalProperties: { type: string }
+        mutating_tools: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        health_status: { type: string, enum: [CONNECTED, DISCONNECTED, ERROR] }
+        last_connected_at: { type: string, format: date-time, nullable: true }
+        tools_count: { type: integer }
+        last_error: { type: string, nullable: true }
+
+    McpToolCallResult:
+      type: object
+      required: [server_id, tool_name, status, guardrail_decision, content]
+      properties:
+        server_id: { type: string }
+        tool_name: { type: string }
+        status: { type: string, enum: [COMPLETED, APPROVAL_REQUIRED, DENIED, ERROR] }
+        guardrail_decision: { type: string, enum: [AUTO_ALLOW, ASK_USER, HARD_DENY] }
+        approval_id: { type: string, nullable: true }
+        content: { type: array, items: { type: object } }
+        is_error: { type: boolean }
+
+    LocalMcpServerInfo:
+      type: object
+      required: [http_endpoint, stdio_command, stdio_args, tools]
+      properties:
+        http_endpoint: { type: string }
+        stdio_command: { type: string }
+        stdio_args: { type: array, items: { type: string } }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/McpToolInfo" }
+        client_snippets:
+          type: object
+          additionalProperties: { type: string }
+
+    ApprovalRequestItem:
+      type: object
+      required: [id, approval_type, status, title, description, payload, created_at]
+      properties:
+        id: { type: string }
+        approval_type: { type: string, enum: [DAG_PLAN, GUARDRAIL_COMMAND, MERGE_WORKTREE, ESCALATION_OVERRIDE, HANDOFF_SUBMIT] }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED] }
+        mcp_server_id: { type: string, nullable: true }
+        title: { type: string }
+        description: { type: string }
+        payload: { type: object }
+        decision_note: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time, nullable: true }
