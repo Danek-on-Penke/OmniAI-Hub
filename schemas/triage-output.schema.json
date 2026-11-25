@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/triage-output.schema.json",
+  "title": "OmniAI Hub Triage Classifier Output Schema",
+  "description": "Строгий JSON-контракт ответа классифицирующей модели Ступени 1 (Triage Engine).",
+  "type": "object",
+  "required": [
+    "block_id",
+    "category_id",
+    "category_slug",
+    "complexity",
+    "needs_web_search",
+    "skills",
+    "obsidian_queries",
+    "execution_mode",
+    "confidence",
+    "reasoning_brief"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "block_id": {
+      "type": "string",
+      "enum": ["I", "II", "III", "IV", "V", "VI"]
+    },
+    "category_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 25
+    },
+    "category_slug": {
+      "type": "string",
+      "enum": [
+        "llm_reasoning_analytics",
+        "deep_research_rag",
+        "copywriting_editing_translation",
+        "data_analysis_bi_sql",
+        "coding_autonomous_agents",
+        "vibe_coding_prototyping",
+        "code_review_qa_devops_appsec",
+        "workflow_orchestration_computer_use",
+        "image_generation_nodes",
+        "photo_editing_upscale_tryon",
+        "video_generation_storyboard",
+        "video_editing_avatars_dubbing",
+        "3d_generation_textures_arch",
+        "ui_ux_presentations_diagrams",
+        "tts_voice_cloning_realtime",
+        "music_sfx_mastering_stems",
+        "stt_asr_meeting_summary",
+        "personal_productivity_notes_mail",
+        "marketing_seo_smm_sales",
+        "education_tutoring_stem",
+        "legal_finance_hr_career",
+        "health_psychology_fitness",
+        "gamedev_assets_npc_narrative",
+        "ocr_pdf_cv_robotics",
+        "ai_infra_local_llmops"
+      ]
+    },
+    "complexity": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "needs_web_search": {
+      "type": "boolean"
+    },
+    "skills": {
+      "type": "array",
+      "maxItems": 5,
+      "items": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" }
+    },
+    "obsidian_queries": {
+      "type": "array",
+      "maxItems": 3,
+      "items": { "type": "string", "minLength": 2, "maxLength": 160 }
+    },
+    "execution_mode": {
+      "type": "string",
+      "enum": [
+        "direct_chat",
+        "single_cli_agent",
+        "multi_agent_orchestrator",
+        "specialized_pipeline",
+        "web_handoff"
+      ]
+    },
+    "recommended_pipeline_id": {
+      "type": ["string", "null"]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "reasoning_brief": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 280
+    }
+  }
+}

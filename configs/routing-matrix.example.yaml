@@ -1,0 +1,287 @@
+# =============================================================================
+# OmniAI Hub — Эталонная матрица маршрутизации для всех 6 блоков и 25 категорий
+# Валидируется по schemas/routing-matrix.schema.json.
+# =============================================================================
+
+schema_version: "1.0"
+
+triage_config:
+  primary_triage_model_id: "ollama_local/qwen2.5:7b-instruct"
+  fallback_triage_model_id: "gemini/gemini-2.5-flash-lite"
+  timeout_ms: 1200
+  target_latency_ms: 500
+
+categories:
+  # ---------------------------------------------------------------------------
+  # БЛОК I. Текст, знания, поиск и аналитика (1-4)
+  # ---------------------------------------------------------------------------
+  - block_id: "I"
+    block_slug: "text_knowledge_analytics"
+    category_id: 1
+    category_slug: "llm_reasoning_analytics"
+    default_execution_mode: "direct_chat"
+    top_targets: ["openai/gpt-6-astra", "moonshot_kimi/kimi-k3.1-pro", "gemini/gemini-2.5-pro"]
+    free_local_targets: ["ollama_local/deepseek-r1:14b", "ollama_local/qwen2.5:7b-instruct", "claude_free_web/claude-web-sonnet"]
+    fallback_chain: ["deepseek/deepseek-r1", "deepseek/deepseek-v3", "gigachat/GigaChat-Max", "ollama_local/qwen2.5:7b-instruct"]
+    escalation_targets: ["openai/gpt-6-astra", "moonshot_kimi/kimi-k3.1-pro"]
+    default_skills: []
+
+  - block_id: "I"
+    block_slug: "text_knowledge_analytics"
+    category_id: 2
+    category_slug: "deep_research_rag"
+    default_execution_mode: "specialized_pipeline"
+    default_pipeline_id: "deep_research_obsidian"
+    top_targets: ["perplexity/sonar-deep-research", "exa/exa-search-academic", "gemini/gemini-2.5-pro"]
+    free_local_targets: ["ollama_local/bge-m3", "ollama_local/deepseek-r1:14b"]
+    fallback_chain: ["tavily/tavily-search-advanced", "moonshot_kimi/kimi-k3.1-pro", "ollama_local/deepseek-r1:14b"]
+    escalation_targets: ["perplexity/sonar-deep-research", "openai/gpt-6-astra"]
+    default_skills: []
+
+  - block_id: "I"
+    block_slug: "text_knowledge_analytics"
+    category_id: 3
+    category_slug: "copywriting_editing_translation"
+    default_execution_mode: "specialized_pipeline"
+    default_pipeline_id: "author_style_text"
+    top_targets: ["openrouter/anthropic/claude-sonnet-4", "moonshot_kimi/kimi-k3.1-pro", "gigachat/GigaChat-Max"]
+    free_local_targets: ["claude_free_web/claude-web-sonnet", "alice_ai_web/alice-pro-web", "ollama_local/qwen2.5:7b-instruct"]
+    fallback_chain: ["deepseek/deepseek-v3", "gigachat/GigaChat-Max", "ollama_local/qwen2.5:7b-instruct"]
+    escalation_targets: ["openrouter/anthropic/claude-sonnet-4", "openai/gpt-6-astra"]
+    default_skills: []
+
+  - block_id: "I"
+    block_slug: "text_knowledge_analytics"
+    category_id: 4
+    category_slug: "data_analysis_bi_sql"
+    default_execution_mode: "direct_chat"
+    top_targets: ["openai/gpt-6-astra", "deepseek/deepseek-r1", "qwen/qwen-max"]
+    free_local_targets: ["ollama_local/qwen2.5-coder:32b", "codex_cli/codex-agent"]
+    fallback_chain: ["deepseek/deepseek-v3", "gemini/gemini-2.5-pro", "ollama_local/qwen2.5-coder:32b"]
+    escalation_targets: ["openai/gpt-6-astra", "codex_cli/codex-agent"]
+
+  # ---------------------------------------------------------------------------
+  # БЛОК II. Разработка, тестирование, DevOps и автоматизация (5-8)
+  # ---------------------------------------------------------------------------
+  - block_id: "II"
+    block_slug: "dev_devops_automation"
+    category_id: 5
+    category_slug: "coding_autonomous_agents"
+    default_execution_mode: "single_cli_agent"
+    top_targets: ["openai/gpt-6-astra", "moonshot_kimi/kimi-k3.1-pro", "codex_cli/codex-agent", "kimi_code_cli/kimi-code-agent"]
+    free_local_targets: ["ollama_local/qwen2.5-coder:32b", "aider_cli/aider-local-bridge"]
+    fallback_chain: ["deepseek/deepseek-v3", "freebuff_cli/freebuff-agent", "gemini_cli/gemini-cli-agent", "ollama_local/qwen2.5-coder:32b"]
+    escalation_targets: ["openai/gpt-6-astra", "antigravity_bridge/antigravity-agent"]
+    default_skills: ["meta-feature-delivery"]
+    complexity_rules:
+      - min_complexity: 1
+        max_complexity: 2
+        execution_mode: "direct_chat"
+        preferred_targets: ["deepseek/deepseek-v3", "ollama_local/qwen2.5-coder:32b"]
+      - min_complexity: 3
+        max_complexity: 3
+        execution_mode: "single_cli_agent"
+        preferred_targets: ["codex_cli/codex-agent", "kimi_code_cli/kimi-code-agent", "freebuff_cli/freebuff-agent"]
+      - min_complexity: 4
+        max_complexity: 5
+        execution_mode: "multi_agent_orchestrator"
+        preferred_targets: ["openai/gpt-6-astra", "moonshot_kimi/kimi-k3.1-pro", "antigravity_bridge/antigravity-agent"]
+
+  - block_id: "II"
+    block_slug: "dev_devops_automation"
+    category_id: 6
+    category_slug: "vibe_coding_prototyping"
+    default_execution_mode: "single_cli_agent"
+    top_targets: ["kimi_code_cli/kimi-code-agent", "antigravity_bridge/antigravity-agent", "openrouter/anthropic/claude-sonnet-4"]
+    free_local_targets: ["claude_free_web/claude-web-sonnet", "ollama_local/qwen2.5-coder:32b"]
+    fallback_chain: ["gemini_cli/gemini-cli-agent", "deepseek/deepseek-v3", "ollama_local/qwen2.5-coder:32b"]
+    escalation_targets: ["antigravity_bridge/antigravity-agent", "openai/gpt-6-astra"]
+
+  - block_id: "II"
+    block_slug: "dev_devops_automation"
+    category_id: 7
+    category_slug: "code_review_qa_devops_appsec"
+    default_execution_mode: "single_cli_agent"
+    top_targets: ["deepseek/deepseek-r1", "codex_cli/codex-agent", "openai/gpt-6-astra"]
+    free_local_targets: ["ollama_local/qwen2.5-coder:32b", "aider_cli/aider-local-bridge"]
+    fallback_chain: ["moonshot_kimi/kimi-k3.1-pro", "freebuff_cli/freebuff-agent", "ollama_local/qwen2.5-coder:32b"]
+    escalation_targets: ["openai/gpt-6-astra", "codex_cli/codex-agent"]
+
+  - block_id: "II"
+    block_slug: "dev_devops_automation"
+    category_id: 8
+    category_slug: "workflow_orchestration_computer_use"
+    default_execution_mode: "multi_agent_orchestrator"
+    top_targets: ["antigravity_bridge/antigravity-agent", "openai/gpt-6-astra", "codex_cli/codex-agent"]
+    free_local_targets: ["gemini_cli/gemini-cli-agent", "ollama_local/qwen2.5:7b-instruct"]
+    fallback_chain: ["gemini_cli/gemini-cli-agent", "openai/gpt-4o-mini"]
+    escalation_targets: ["antigravity_bridge/antigravity-agent", "openai/gpt-6-astra"]
+
+  # ---------------------------------------------------------------------------
+  # БЛОК III. Графика, дизайн, видео и 3D (9-14)
+  # ---------------------------------------------------------------------------
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 9
+    category_slug: "image_generation_nodes"
+    default_execution_mode: "direct_chat"
+    top_targets: ["fal_ai/flux-pro-1.1", "comfyui_local/flux-dev-workflow"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow"]
+    fallback_chain: ["replicate/flux-inpaint-upscale", "comfyui_local/flux-dev-workflow"]
+    escalation_targets: ["fal_ai/flux-pro-1.1"]
+
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 10
+    category_slug: "photo_editing_upscale_tryon"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["replicate/flux-inpaint-upscale", "fal_ai/flux-pro-1.1", "comfyui_local/flux-dev-workflow"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow"]
+    fallback_chain: ["comfyui_local/flux-dev-workflow", "replicate/flux-inpaint-upscale"]
+
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 11
+    category_slug: "video_generation_storyboard"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["fal_ai/kling-video-v1.6", "comfyui_local/flux-dev-workflow"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow"]
+    fallback_chain: ["comfyui_local/flux-dev-workflow"]
+
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 12
+    category_slug: "video_editing_avatars_dubbing"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["elevenlabs/eleven-multilingual-v2", "fal_ai/kling-video-v1.6"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow", "f5_tts_local/f5-tts-ru"]
+    fallback_chain: ["replicate/flux-inpaint-upscale", "comfyui_local/flux-dev-workflow"]
+
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 13
+    category_slug: "3d_generation_textures_arch"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["fal_ai/tripo3d-v2.5", "comfyui_local/flux-dev-workflow"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow"]
+    fallback_chain: ["replicate/flux-inpaint-upscale", "comfyui_local/flux-dev-workflow"]
+
+  - block_id: "III"
+    block_slug: "graphics_design_video_3d"
+    category_id: 14
+    category_slug: "ui_ux_presentations_diagrams"
+    default_execution_mode: "specialized_pipeline"
+    default_pipeline_id: "presentations_builder"
+    top_targets: ["gemini/gemini-2.5-pro", "openrouter/anthropic/claude-sonnet-4", "gamma_web/gamma-deck-handoff"]
+    free_local_targets: ["slidev_marp_local/marp-pdf-pptx", "gamma_web/gamma-deck-handoff"]
+    fallback_chain: ["slidev_marp_local/marp-pdf-pptx", "openai/gpt-6-astra", "gamma_web/gamma-deck-handoff"]
+
+  # ---------------------------------------------------------------------------
+  # БЛОК IV. Голос, речь и музыка (15-17)
+  # ---------------------------------------------------------------------------
+  - block_id: "IV"
+    block_slug: "voice_speech_music"
+    category_id: 15
+    category_slug: "tts_voice_cloning_realtime"
+    default_execution_mode: "specialized_pipeline"
+    default_pipeline_id: "voice_clone_tts"
+    top_targets: ["fish_audio/fish-speech-1.5", "elevenlabs/eleven-multilingual-v2"]
+    free_local_targets: ["f5_tts_local/f5-tts-ru"]
+    fallback_chain: ["f5_tts_local/f5-tts-ru", "salute_speech/salute-tts-asr", "fish_audio/fish-speech-1.5"]
+
+  - block_id: "IV"
+    block_slug: "voice_speech_music"
+    category_id: 16
+    category_slug: "music_sfx_mastering_stems"
+    default_execution_mode: "specialized_pipeline"
+    default_pipeline_id: "music_audio_studio"
+    top_targets: ["suno_web/suno-v4-web", "fal_ai/stable-audio-2"]
+    free_local_targets: ["suno_web/suno-v4-web"]
+    fallback_chain: ["fal_ai/stable-audio-2", "suno_web/suno-v4-web"]
+
+  - block_id: "IV"
+    block_slug: "voice_speech_music"
+    category_id: 17
+    category_slug: "stt_asr_meeting_summary"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["gigaam_whisper_local/gigaam-v2-rnnt", "salute_speech/salute-tts-asr"]
+    free_local_targets: ["gigaam_whisper_local/gigaam-v2-rnnt"]
+    fallback_chain: ["salute_speech/salute-tts-asr", "gemini/gemini-2.5-pro"]
+
+  # ---------------------------------------------------------------------------
+  # БЛОК V. Бизнес, продуктивность, наука и отраслевые задачи (18-22)
+  # ---------------------------------------------------------------------------
+  - block_id: "V"
+    block_slug: "business_productivity_science"
+    category_id: 18
+    category_slug: "personal_productivity_notes_mail"
+    default_execution_mode: "direct_chat"
+    top_targets: ["openai/gpt-4o-mini", "gigachat/GigaChat-Max", "qwen/qwen-max"]
+    free_local_targets: ["ollama_local/qwen2.5:7b-instruct", "alice_ai_web/alice-pro-web"]
+    fallback_chain: ["gemini/gemini-2.5-flash-lite", "ollama_local/qwen2.5:7b-instruct"]
+
+  - block_id: "V"
+    block_slug: "business_productivity_science"
+    category_id: 19
+    category_slug: "marketing_seo_smm_sales"
+    default_execution_mode: "direct_chat"
+    top_targets: ["perplexity/sonar-deep-research", "openai/gpt-6-astra", "gigachat/GigaChat-Max"]
+    free_local_targets: ["claude_free_web/claude-web-sonnet", "alice_ai_web/alice-pro-web"]
+    fallback_chain: ["deepseek/deepseek-v3", "tavily/tavily-search-advanced", "gigachat/GigaChat-Max"]
+
+  - block_id: "V"
+    block_slug: "business_productivity_science"
+    category_id: 20
+    category_slug: "education_tutoring_stem"
+    default_execution_mode: "direct_chat"
+    top_targets: ["deepseek/deepseek-r1", "gemini/gemini-2.5-pro", "moonshot_kimi/kimi-k3.1-pro"]
+    free_local_targets: ["ollama_local/deepseek-r1:14b"]
+    fallback_chain: ["openai/gpt-6-astra", "qwen/qwen-max", "ollama_local/deepseek-r1:14b"]
+
+  - block_id: "V"
+    block_slug: "business_productivity_science"
+    category_id: 21
+    category_slug: "legal_finance_hr_career"
+    default_execution_mode: "direct_chat"
+    top_targets: ["gigachat/GigaChat-Max", "openai/gpt-6-astra", "moonshot_kimi/kimi-k3.1-pro"]
+    free_local_targets: ["ollama_local/deepseek-r1:14b", "ollama_local/qwen2.5:7b-instruct"]
+    fallback_chain: ["gigachat/GigaChat-Max", "ollama_local/deepseek-r1:14b"]
+
+  - block_id: "V"
+    block_slug: "business_productivity_science"
+    category_id: 22
+    category_slug: "health_psychology_fitness"
+    default_execution_mode: "direct_chat"
+    top_targets: ["ollama_local/deepseek-r1:14b", "ollama_local/qwen2.5:7b-instruct"]
+    free_local_targets: ["ollama_local/qwen2.5:7b-instruct", "ollama_local/deepseek-r1:14b"]
+    fallback_chain: ["ollama_local/qwen2.5:7b-instruct", "openai/gpt-4o-mini"]
+
+  # ---------------------------------------------------------------------------
+  # БЛОК VI. Геймдев, компьютерное зрение и инфраструктура ИИ (23-25)
+  # ---------------------------------------------------------------------------
+  - block_id: "VI"
+    block_slug: "gamedev_cv_ai_infra"
+    category_id: 23
+    category_slug: "gamedev_assets_npc_narrative"
+    default_execution_mode: "specialized_pipeline"
+    top_targets: ["fal_ai/flux-pro-1.1", "openrouter/mistralai/mistral-large", "fal_ai/tripo3d-v2.5"]
+    free_local_targets: ["comfyui_local/flux-dev-workflow", "ollama_local/qwen2.5:7b-instruct"]
+    fallback_chain: ["qwen/qwen-max", "comfyui_local/flux-dev-workflow"]
+
+  - block_id: "VI"
+    block_slug: "gamedev_cv_ai_infra"
+    category_id: 24
+    category_slug: "ocr_pdf_cv_robotics"
+    default_execution_mode: "direct_chat"
+    top_targets: ["gemini/gemini-2.5-pro", "qwen/qwen-vl-max"]
+    free_local_targets: ["ollama_local/qwen2.5-vl:7b"]
+    fallback_chain: ["qwen/qwen-vl-max", "ollama_local/qwen2.5-vl:7b", "gemini/gemini-2.5-flash-lite"]
+
+  - block_id: "VI"
+    block_slug: "gamedev_cv_ai_infra"
+    category_id: 25
+    category_slug: "ai_infra_local_llmops"
+    default_execution_mode: "direct_chat"
+    top_targets: ["openai/gpt-6-astra", "deepseek/deepseek-r1", "ollama_local/qwen2.5-coder:32b"]
+    free_local_targets: ["ollama_local/qwen2.5-coder:32b", "ollama_local/qwen2.5:7b-instruct"]
+    fallback_chain: ["deepseek/deepseek-v3", "ollama_local/qwen2.5-coder:32b"]

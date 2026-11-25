@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/pipeline-manifest.schema.json",
+  "title": "OmniAI Hub Multimodal Pipeline Plugin Manifest Schema",
+  "description": "Декларативное описание плагина-пайплайна (Stage -> Transform -> Quality Gate -> Artifact Store).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "pipeline_id",
+    "display_name",
+    "description",
+    "category_id",
+    "inputs_schema",
+    "stages",
+    "output_artifact_type"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.0$" },
+    "pipeline_id": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" },
+    "display_name": { "type": "string" },
+    "description": { "type": "string" },
+    "category_id": { "type": "integer", "minimum": 1, "maximum": 25 },
+    "supports_local_only": { "type": "boolean", "default": false },
+    "inputs_schema": {
+      "type": "object",
+      "description": "JSON Schema входных параметров для автоматической генерации формы в UI"
+    },
+    "output_artifact_type": {
+      "type": "string",
+      "enum": ["markdown", "audio", "image", "video", "3d_model", "pdf", "pptx", "json", "stems_bundle"]
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["stage_id", "title", "stage_type"],
+        "additionalProperties": false,
+        "properties": {
+          "stage_id": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" },
+          "title": { "type": "string" },
+          "stage_type": {
+            "type": "string",
+            "enum": ["llm_call", "obsidian_rag", "skill_apply", "local_tool", "media_api", "web_handoff", "transform", "quality_gate"]
+          },
+          "optional": { "type": "boolean", "default": false },
+          "primary_target": { "type": "string" },
+          "fallback_targets": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "skill_name": { "type": "string" },
+          "parameters": { "type": "object" },
+          "transform": {
+            "type": "object",
+            "properties": {
+              "engine": { "type": "string", "enum": ["regex", "json_extract", "ffmpeg", "marp_cli", "slidev_cli", "demucs", "none"] },
+              "config": { "type": "object" }
+            }
+          },
+          "quality_gate": {
+            "type": "object",
+            "required": ["gate_type"],
+            "properties": {
+              "gate_type": {
+                "type": "string",
+                "enum": ["llm_critic", "schema_check", "audio_integrity", "pdf_page_count", "citation_verify", "file_non_empty"]
+              },
+              "min_score": { "type": "number", "minimum": 0, "maximum": 1 },
+              "max_retries": { "type": "integer", "minimum": 0, "maximum": 5, "default": 2 },
+              "on_fail": { "type": "string", "enum": ["retry_stage", "fallback_target", "abort_pipeline", "warn_and_continue"], "default": "retry_stage" }
+            }
+          },
+          "save_as_artifact": { "type": "boolean", "default": false }
+        }
+      }
+    }
+  }
+}

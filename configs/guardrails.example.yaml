@@ -1,0 +1,84 @@
+# =============================================================================
+# OmniAI Hub — Эталонные политики Guardrails, Защищённых путей и Secret Redaction
+# =============================================================================
+
+schema_version: "1.0"
+
+command_policies:
+  # ---------------------------------------------------------------------------
+  # AUTO_ALLOW: Безопасные команды чтения и локальной проверки внутри worktree
+  # ---------------------------------------------------------------------------
+  AUTO_ALLOW:
+    - "^git\\s+(status|diff|log|show|branch|rev-parse)(\\s|$)"
+    - "^(pytest|ruff|mypy|black|isort)(\\s|$)"
+    - "^npm\\s+(test|run\\s+(typecheck|lint|build|test))(\\s|$)"
+    - "^cargo\\s+(check|test|clippy)(\\s|$)"
+    - "^python\\s+-m\\s+(pytest|unittest|mypy)(\\s|$)"
+
+  # ---------------------------------------------------------------------------
+  # ASK_USER: Мутирующие команды, установка пакетов, сетевые операции (требуют HITL)
+  # ---------------------------------------------------------------------------
+  ASK_USER:
+    - "^(pip|uv\\s+pip|npm|pnpm|yarn|cargo)\\s+(install|add|remove|update)(\\s|$)"
+    - "^git\\s+(push|reset|rebase|checkout\\s+--\\s+\\.|clean)(\\s|$)"
+    - "^(rm|del|Remove-Item|rmdir)\\b"
+    - "^\\.agents/skills/.+/scripts/"
+    - "^(curl|Invoke-WebRequest|iwr|wget)\\b"
+
+  # ---------------------------------------------------------------------------
+  # HARD_DENY: Абсолютно запрещённые команды (без возможности подтверждения)
+  # ---------------------------------------------------------------------------
+  HARD_DENY:
+    - "(?i)\\bcmdkey\\b"
+    - "(?i)\\breg\\s+(query|add|delete|export|import)\\b"
+    - "(?i)\\b(Set-ExecutionPolicy|Invoke-Expression|iex)\\b"
+    - "(?i)-EncodedCommand\\b|-enc\\b"
+    - "(?i)\\b(Format-Volume|diskpart|bcdedit|cipher\\s+/w|takeown|icacls\\s+C:\\\\Windows)\\b"
+    - "(?i)(\\.ssh|Login\\s*Data|Cookies|WinVault|Credential)"
+    - "(?i)\\b(Remove-Item|rm|del).*-Recurse.*[A-Za-z]:\\\\?$"
+    - "(?i)env\\s*\\|\\s*grep.*(KEY|TOKEN|SECRET|PASS)"
+
+# -----------------------------------------------------------------------------
+# Защищённые директории и паттерны Windows 11 (блокируются SafePathResolver)
+# -----------------------------------------------------------------------------
+protected_paths:
+  - "%USERPROFILE%\\.ssh"
+  - "%USERPROFILE%\\.aws"
+  - "%USERPROFILE%\\.gnupg"
+  - "%USERPROFILE%\\.kube"
+  - "%LOCALAPPDATA%\\Google\\Chrome\\User Data"
+  - "%LOCALAPPDATA%\\Yandex\\YandexBrowser\\User Data"
+  - "%APPDATA%\\Microsoft\\Credentials"
+  - "%LOCALAPPDATA%\\Microsoft\\Credentials"
+  - "C:\\Windows"
+  - "C:\\Program Files"
+  - "C:\\Program Files (x86)"
+  - "C:\\ProgramData\\Microsoft"
+
+# -----------------------------------------------------------------------------
+# Общие файлы проекта, запрещённые к прямому изменению обычными воркерами
+# -----------------------------------------------------------------------------
+worker_forbidden_shared_paths:
+  - "AGENTS.md"
+  - "schemas/**"
+  - "pyproject.toml"
+  - "package.json"
+  - "package-lock.json"
+  - "Cargo.toml"
+  - "Cargo.lock"
+  - "configs/**"
+
+# -----------------------------------------------------------------------------
+# Правила Secret Redaction Middleware (дополнительно к живым секретам из keyring)
+# -----------------------------------------------------------------------------
+redaction_patterns:
+  - name: "openai_key"
+    regex: "sk-[A-Za-z0-9_\\-]{20,}"
+  - name: "google_api_key"
+    regex: "AIza[0-9A-Za-z\\-_]{35}"
+  - name: "github_pat"
+    regex: "(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}"
+  - name: "bearer_header"
+    regex: "(?i)Bearer\\s+[A-Za-z0-9\\-._~+/]+=*"
+  - name: "proxy_uri_credentials"
+    regex: "(socks5h?|https?)://[^:\\s/@]+:[^@\\s]+@"

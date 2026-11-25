@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/dag-plan.schema.json",
+  "title": "OmniAI Hub Code Orchestrator DAG Plan Schema",
+  "description": "Контракт DAG-плана подзадач с разделением allowed_paths и фазой заморозки контрактов.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "project_id",
+    "goal_summary",
+    "planner_model_id",
+    "base_branch",
+    "contract_freeze_steps",
+    "tasks",
+    "post_merge_verification_commands"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.0$" },
+    "run_id": { "type": "string" },
+    "project_id": { "type": "string" },
+    "goal_summary": { "type": "string", "minLength": 10 },
+    "planner_model_id": { "type": "string" },
+    "base_branch": { "type": "string" },
+    "contract_freeze_steps": {
+      "type": "array",
+      "description": "Изменения общих схем/интерфейсов/зависимостей, применяемые на базовой ветке ДО создания worktree.",
+      "items": {
+        "type": "object",
+        "required": ["step_id", "description", "target_files"],
+        "properties": {
+          "step_id": { "type": "string" },
+          "description": { "type": "string" },
+          "target_files": { "type": "array", "items": { "type": "string" } },
+          "commands": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "task_key",
+          "title",
+          "description",
+          "depends_on",
+          "assigned_provider_id",
+          "allowed_paths",
+          "forbidden_paths",
+          "verification_commands",
+          "acceptance_criteria"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "task_key": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "assigned_provider_id": { "type": "string" },
+          "assigned_model_id": { "type": ["string", "null"] },
+          "allowed_paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "description": "POSIX glob-пути внутри репозитория. Непересекающиеся для параллельных узлов."
+          },
+          "forbidden_paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Явно запрещённые пути (AGENTS.md, schemas/*, root manifests)."
+          },
+          "required_skills": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "verification_commands": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "max_attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "default": 3
+          },
+          "timeout_sec": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600,
+            "default": 900
+          }
+        }
+      }
+    },
+    "post_merge_verification_commands": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    },
+    "agents_md_update_policy": {
+      "type": "string",
+      "enum": ["orchestrator_only_after_merge"],
+      "default": "orchestrator_only_after_merge"
+    }
+  }
+}

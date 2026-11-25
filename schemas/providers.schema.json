@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/providers.schema.json",
+  "title": "OmniAI Hub Providers & Proxy Profiles Registry Schema",
+  "type": "object",
+  "required": ["schema_version", "proxy_profiles", "providers"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.0$" },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "fx_usd_rub": { "type": "number", "exclusiveMinimum": 0 },
+        "daily_budget_usd": { "type": "number", "minimum": 0 },
+        "monthly_budget_usd": { "type": "number", "minimum": 0 },
+        "geo_check_endpoint": { "type": "string", "format": "uri" }
+      }
+    },
+    "proxy_profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "proxy_policy"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" },
+          "name": { "type": "string" },
+          "proxy_policy": {
+            "type": "string",
+            "enum": ["DIRECT", "STATIC_PINNED_PROXY", "PROXY_POOL"]
+          },
+          "scheme": { "type": "string", "enum": ["socks5h", "http", "https", "none"] },
+          "host": { "type": "string" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "credential_ref": { "type": "string", "pattern": "^keyring://" },
+          "expected_country": { "type": "string", "pattern": "^[A-Z]{2}$" },
+          "expected_ip_cidr": { "type": "string" },
+          "geo_check_ttl_sec": { "type": "integer", "minimum": 30, "default": 300 },
+          "pool_nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["scheme", "host", "port"],
+              "properties": {
+                "scheme": { "type": "string", "enum": ["socks5h", "http", "https"] },
+                "host": { "type": "string" },
+                "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                "credential_ref": { "type": "string", "pattern": "^keyring://" },
+                "expected_country": { "type": "string", "pattern": "^[A-Z]{2}$" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "providers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "display_name", "contour", "enabled", "proxy_policy", "quota", "models"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "display_name": { "type": "string" },
+          "contour": {
+            "type": "string",
+            "enum": ["direct_api", "local_runtime", "cli_agent_bridge", "web_handoff"]
+          },
+          "enabled": { "type": "boolean" },
+          "proxy_policy": {
+            "type": "string",
+            "enum": ["DIRECT", "STATIC_PINNED_PROXY", "PROXY_POOL"]
+          },
+          "proxy_profile_id": { "type": "string" },
+          "geo_pin_country": { "type": "string", "pattern": "^[A-Z]{2}$" },
+          "secret_ref": { "type": "string", "pattern": "^keyring://" },
+          "base_url": { "type": "string", "format": "uri" },
+          "runtime_endpoint": { "type": "string", "format": "uri" },
+          "timeout_sec": { "type": "number", "minimum": 1, "default": 60 },
+          "circuit_breaker": {
+            "type": "object",
+            "properties": {
+              "failure_threshold": { "type": "integer", "minimum": 1, "default": 3 },
+              "base_cooldown_sec": { "type": "integer", "minimum": 5, "default": 60 },
+              "max_cooldown_sec": { "type": "integer", "minimum": 60, "default": 1800 }
+            }
+          },
+          "quota": {
+            "type": "object",
+            "required": ["quota_mode"],
+            "properties": {
+              "quota_mode": {
+                "type": "string",
+                "enum": ["exact_api", "heuristic_window", "unlimited_local"]
+              },
+              "windows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["window_name", "window_seconds", "limit_units"],
+                  "properties": {
+                    "window_name": { "type": "string" },
+                    "window_seconds": { "type": "integer", "minimum": 0 },
+                    "limit_units": { "type": "number", "minimum": 0 }
+                  }
+                }
+              },
+              "budget_currency": { "type": "string", "enum": ["USD", "RUB", "NONE"] },
+              "monthly_budget": { "type": "number", "minimum": 0 },
+              "quota_exhausted_patterns": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          },
+          "cli_config": {
+            "type": "object",
+            "required": ["binary", "args_template"],
+            "properties": {
+              "binary": { "type": "string" },
+              "args_template": { "type": "array", "items": { "type": "string" } },
+              "env_api_key_name": { "type": "string" },
+              "supports_worktree_cwd": { "type": "boolean", "default": true },
+              "utf8_required": { "type": "boolean", "default": true }
+            }
+          },
+          "handoff_config": {
+            "type": "object",
+            "required": ["target_site", "target_url", "return_format"],
+            "properties": {
+              "target_site": { "type": "string", "enum": ["claude_free", "gamma", "alice_ai", "suno"] },
+              "target_url": { "type": "string", "format": "uri" },
+              "return_format": { "type": "string", "enum": ["markdown", "audio_url", "presentation_url", "file_download"] }
+            }
+          },
+          "models": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["slug", "display_name", "cost_tier", "modalities", "role_tags", "supported_categories"],
+              "additionalProperties": false,
+              "properties": {
+                "slug": { "type": "string" },
+                "display_name": { "type": "string" },
+                "enabled": { "type": "boolean", "default": true },
+                "cost_tier": {
+                  "type": "string",
+                  "enum": ["local_free", "subscription", "cheap_api", "flagship_api"]
+                },
+                "modalities": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "enum": ["text", "code", "vision", "audio_in", "audio_out", "image_out", "video_out", "3d_out", "embedding", "tool_use", "reasoning"]
+                  }
+                },
+                "context_window": { "type": "integer", "minimum": 512, "default": 128000 },
+                "max_output_tokens": { "type": "integer", "minimum": 128, "default": 8192 },
+                "currency": { "type": "string", "enum": ["USD", "RUB", "NONE"], "default": "USD" },
+                "billing_unit": {
+                  "type": "string",
+                  "enum": ["per_1m_tokens", "per_second", "per_image", "per_request", "subscription_included"],
+                  "default": "per_1m_tokens"
+                },
+                "input_price": { "type": "number", "minimum": 0, "default": 0 },
+                "output_price": { "type": "number", "minimum": 0, "default": 0 },
+                "unit_price": { "type": "number", "minimum": 0, "default": 0 },
+                "role_tags": { "type": "array", "items": { "type": "string" } },
+                "supported_categories": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "integer", "minimum": 1, "maximum": 25 }
+                },
+                "latency_class": {
+                  "type": "string",
+                  "enum": ["ultra_fast", "fast", "balanced", "slow_reasoning", "async_media_job"],
+                  "default": "balanced"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

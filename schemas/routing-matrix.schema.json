@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/routing-matrix.schema.json",
+  "title": "OmniAI Hub Routing Matrix Schema (6 Blocks / 25 Categories)",
+  "type": "object",
+  "required": ["schema_version", "triage_config", "categories"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.0$" },
+    "triage_config": {
+      "type": "object",
+      "required": ["primary_triage_model_id", "fallback_triage_model_id", "timeout_ms"],
+      "properties": {
+        "primary_triage_model_id": { "type": "string" },
+        "fallback_triage_model_id": { "type": "string" },
+        "timeout_ms": { "type": "integer", "minimum": 200, "maximum": 5000, "default": 1200 },
+        "target_latency_ms": { "type": "integer", "minimum": 100, "maximum": 2000, "default": 500 }
+      }
+    },
+    "categories": {
+      "type": "array",
+      "minItems": 25,
+      "maxItems": 25,
+      "items": {
+        "type": "object",
+        "required": [
+          "block_id",
+          "block_slug",
+          "category_id",
+          "category_slug",
+          "default_execution_mode",
+          "top_targets",
+          "free_local_targets",
+          "fallback_chain"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "block_id": { "type": "string", "enum": ["I", "II", "III", "IV", "V", "VI"] },
+          "block_slug": {
+            "type": "string",
+            "enum": [
+              "text_knowledge_analytics",
+              "dev_devops_automation",
+              "graphics_design_video_3d",
+              "voice_speech_music",
+              "business_productivity_science",
+              "gamedev_cv_ai_infra"
+            ]
+          },
+          "category_id": { "type": "integer", "minimum": 1, "maximum": 25 },
+          "category_slug": {
+            "type": "string",
+            "enum": [
+              "llm_reasoning_analytics",
+              "deep_research_rag",
+              "copywriting_editing_translation",
+              "data_analysis_bi_sql",
+              "coding_autonomous_agents",
+              "vibe_coding_prototyping",
+              "code_review_qa_devops_appsec",
+              "workflow_orchestration_computer_use",
+              "image_generation_nodes",
+              "photo_editing_upscale_tryon",
+              "video_generation_storyboard",
+              "video_editing_avatars_dubbing",
+              "3d_generation_textures_arch",
+              "ui_ux_presentations_diagrams",
+              "tts_voice_cloning_realtime",
+              "music_sfx_mastering_stems",
+              "stt_asr_meeting_summary",
+              "personal_productivity_notes_mail",
+              "marketing_seo_smm_sales",
+              "education_tutoring_stem",
+              "legal_finance_hr_career",
+              "health_psychology_fitness",
+              "gamedev_assets_npc_narrative",
+              "ocr_pdf_cv_robotics",
+              "ai_infra_local_llmops"
+            ]
+          },
+          "default_execution_mode": {
+            "type": "string",
+            "enum": ["direct_chat", "single_cli_agent", "multi_agent_orchestrator", "specialized_pipeline", "web_handoff"]
+          },
+          "default_pipeline_id": { "type": "string" },
+          "top_targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "description": "Приоритетные модели/инструменты качества (формат provider_id/model_slug)"
+          },
+          "free_local_targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "description": "Бесплатные, локальные (local_free) или подписочные цели"
+          },
+          "fallback_chain": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "description": "Упорядоченная цепочка резерва при 429, таймауте, бюджетном лимите или GEO_BLOCKED"
+          },
+          "escalation_targets": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "default_skills": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "complexity_rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["min_complexity", "max_complexity", "execution_mode"],
+              "properties": {
+                "min_complexity": { "type": "integer", "minimum": 1, "maximum": 5 },
+                "max_complexity": { "type": "integer", "minimum": 1, "maximum": 5 },
+                "execution_mode": {
+                  "type": "string",
+                  "enum": ["direct_chat", "single_cli_agent", "multi_agent_orchestrator", "specialized_pipeline", "web_handoff"]
+                },
+                "preferred_targets": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

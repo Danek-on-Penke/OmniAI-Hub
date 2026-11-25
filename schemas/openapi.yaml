@@ -1,0 +1,919 @@
+openapi: 3.1.0
+info:
+  title: OmniAI Hub Local Gateway API
+  version: 1.0.0
+  description: >
+    Локальный REST API шлюз OmniAI Hub (127.0.0.1:18470 по умолчанию).
+    Все эндпоинты (кроме /health и /auth/pairing/exchange) требуют Bearer-токен и строгую проверку Origin.
+
+servers:
+  - url: http://127.0.0.1:18470/api/v1
+    description: Localhost Windows 11 Backend Core
+
+security:
+  - BootBearerAuth: []
+
+tags:
+  - name: System
+  - name: Auth
+  - name: Projects
+  - name: Chat & Router
+  - name: Providers & Proxies
+  - name: Code Orchestrator
+  - name: Pipelines & Artifacts
+  - name: Memory & Skills & MCP
+  - name: Approvals & Audit
+  - name: Browser Handoff
+  - name: LLMOps
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Проверка готовности локального backend
+      security: []
+      responses:
+        "200":
+          description: Сервер работает
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version, mode, uptime_sec]
+                properties:
+                  status: { type: string, enum: [ok, degraded] }
+                  version: { type: string }
+                  mode: { type: string, enum: [dev, prod] }
+                  uptime_sec: { type: number }
+
+  /auth/pairing/start:
+    post:
+      tags: [Auth]
+      summary: Генерация одноразового 60-сек кода сопряжения для расширения браузера
+      responses:
+        "200":
+          description: Код сопряжения создан
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pairing_code, expires_at]
+                properties:
+                  pairing_code: { type: string, minLength: 8, maxLength: 16 }
+                  expires_at: { type: string, format: date-time }
+
+  /auth/pairing/exchange:
+    post:
+      tags: [Auth]
+      summary: Однократный обмен pairing_code на закрепление pinned_extension_id
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pairing_code, client_name, client_secret]
+              properties:
+                pairing_code: { type: string }
+                client_name: { type: string }
+                client_secret: { type: string, minLength: 32 }
+      responses:
+        "200":
+          description: Расширение сопряжено
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, handoff_bearer_token, expires_at]
+                properties:
+                  client_id: { type: string }
+                  handoff_bearer_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/handoff-token:
+    post:
+      tags: [Auth]
+      summary: Получение per-boot scoped handoff токена по HMAC-подписи сопряжённого расширения
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, timestamp, nonce, signature_hmac]
+              properties:
+                client_id: { type: string }
+                timestamp: { type: integer }
+                nonce: { type: string }
+                signature_hmac: { type: string }
+      responses:
+        "200":
+          description: Выдан scoped токен только для /handoff/*
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [handoff_bearer_token, boot_id, expires_at]
+                properties:
+                  handoff_bearer_token: { type: string }
+                  boot_id: { type: string }
+                  expires_at: { type: string, format: date-time }
+
+  /handoff/clients:
+    get:
+      tags: [Browser Handoff]
+      summary: Список сопряжённых расширений браузера
+      responses:
+        "200":
+          description: Список клиентов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, pinned_extension_id, is_revoked]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    pinned_extension_id: { type: string }
+                    is_revoked: { type: boolean }
+                    last_seen_at: { type: string, format: date-time, nullable: true }
+
+  /handoff/clients/{client_id}:
+    delete:
+      tags: [Browser Handoff]
+      summary: Отзыв доступа сопряжённого расширения
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Доступ отозван
+
+  /projects:
+    get:
+      tags: [Projects]
+      summary: Список зарегистрированных проектов
+      responses:
+        "200":
+          description: Массив проектов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Project" }
+    post:
+      tags: [Projects]
+      summary: Регистрация нового проекта (с валидацией SafePathResolver)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, root_path]
+              properties:
+                name: { type: string }
+                root_path: { type: string }
+                default_branch: { type: string, default: main }
+      responses:
+        "201":
+          description: Проект добавлен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+
+  /projects/{project_id}/activate:
+    post:
+      tags: [Projects]
+      summary: Сделать проект активным в рабочем пространстве
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Проект активирован
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+
+  /chat/triage:
+    post:
+      tags: [Chat & Router]
+      summary: Предварительная классификация запроса (Triage + Rule Engine Preview)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatPromptRequest" }
+      responses:
+        "200":
+          description: Вердикт Triage и выбранный маршрут
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [triage, receipt_preview]
+                properties:
+                  triage: { type: object }
+                  receipt_preview: { $ref: "#/components/schemas/RoutingReceipt" }
+
+  /chat/completions:
+    post:
+      tags: [Chat & Router]
+      summary: Отправка запроса в чат с автоматической маршрутизацией и WS-стримингом
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatPromptRequest" }
+      responses:
+        "202":
+          description: Запрос принят в исполнение, события идут через WebSocket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation_id, message_id, receipt]
+                properties:
+                  conversation_id: { type: string }
+                  message_id: { type: string }
+                  receipt: { $ref: "#/components/schemas/RoutingReceipt" }
+
+  /chat/escalate:
+    post:
+      tags: [Chat & Router]
+      summary: 1-клик эскалация ответа на более сильную модель или в режим Оркестратора
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receipt_id]
+              properties:
+                receipt_id: { type: string }
+                target_model_id: { type: string }
+                target_execution_mode:
+                  $ref: "#/components/schemas/ExecutionMode"
+      responses:
+        "202":
+          description: Эскалация запущена
+
+  /providers:
+    get:
+      tags: [Providers & Proxies]
+      summary: Состояние всех провайдеров, моделей, квот и Circuit Breaker
+      responses:
+        "200":
+          description: Реестр провайдеров и телеметрия
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProviderStatus" }
+
+  /providers/{provider_id}/secret:
+    put:
+      tags: [Providers & Proxies]
+      summary: Безопасная запись API-ключа в Windows Credential Manager (keyring)
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secret_value]
+              properties:
+                secret_value: { type: string, format: password }
+      responses:
+        "204":
+          description: Секрет сохранён в keyring (не возвращается и не логируется)
+
+  /providers/{provider_id}/circuit/reset:
+    post:
+      tags: [Providers & Proxies]
+      summary: Ручной сброс Circuit Breaker в CLOSED
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Состояние сброшено
+
+  /providers/{provider_id}/quota/calibrate:
+    post:
+      tags: [Providers & Proxies]
+      summary: Ручная калибровка эвристической квоты подписки
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [window_name, used_units]
+              properties:
+                window_name: { type: string }
+                used_units: { type: number, minimum: 0 }
+                reset_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Квота откалибрована
+
+  /proxies/check-geo:
+    post:
+      tags: [Providers & Proxies]
+      summary: Принудительная проверка Geo-Drift и egress IP для прокси-профилей
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                proxy_profile_id: { type: string }
+      responses:
+        "200":
+          description: Результаты проверки гео-привязки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [proxy_profile_id, expected_country, actual_country, is_healthy]
+                  properties:
+                    proxy_profile_id: { type: string }
+                    expected_country: { type: string, nullable: true }
+                    actual_country: { type: string, nullable: true }
+                    actual_ip: { type: string, nullable: true }
+                    is_healthy: { type: boolean }
+
+  /orchestrator/runs:
+    get:
+      tags: [Code Orchestrator]
+      summary: Список прогонов мультиагентного оркестратора
+      responses:
+        "200":
+          description: Прогоны оркестратора
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/OrchestratorRun" }
+    post:
+      tags: [Code Orchestrator]
+      summary: Запуск 4-фазного планирования DAG-графа для задачи кода
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id, prompt]
+              properties:
+                project_id: { type: string }
+                conversation_id: { type: string }
+                prompt: { type: string }
+                planner_model_id: { type: string }
+      responses:
+        "201":
+          description: Прогон создан и ожидает утверждения плана
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
+
+  /orchestrator/runs/{run_id}:
+    get:
+      tags: [Code Orchestrator]
+      summary: Детали прогона, статусы DAG-узлов, worktrees и Diff
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Подробное состояние прогона
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
+
+  /orchestrator/runs/{run_id}/approve:
+    post:
+      tags: [Code Orchestrator]
+      summary: Утверждение DAG-плана и старт Contract Freeze + Worktrees
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "202":
+          description: Исполнение запущено
+
+  /orchestrator/runs/{run_id}/merge:
+    post:
+      tags: [Code Orchestrator]
+      summary: Финальное слияние проверенных веток и обновление AGENTS.md Оркестратором
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ветки объединены и очищены
+
+  /orchestrator/runs/{run_id}/rollback:
+    post:
+      tags: [Code Orchestrator]
+      summary: Аварийный откат прогона к snapshot-тегу и очистка worktree
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Откат выполнен
+
+  /pipelines:
+    get:
+      tags: [Pipelines & Artifacts]
+      summary: Список зарегистрированных мультимодальных пайплайнов
+      responses:
+        "200":
+          description: Манифесты пайплайнов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
+
+  /pipelines/{pipeline_id}/run:
+    post:
+      tags: [Pipelines & Artifacts]
+      summary: Запуск мультимодального пайплайна
+      parameters:
+        - name: pipeline_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inputs]
+              properties:
+                project_id: { type: string }
+                conversation_id: { type: string }
+                inputs: { type: object }
+      responses:
+        "202":
+          description: Пайплайн запущен
+
+  /pipelines/runs/{pipeline_run_id}:
+    get:
+      tags: [Pipelines & Artifacts]
+      summary: Статус прогона пайплайна и выходные артефакты
+      parameters:
+        - name: pipeline_run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Состояние прогона пайплайна
+
+  /artifacts:
+    get:
+      tags: [Pipelines & Artifacts]
+      summary: Список артефактов в Artifact Store
+      responses:
+        "200":
+          description: Артефакты
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Artifact" }
+
+  /artifacts/{artifact_id}:
+    patch:
+      tags: [Pipelines & Artifacts]
+      summary: Закрепление (pin/unpin) артефакта от автоочистки
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pinned]
+              properties:
+                pinned: { type: boolean }
+      responses:
+        "200":
+          description: Обновлено
+
+  /artifacts/{artifact_id}/download:
+    get:
+      tags: [Pipelines & Artifacts]
+      summary: Потоковая отдача бинарного артефакта в UI
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Файл артефакта
+
+  /memory/obsidian/status:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Состояние индексатора Obsidian (IDLE/SCANNING/EMBEDDING/ERROR)
+      responses:
+        "200":
+          description: Статус индексации
+
+  /memory/obsidian/reindex:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Принудительная полная или инкрементальная переиндексация Vault
+      responses:
+        "202":
+          description: Переиндексация запущена
+
+  /memory/obsidian/search:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Гибридный RRF-поиск по Obsidian (FTS5 + sqlite-vec)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string }
+                tags: { type: array, items: { type: string } }
+                limit: { type: integer, default: 8, minimum: 1, maximum: 50 }
+      responses:
+        "200":
+          description: Ранжированные фрагменты заметок
+
+  /skills:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Список YAML-заголовков скиллов (Progressive Disclosure)
+      responses:
+        "200":
+          description: Заголовки скиллов
+
+  /skills/{skill_name}:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Полное содержимое SKILL.md и перечень references/scripts
+      parameters:
+        - name: skill_name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Полный скилл
+    put:
+      tags: [Memory & Skills & MCP]
+      summary: Обновление содержимого SKILL.md с проверкой YAML-схемы
+      parameters:
+        - name: skill_name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [markdown_content]
+              properties:
+                markdown_content: { type: string }
+      responses:
+        "200":
+          description: Скилл сохранён
+
+  /mcp/servers:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Список внешних и локального MCP-серверов
+      responses:
+        "200":
+          description: Список MCP
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Добавление внешнего MCP-сервера
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, transport, command_or_url]
+              properties:
+                name: { type: string }
+                transport: { type: string, enum: [stdio, streamable_http, sse] }
+                command_or_url: { type: string }
+                args: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: MCP-сервер зарегистрирован
+
+  /mcp/servers/{server_id}/reconnect:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Переподключение MCP-сервера и обновление каталога инструментов
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Переподключено
+
+  /approvals:
+    get:
+      tags: [Approvals & Audit]
+      summary: Очередь HITL-запросов на подтверждение
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED] }
+      responses:
+        "200":
+          description: Список запросов
+
+  /approvals/{approval_id}/resolve:
+    post:
+      tags: [Approvals & Audit]
+      summary: Утверждение или отклонение HITL-запроса (Guardrails / DAG / Merge / Handoff)
+      parameters:
+        - name: approval_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [APPROVED, REJECTED] }
+                decision_note: { type: string }
+      responses:
+        "200":
+          description: Решение зафиксировано
+
+  /handoff/sessions:
+    get:
+      tags: [Browser Handoff]
+      summary: Активные Handoff-сессии для расширения или UI
+      responses:
+        "200":
+          description: Список сессий
+    post:
+      tags: [Browser Handoff]
+      summary: Создание новой сессии Smart-Handoff для Контура D
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_site, payload]
+              properties:
+                target_site: { type: string, enum: [claude_free, gamma, alice_ai, suno] }
+                conversation_id: { type: string }
+                pipeline_run_id: { type: string }
+                payload: { type: object }
+      responses:
+        "201":
+          description: Сессия создана и отправлена расширению
+
+  /handoff/sessions/{session_id}/submit:
+    post:
+      tags: [Browser Handoff]
+      summary: REST fallback доставки захваченного результата от расширения
+      security:
+        - BootBearerAuth: []
+        - HandoffScopedAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [result]
+              properties:
+                result: { type: object }
+      responses:
+        "200":
+          description: Результат принят
+
+  /audit:
+    get:
+      tags: [Approvals & Audit]
+      summary: Постраничный просмотр неизменяемого журнала аудита
+      parameters:
+        - name: severity
+          in: query
+          schema: { type: string, enum: [INFO, WARN, SECURITY_BLOCK, ERROR] }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 100 }
+      responses:
+        "200":
+          description: Записи аудита
+
+  /audit/verify-chain:
+    get:
+      tags: [Approvals & Audit]
+      summary: Проверка целостности криптографической хэш-цепочки audit_logs
+      responses:
+        "200":
+          description: Результат проверки цепочки
+
+  /analytics/llmops:
+    get:
+      tags: [LLMOps]
+      summary: Метрики latency, escalation rate, first-pass verification и расходов в USD/RUB
+      responses:
+        "200":
+          description: Аналитика LLMOps
+
+components:
+  securitySchemes:
+    BootBearerAuth:
+      type: http
+      scheme: bearer
+      description: Per-boot 256-bit Bearer token
+    HandoffScopedAuth:
+      type: http
+      scheme: bearer
+      description: Scoped Bearer token для сопряжённого расширения браузера
+
+  responses:
+    ErrorResponse:
+      description: Унифицированная ошибка API
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error_code, message]
+            properties:
+              error_code: { type: string }
+              message: { type: string }
+              details: { type: object }
+
+  schemas:
+    Contour:
+      type: string
+      enum: [direct_api, local_runtime, cli_agent_bridge, web_handoff]
+    ProxyPolicy:
+      type: string
+      enum: [DIRECT, STATIC_PINNED_PROXY, PROXY_POOL]
+    CircuitState:
+      type: string
+      enum: [CLOSED, OPEN, HALF_OPEN]
+    CostTier:
+      type: string
+      enum: [local_free, subscription, cheap_api, flagship_api]
+    ExecutionMode:
+      type: string
+      enum: [direct_chat, single_cli_agent, multi_agent_orchestrator, specialized_pipeline, web_handoff]
+
+    Project:
+      type: object
+      required: [id, name, root_path, default_branch, is_active]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        root_path: { type: string }
+        default_branch: { type: string }
+        is_active: { type: boolean }
+
+    ChatPromptRequest:
+      type: object
+      required: [prompt]
+      properties:
+        conversation_id: { type: string }
+        project_id: { type: string }
+        prompt: { type: string }
+        cost_preference: { type: string, enum: [eco_first, balanced, quality_first, local_only], default: balanced }
+        explicit_provider_id: { type: string }
+        explicit_model_id: { type: string }
+        mentioned_files: { type: array, items: { type: string } }
+        mentioned_obsidian_notes: { type: array, items: { type: string } }
+        mentioned_skills: { type: array, items: { type: string } }
+
+    RoutingReceipt:
+      type: object
+      required: [id, block_id, category_id, category_slug, complexity, execution_mode, provider_id, model_id, contour, cost_tier, proxy_policy_applied, decision_reason]
+      properties:
+        id: { type: string }
+        block_id: { type: string, enum: [I, II, III, IV, V, VI] }
+        category_id: { type: integer, minimum: 1, maximum: 25 }
+        category_slug: { type: string }
+        complexity: { type: integer, minimum: 1, maximum: 5 }
+        execution_mode: { $ref: "#/components/schemas/ExecutionMode" }
+        provider_id: { type: string }
+        model_id: { type: string }
+        contour: { $ref: "#/components/schemas/Contour" }
+        cost_tier: { $ref: "#/components/schemas/CostTier" }
+        proxy_policy_applied: { $ref: "#/components/schemas/ProxyPolicy" }
+        egress_country: { type: string, nullable: true }
+        activated_skills: { type: array, items: { type: string } }
+        obsidian_chunks_count: { type: integer }
+        estimated_cost_usd: { type: number }
+        estimated_cost_rub: { type: number }
+        decision_reason: { type: string }
+        escalation_targets: { type: array, items: { type: string } }
+
+    ProviderStatus:
+      type: object
+      required: [id, display_name, contour, enabled, proxy_policy, health, circuit_state]
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        contour: { $ref: "#/components/schemas/Contour" }
+        enabled: { type: boolean }
+        proxy_policy: { $ref: "#/components/schemas/ProxyPolicy" }
+        health: { type: string, enum: [HEALTHY, DEGRADED, UNAVAILABLE, GEO_BLOCKED] }
+        circuit_state: { $ref: "#/components/schemas/CircuitState" }
+        cooldown_until: { type: string, format: date-time, nullable: true }
+        quotas: { type: array, items: { type: object } }
+
+    OrchestratorRun:
+      type: object
+      required: [id, project_id, status, base_branch, base_commit, rollback_tag]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        status:
+          type: string
+          enum: [PLANNING, AWAITING_PLAN_APPROVAL, CONTRACT_FREEZING, EXECUTING, VERIFYING, AWAITING_MERGE_APPROVAL, MERGING, COMPLETED, FAILED, ROLLED_BACK, CANCELLED]
+        base_branch: { type: string }
+        base_commit: { type: string }
+        rollback_tag: { type: string }
+        tasks: { type: array, items: { type: object } }
+
+    Artifact:
+      type: object
+      required: [id, artifact_type, mime_type, file_path, size_bytes, sha256, pinned]
+      properties:
+        id: { type: string }
+        pipeline_run_id: { type: string, nullable: true }
+        artifact_type: { type: string, enum: [markdown, audio, image, video, 3d_model, pdf, pptx, json, stems_bundle] }
+        mime_type: { type: string }
+        file_path: { type: string }
+        size_bytes: { type: integer }
+        sha256: { type: string }
+        pinned: { type: boolean }

@@ -1,0 +1,463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/ws-events.schema.json",
+  "title": "OmniAI Hub WebSocket Events Contract",
+  "description": "Двусторонние события WebSocket между Backend Core, Frontend UI (Tauri) и Browser Extension (MV3).",
+  "type": "object",
+  "required": ["event_id", "seq", "timestamp", "direction", "event_type", "payload"],
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "direction": {
+      "type": "string",
+      "enum": ["server_to_client", "client_to_server", "bidirectional"]
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "chat.delta",
+        "chat.receipt",
+        "chat.completed",
+        "pty.output",
+        "pty.resize",
+        "pty.input",
+        "pty.exit",
+        "dag.status",
+        "dag.task_update",
+        "quota.updated",
+        "circuit.changed",
+        "approval.requested",
+        "approval.resolved",
+        "pipeline.stage_update",
+        "handoff.dispatch",
+        "handoff.capture",
+        "handoff.status",
+        "obsidian.index_progress",
+        "system.error"
+      ]
+    },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "chat.delta" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["conversation_id", "message_id", "delta_text"],
+            "properties": {
+              "conversation_id": { "type": "string" },
+              "message_id": { "type": "string" },
+              "delta_text": { "type": "string" },
+              "is_reasoning": { "type": "boolean", "default": false }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "chat.receipt" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": [
+              "receipt_id",
+              "conversation_id",
+              "message_id",
+              "block_id",
+              "category_id",
+              "category_slug",
+              "complexity",
+              "execution_mode",
+              "provider_id",
+              "model_id",
+              "contour",
+              "cost_tier",
+              "proxy_policy_applied",
+              "decision_reason"
+            ],
+            "properties": {
+              "receipt_id": { "type": "string" },
+              "conversation_id": { "type": "string" },
+              "message_id": { "type": "string" },
+              "block_id": { "type": "string", "enum": ["I", "II", "III", "IV", "V", "VI"] },
+              "category_id": { "type": "integer", "minimum": 1, "maximum": 25 },
+              "category_slug": { "type": "string" },
+              "complexity": { "type": "integer", "minimum": 1, "maximum": 5 },
+              "execution_mode": {
+                "type": "string",
+                "enum": ["direct_chat", "single_cli_agent", "multi_agent_orchestrator", "specialized_pipeline", "web_handoff"]
+              },
+              "provider_id": { "type": "string" },
+              "model_id": { "type": "string" },
+              "contour": {
+                "type": "string",
+                "enum": ["direct_api", "local_runtime", "cli_agent_bridge", "web_handoff"]
+              },
+              "cost_tier": {
+                "type": "string",
+                "enum": ["local_free", "subscription", "cheap_api", "flagship_api"]
+              },
+              "proxy_policy_applied": {
+                "type": "string",
+                "enum": ["DIRECT", "STATIC_PINNED_PROXY", "PROXY_POOL"]
+              },
+              "egress_country": { "type": ["string", "null"] },
+              "activated_skills": { "type": "array", "items": { "type": "string" } },
+              "obsidian_chunks_count": { "type": "integer", "minimum": 0 },
+              "estimated_cost_usd": { "type": "number", "minimum": 0 },
+              "estimated_cost_rub": { "type": "number", "minimum": 0 },
+              "decision_reason": { "type": "string" },
+              "escalation_targets": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "chat.completed" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["conversation_id", "message_id", "finish_reason"],
+            "properties": {
+              "conversation_id": { "type": "string" },
+              "message_id": { "type": "string" },
+              "finish_reason": { "type": "string", "enum": ["stop", "length", "cancelled", "fallback_required"] },
+              "prompt_tokens": { "type": "integer", "minimum": 0 },
+              "completion_tokens": { "type": "integer", "minimum": 0 },
+              "cost_usd": { "type": "number", "minimum": 0 },
+              "cost_rub": { "type": "number", "minimum": 0 },
+              "latency_ms": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "pty.output" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "dag_task_id", "chunk_utf8"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "dag_task_id": { "type": "string" },
+              "chunk_utf8": { "type": "string" },
+              "redacted": { "type": "boolean", "default": true }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "pty.input" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "dag_task_id", "data"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "dag_task_id": { "type": "string" },
+              "data": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "pty.resize" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "dag_task_id", "cols", "rows"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "dag_task_id": { "type": "string" },
+              "cols": { "type": "integer", "minimum": 20, "maximum": 500 },
+              "rows": { "type": "integer", "minimum": 5, "maximum": 200 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "pty.exit" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "dag_task_id", "exit_code"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "dag_task_id": { "type": "string" },
+              "exit_code": { "type": "integer" },
+              "killed_by_timeout": { "type": "boolean", "default": false }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "dag.status" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "status"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PLANNING",
+                  "AWAITING_PLAN_APPROVAL",
+                  "CONTRACT_FREEZING",
+                  "EXECUTING",
+                  "VERIFYING",
+                  "AWAITING_MERGE_APPROVAL",
+                  "MERGING",
+                  "COMPLETED",
+                  "FAILED",
+                  "ROLLED_BACK",
+                  "CANCELLED"
+                ]
+              },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "dag.task_update" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["run_id", "dag_task_id", "task_key", "status", "attempt_count"],
+            "properties": {
+              "run_id": { "type": "string" },
+              "dag_task_id": { "type": "string" },
+              "task_key": { "type": "string" },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "BLOCKED",
+                  "WORKTREE_READY",
+                  "RUNNING",
+                  "VERIFYING",
+                  "SELF_HEALING",
+                  "COMPLETED",
+                  "FAILED",
+                  "ESCALATED",
+                  "SKIPPED"
+                ]
+              },
+              "attempt_count": { "type": "integer", "minimum": 0 },
+              "verification_summary": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "quota.updated" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["provider_id", "quota_mode", "window_name", "used_units", "limit_units"],
+            "properties": {
+              "provider_id": { "type": "string" },
+              "model_id": { "type": ["string", "null"] },
+              "quota_mode": {
+                "type": "string",
+                "enum": ["exact_api", "heuristic_window", "unlimited_local"]
+              },
+              "window_name": { "type": "string" },
+              "used_units": { "type": "number", "minimum": 0 },
+              "limit_units": { "type": "number", "minimum": 0 },
+              "budget_spent": { "type": "number", "minimum": 0 },
+              "reset_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "circuit.changed" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["provider_id", "state", "geo_blocked"],
+            "properties": {
+              "provider_id": { "type": "string" },
+              "model_id": { "type": ["string", "null"] },
+              "state": { "type": "string", "enum": ["CLOSED", "OPEN", "HALF_OPEN"] },
+              "geo_blocked": { "type": "boolean" },
+              "cooldown_until": { "type": ["string", "null"], "format": "date-time" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "approval.requested" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["approval_id", "approval_type", "title", "description"],
+            "properties": {
+              "approval_id": { "type": "string" },
+              "approval_type": {
+                "type": "string",
+                "enum": ["DAG_PLAN", "GUARDRAIL_COMMAND", "MERGE_WORKTREE", "ESCALATION_OVERRIDE", "HANDOFF_SUBMIT"]
+              },
+              "title": { "type": "string" },
+              "description": { "type": "string" },
+              "payload": { "type": "object" },
+              "expires_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "approval.resolved" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["approval_id", "status"],
+            "properties": {
+              "approval_id": { "type": "string" },
+              "status": { "type": "string", "enum": ["APPROVED", "REJECTED", "EXPIRED"] },
+              "decision_note": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "pipeline.stage_update" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["pipeline_run_id", "pipeline_id", "status", "current_stage"],
+            "properties": {
+              "pipeline_run_id": { "type": "string" },
+              "pipeline_id": { "type": "string" },
+              "status": {
+                "type": "string",
+                "enum": ["PENDING", "RUNNING", "AWAITING_HANDOFF", "QUALITY_GATE_FAILED", "COMPLETED", "FAILED", "CANCELLED"]
+              },
+              "current_stage": { "type": "string" },
+              "progress_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "artifact_ids": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "handoff.dispatch" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["session_id", "target_site", "target_url", "payload", "return_format"],
+            "properties": {
+              "session_id": { "type": "string" },
+              "target_site": { "type": "string", "enum": ["claude_free", "gamma", "alice_ai", "suno"] },
+              "target_url": { "type": "string", "format": "uri" },
+              "payload": { "type": "object" },
+              "return_format": { "type": "string", "enum": ["markdown", "audio_url", "presentation_url", "file_download"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "handoff.capture" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["session_id", "captured_at", "result"],
+            "properties": {
+              "session_id": { "type": "string" },
+              "captured_at": { "type": "string", "format": "date-time" },
+              "fallback_clipboard": { "type": "boolean", "default": false },
+              "result": { "type": "object" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "handoff.status" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["session_id", "status"],
+            "properties": {
+              "session_id": { "type": "string" },
+              "status": {
+                "type": "string",
+                "enum": ["CREATED", "DISPATCHED", "INJECTED", "AWAITING_USER_ACTION", "CAPTURED", "COMPLETED", "EXPIRED", "CANCELLED", "FAILED"]
+              },
+              "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "obsidian.index_progress" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["sync_status", "indexed_notes", "total_notes"],
+            "properties": {
+              "sync_status": { "type": "string", "enum": ["IDLE", "SCANNING", "EMBEDDING", "ERROR"] },
+              "indexed_notes": { "type": "integer", "minimum": 0 },
+              "total_notes": { "type": "integer", "minimum": 0 },
+              "last_note_path": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "system.error" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["error_code", "message"],
+            "properties": {
+              "error_code": { "type": "string" },
+              "message": { "type": "string" },
+              "recoverable": { "type": "boolean", "default": true }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
