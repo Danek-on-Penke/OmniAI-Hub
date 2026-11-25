@@ -46,6 +46,24 @@ paths:
                   mode: { type: string, enum: [dev, prod] }
                   uptime_sec: { type: number }
 
+  /ws:
+    get:
+      tags: [System]
+      summary: WebSocket поток событий UI (контракт schemas/ws-events.schema.json)
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: Per-boot Bearer token (для браузерных WebSocket-клиентов без заголовка Authorization)
+          schema: { type: string }
+      responses:
+        "101":
+          description: Switching Protocols — активное WebSocket-соединение
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
   /auth/pairing/start:
     post:
       tags: [Auth]
@@ -206,6 +224,99 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Project" }
 
+  /conversations:
+    get:
+      tags: [Chat & Router]
+      summary: Список диалогов пользователя
+      responses:
+        "200":
+          description: Список диалогов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ConversationSummary" }
+    post:
+      tags: [Chat & Router]
+      summary: Создание нового диалога
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                project_id: { type: string, nullable: true }
+                cost_preference:
+                  type: string
+                  enum: [eco_first, balanced, quality_first, local_only]
+                  default: balanced
+      responses:
+        "201":
+          description: Диалог создан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConversationSummary" }
+
+  /conversations/{conversation_id}:
+    get:
+      tags: [Chat & Router]
+      summary: Получение диалога и истории сообщений с квитанциями
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Детали диалога и сообщения
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConversationDetail" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    patch:
+      tags: [Chat & Router]
+      summary: Обновление заголовка или режима стоимости диалога
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                cost_preference:
+                  type: string
+                  enum: [eco_first, balanced, quality_first, local_only]
+      responses:
+        "200":
+          description: Диалог обновлён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConversationSummary" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Chat & Router]
+      summary: Удаление диалога и связанных сообщений
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Диалог удалён
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
   /chat/triage:
     post:
       tags: [Chat & Router]
@@ -249,6 +360,27 @@ paths:
                   message_id: { type: string }
                   receipt: { $ref: "#/components/schemas/RoutingReceipt" }
 
+  /chat/completions/{message_id}/stop:
+    post:
+      tags: [Chat & Router]
+      summary: Остановка активной потоковой генерации ответа
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Статус остановки генерации
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message_id, cancelled]
+                properties:
+                  message_id: { type: string }
+                  cancelled: { type: boolean }
+
   /chat/escalate:
     post:
       tags: [Chat & Router]
@@ -282,6 +414,33 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/ProviderStatus" }
 
+  /providers/{provider_id}:
+    patch:
+      tags: [Providers & Proxies]
+      summary: Включение или отключение провайдера
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Статус провайдера обновлён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderStatus" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
   /providers/{provider_id}/secret:
     put:
       tags: [Providers & Proxies]
@@ -303,6 +462,35 @@ paths:
       responses:
         "204":
           description: Секрет сохранён в keyring (не возвращается и не логируется)
+    delete:
+      tags: [Providers & Proxies]
+      summary: Удаление API-ключа провайдера из Windows Credential Manager (keyring)
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Секрет удалён из keyring
+
+  /providers/{provider_id}/ping:
+    post:
+      tags: [Providers & Proxies]
+      summary: Проверка соединения и прокси-маршрута конкретного провайдера
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Результат проверки провайдера и прокси
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PingResult" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /providers/{provider_id}/circuit/reset:
     post:
@@ -340,6 +528,19 @@ paths:
       responses:
         "200":
           description: Квота откалибрована
+
+  /proxies:
+    get:
+      tags: [Providers & Proxies]
+      summary: Список прокси-профилей и состояние последних проверок Geo-Drift
+      responses:
+        "200":
+          description: Прокси-профили
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProxyProfileStatus" }
 
   /proxies/check-geo:
     post:
@@ -877,19 +1078,153 @@ components:
         decision_reason: { type: string }
         escalation_targets: { type: array, items: { type: string } }
 
+    ProviderModel:
+      type: object
+      required: [id, provider_id, model_slug, display_name, cost_tier, modalities, context_window, max_output_tokens, currency, billing_unit, input_price, output_price, unit_price, latency_class, enabled]
+      properties:
+        id: { type: string }
+        provider_id: { type: string }
+        model_slug: { type: string }
+        display_name: { type: string }
+        cost_tier: { $ref: "#/components/schemas/CostTier" }
+        modalities: { type: array, items: { type: string } }
+        context_window: { type: integer }
+        max_output_tokens: { type: integer }
+        currency: { type: string, enum: [USD, RUB, NONE] }
+        billing_unit: { type: string, enum: [per_1m_tokens, per_second, per_image, per_request, subscription_included] }
+        input_price: { type: number }
+        output_price: { type: number }
+        unit_price: { type: number }
+        role_tags: { type: array, items: { type: string } }
+        supported_categories: { type: array, items: { type: integer } }
+        latency_class: { type: string, enum: [ultra_fast, fast, balanced, slow_reasoning, async_media_job] }
+        enabled: { type: boolean }
+
+    QuotaBucketStatus:
+      type: object
+      required: [id, window_name, quota_mode, limit_units, used_units, budget_limit, budget_spent]
+      properties:
+        id: { type: string }
+        window_name: { type: string }
+        quota_mode: { type: string, enum: [exact_api, heuristic_window, unlimited_local] }
+        window_seconds: { type: integer }
+        limit_units: { type: number }
+        used_units: { type: number }
+        budget_currency: { type: string, enum: [USD, RUB, NONE], nullable: true }
+        budget_limit: { type: number }
+        budget_spent: { type: number }
+        reset_at: { type: string, format: date-time, nullable: true }
+        calibrated_at: { type: string, format: date-time, nullable: true }
+
     ProviderStatus:
       type: object
-      required: [id, display_name, contour, enabled, proxy_policy, health, circuit_state]
+      required: [id, display_name, contour, enabled, proxy_policy, health, circuit_state, has_secret, models]
       properties:
         id: { type: string }
         display_name: { type: string }
         contour: { $ref: "#/components/schemas/Contour" }
         enabled: { type: boolean }
         proxy_policy: { $ref: "#/components/schemas/ProxyPolicy" }
+        proxy_profile_id: { type: string, nullable: true }
+        geo_pin_country: { type: string, nullable: true }
+        base_url: { type: string, nullable: true }
+        runtime_endpoint: { type: string, nullable: true }
+        has_secret: { type: boolean }
         health: { type: string, enum: [HEALTHY, DEGRADED, UNAVAILABLE, GEO_BLOCKED] }
         circuit_state: { $ref: "#/components/schemas/CircuitState" }
         cooldown_until: { type: string, format: date-time, nullable: true }
-        quotas: { type: array, items: { type: object } }
+        last_error_code: { type: string, nullable: true }
+        last_error_message: { type: string, nullable: true }
+        quotas: { type: array, items: { $ref: "#/components/schemas/QuotaBucketStatus" } }
+        models: { type: array, items: { $ref: "#/components/schemas/ProviderModel" } }
+
+    ProxyProfileStatus:
+      type: object
+      required: [id, name, proxy_policy, is_healthy, has_credential, pool_nodes_count]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        proxy_policy: { $ref: "#/components/schemas/ProxyPolicy" }
+        scheme: { type: string, nullable: true }
+        host: { type: string, nullable: true }
+        port: { type: integer, nullable: true }
+        expected_country: { type: string, nullable: true }
+        expected_ip_cidr: { type: string, nullable: true }
+        geo_check_ttl_sec: { type: integer }
+        last_checked_at: { type: string, format: date-time, nullable: true }
+        last_egress_ip: { type: string, nullable: true }
+        last_egress_country: { type: string, nullable: true }
+        is_healthy: { type: boolean }
+        has_credential: { type: boolean }
+        pool_nodes_count: { type: integer }
+
+    PingResult:
+      type: object
+      required: [provider_id, ok, health, proxy_policy, latency_ms, detail]
+      properties:
+        provider_id: { type: string }
+        ok: { type: boolean }
+        health: { type: string, enum: [HEALTHY, DEGRADED, UNAVAILABLE, GEO_BLOCKED] }
+        proxy_policy: { $ref: "#/components/schemas/ProxyPolicy" }
+        egress_country: { type: string, nullable: true }
+        egress_ip: { type: string, nullable: true }
+        latency_ms: { type: integer }
+        detail: { type: string }
+
+    MessageUsage:
+      type: object
+      required: [provider_id, model_id, prompt_tokens, completion_tokens, cost_usd, cost_rub, latency_ms]
+      properties:
+        provider_id: { type: string }
+        model_id: { type: string }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        reasoning_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+        latency_ms: { type: integer }
+
+    ChatMessage:
+      type: object
+      required: [id, conversation_id, role, content, created_at]
+      properties:
+        id: { type: string }
+        conversation_id: { type: string }
+        role: { type: string, enum: [system, user, assistant, tool] }
+        content: { type: string }
+        created_at: { type: string, format: date-time }
+        receipt:
+          allOf:
+            - $ref: "#/components/schemas/RoutingReceipt"
+          nullable: true
+        usage:
+          allOf:
+            - $ref: "#/components/schemas/MessageUsage"
+          nullable: true
+
+    ConversationSummary:
+      type: object
+      required: [id, title, cost_preference, created_at, updated_at]
+      properties:
+        id: { type: string }
+        project_id: { type: string, nullable: true }
+        title: { type: string }
+        cost_preference: { type: string, enum: [eco_first, balanced, quality_first, local_only] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        message_count: { type: integer }
+
+    ConversationDetail:
+      type: object
+      required: [id, title, cost_preference, created_at, updated_at, messages]
+      properties:
+        id: { type: string }
+        project_id: { type: string, nullable: true }
+        title: { type: string }
+        cost_preference: { type: string, enum: [eco_first, balanced, quality_first, local_only] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        messages: { type: array, items: { $ref: "#/components/schemas/ChatMessage" } }
 
     OrchestratorRun:
       type: object

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omniai.local/schemas/guardrails.schema.json",
+  "title": "OmniAI Hub Guardrails, Protected Paths & Secret Redaction Schema",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "command_policies",
+    "protected_paths",
+    "worker_forbidden_shared_paths",
+    "redaction_patterns"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.0$"
+    },
+    "command_policies": {
+      "type": "object",
+      "required": ["AUTO_ALLOW", "ASK_USER", "HARD_DENY"],
+      "additionalProperties": false,
+      "properties": {
+        "AUTO_ALLOW": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ASK_USER": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "HARD_DENY": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "protected_paths": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "worker_forbidden_shared_paths": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "redaction_patterns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "regex"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9_\\-]+$" },
+          "regex": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

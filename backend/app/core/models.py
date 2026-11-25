@@ -1,0 +1,559 @@
+"""Canonical Pydantic v2 models and enums strictly aligned with AGENTS.md and schemas/."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def utc_now_iso() -> str:
+    """Return canonical ISO-8601 UTC timestamp with millisecond precision."""
+    return datetime.now(tz=UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+# ---------------------------------------------------------------------------
+# Canonical Enums (AGENTS.md Section 2.1)
+# ---------------------------------------------------------------------------
+
+
+class Contour(StrEnum):
+    DIRECT_API = "direct_api"
+    LOCAL_RUNTIME = "local_runtime"
+    CLI_AGENT_BRIDGE = "cli_agent_bridge"
+    WEB_HANDOFF = "web_handoff"
+
+
+class ProxyPolicy(StrEnum):
+    DIRECT = "DIRECT"
+    STATIC_PINNED_PROXY = "STATIC_PINNED_PROXY"
+    PROXY_POOL = "PROXY_POOL"
+
+
+class CircuitState(StrEnum):
+    CLOSED = "CLOSED"
+    OPEN = "OPEN"
+    HALF_OPEN = "HALF_OPEN"
+
+
+class CostTier(StrEnum):
+    LOCAL_FREE = "local_free"
+    SUBSCRIPTION = "subscription"
+    CHEAP_API = "cheap_api"
+    FLAGSHIP_API = "flagship_api"
+
+
+class ExecutionMode(StrEnum):
+    DIRECT_CHAT = "direct_chat"
+    SINGLE_CLI_AGENT = "single_cli_agent"
+    MULTI_AGENT_ORCHESTRATOR = "multi_agent_orchestrator"
+    SPECIALIZED_PIPELINE = "specialized_pipeline"
+    WEB_HANDOFF = "web_handoff"
+
+
+class GuardrailDecision(StrEnum):
+    AUTO_ALLOW = "AUTO_ALLOW"
+    ASK_USER = "ASK_USER"
+    HARD_DENY = "HARD_DENY"
+
+
+class ProviderHealth(StrEnum):
+    HEALTHY = "HEALTHY"
+    DEGRADED = "DEGRADED"
+    UNAVAILABLE = "UNAVAILABLE"
+    GEO_BLOCKED = "GEO_BLOCKED"
+
+
+class QuotaMode(StrEnum):
+    EXACT_API = "exact_api"
+    HEURISTIC_WINDOW = "heuristic_window"
+    UNLIMITED_LOCAL = "unlimited_local"
+
+
+class CostPreference(StrEnum):
+    ECO_FIRST = "eco_first"
+    BALANCED = "balanced"
+    QUALITY_FIRST = "quality_first"
+    LOCAL_ONLY = "local_only"
+
+
+class BlockId(StrEnum):
+    I = "I"  # noqa: E741
+    II = "II"
+    III = "III"
+    IV = "IV"
+    V = "V"
+    VI = "VI"
+
+
+class AuditSeverity(StrEnum):
+    INFO = "INFO"
+    WARN = "WARN"
+    SECURITY_BLOCK = "SECURITY_BLOCK"
+    ERROR = "ERROR"
+
+
+class TriageSource(StrEnum):
+    LLM_TRIAGE = "llm_triage"
+    HEURISTIC_FALLBACK = "heuristic_fallback"
+    MANUAL_OVERRIDE = "manual_override"
+
+
+class WsDirection(StrEnum):
+    SERVER_TO_CLIENT = "server_to_client"
+    CLIENT_TO_SERVER = "client_to_server"
+    BIDIRECTIONAL = "bidirectional"
+
+
+class WsEventType(StrEnum):
+    CHAT_DELTA = "chat.delta"
+    CHAT_RECEIPT = "chat.receipt"
+    CHAT_COMPLETED = "chat.completed"
+    PTY_OUTPUT = "pty.output"
+    PTY_RESIZE = "pty.resize"
+    PTY_INPUT = "pty.input"
+    PTY_EXIT = "pty.exit"
+    DAG_STATUS = "dag.status"
+    DAG_TASK_UPDATE = "dag.task_update"
+    QUOTA_UPDATED = "quota.updated"
+    CIRCUIT_CHANGED = "circuit.changed"
+    APPROVAL_REQUESTED = "approval.requested"
+    APPROVAL_RESOLVED = "approval.resolved"
+    PIPELINE_STAGE_UPDATE = "pipeline.stage_update"
+    HANDOFF_DISPATCH = "handoff.dispatch"
+    HANDOFF_CAPTURE = "handoff.capture"
+    HANDOFF_STATUS = "handoff.status"
+    OBSIDIAN_INDEX_PROGRESS = "obsidian.index_progress"
+    SYSTEM_ERROR = "system.error"
+
+
+# ---------------------------------------------------------------------------
+# YAML Config Models (providers.schema.json, routing-matrix.schema.json, guardrails.schema.json)
+# ---------------------------------------------------------------------------
+
+
+class ProvidersDefaultsConfig(BaseModel):
+    fx_usd_rub: float = Field(default=98.5, gt=0)
+    daily_budget_usd: float = Field(default=10.0, ge=0)
+    monthly_budget_usd: float = Field(default=150.0, ge=0)
+    geo_check_endpoint: str = "https://ipinfo.io/json"
+
+
+class ProxyPoolNodeConfig(BaseModel):
+    scheme: Literal["socks5h", "http", "https"]
+    host: str
+    port: int = Field(ge=1, le=65535)
+    credential_ref: str | None = None
+    expected_country: str | None = None
+
+
+class ProxyProfileConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    proxy_policy: ProxyPolicy
+    scheme: Literal["socks5h", "http", "https", "none"] | None = None
+    host: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    credential_ref: str | None = None
+    expected_country: str | None = None
+    expected_ip_cidr: str | None = None
+    geo_check_ttl_sec: int = Field(default=300, ge=30)
+    pool_nodes: list[ProxyPoolNodeConfig] = Field(default_factory=list)
+
+
+class CircuitBreakerConfig(BaseModel):
+    failure_threshold: int = Field(default=3, ge=1)
+    base_cooldown_sec: int = Field(default=60, ge=5)
+    max_cooldown_sec: int = Field(default=1800, ge=60)
+
+
+class QuotaWindowConfig(BaseModel):
+    window_name: str
+    window_seconds: int = Field(ge=0)
+    limit_units: float = Field(ge=0)
+
+
+class ProviderQuotaConfig(BaseModel):
+    quota_mode: QuotaMode
+    windows: list[QuotaWindowConfig] = Field(default_factory=list)
+    budget_currency: Literal["USD", "RUB", "NONE"] = "USD"
+    monthly_budget: float = Field(default=0.0, ge=0)
+    quota_exhausted_patterns: list[str] = Field(default_factory=list)
+
+
+class CliConfig(BaseModel):
+    binary: str
+    args_template: list[str]
+    env_api_key_name: str | None = None
+    supports_worktree_cwd: bool = True
+    utf8_required: bool = True
+
+
+class HandoffConfig(BaseModel):
+    target_site: Literal["claude_free", "gamma", "alice_ai", "suno"]
+    target_url: str
+    return_format: Literal["markdown", "audio_url", "presentation_url", "file_download"]
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    display_name: str
+    enabled: bool = True
+    cost_tier: CostTier
+    modalities: list[str]
+    context_window: int = Field(default=128000, ge=512)
+    max_output_tokens: int = Field(default=8192, ge=128)
+    currency: Literal["USD", "RUB", "NONE"] = "USD"
+    billing_unit: Literal[
+        "per_1m_tokens",
+        "per_second",
+        "per_image",
+        "per_request",
+        "subscription_included",
+    ] = "per_1m_tokens"
+    input_price: float = Field(default=0.0, ge=0)
+    output_price: float = Field(default=0.0, ge=0)
+    unit_price: float = Field(default=0.0, ge=0)
+    role_tags: list[str] = Field(default_factory=list)
+    supported_categories: list[int] = Field(min_length=1)
+    latency_class: Literal[
+        "ultra_fast",
+        "fast",
+        "balanced",
+        "slow_reasoning",
+        "async_media_job",
+    ] = "balanced"
+
+
+class ProviderConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    display_name: str
+    contour: Contour
+    enabled: bool = True
+    proxy_policy: ProxyPolicy
+    proxy_profile_id: str | None = None
+    geo_pin_country: str | None = None
+    secret_ref: str | None = None
+    base_url: str | None = None
+    runtime_endpoint: str | None = None
+    timeout_sec: float = Field(default=60.0, ge=1)
+    circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig)
+    quota: ProviderQuotaConfig
+    cli_config: CliConfig | None = None
+    handoff_config: HandoffConfig | None = None
+    models: list[ModelConfig] = Field(min_length=1)
+
+
+class ProvidersRegistryConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    defaults: ProvidersDefaultsConfig = Field(default_factory=ProvidersDefaultsConfig)
+    proxy_profiles: list[ProxyProfileConfig]
+    providers: list[ProviderConfig]
+
+
+class TriageConfig(BaseModel):
+    primary_triage_model_id: str
+    fallback_triage_model_id: str
+    timeout_ms: int = Field(default=1200, ge=200, le=5000)
+    target_latency_ms: int = Field(default=500, ge=100, le=2000)
+
+
+class ComplexityRule(BaseModel):
+    min_complexity: int = Field(ge=1, le=5)
+    max_complexity: int = Field(ge=1, le=5)
+    execution_mode: ExecutionMode
+    preferred_targets: list[str] = Field(default_factory=list)
+
+
+class CategoryRoutingRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    block_id: BlockId
+    block_slug: str
+    category_id: int = Field(ge=1, le=25)
+    category_slug: str
+    default_execution_mode: ExecutionMode
+    default_pipeline_id: str | None = None
+    top_targets: list[str] = Field(min_length=1)
+    free_local_targets: list[str] = Field(min_length=1)
+    fallback_chain: list[str] = Field(min_length=1)
+    escalation_targets: list[str] = Field(default_factory=list)
+    default_skills: list[str] = Field(default_factory=list)
+    complexity_rules: list[ComplexityRule] = Field(default_factory=list)
+
+
+class RoutingMatrixConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    triage_config: TriageConfig
+    categories: list[CategoryRoutingRule] = Field(min_length=25, max_length=25)
+
+
+class CommandPoliciesConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    AUTO_ALLOW: list[str]
+    ASK_USER: list[str]
+    HARD_DENY: list[str]
+
+
+class RedactionPatternConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    regex: str
+
+
+class GuardrailsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str
+    command_policies: CommandPoliciesConfig
+    protected_paths: list[str]
+    worker_forbidden_shared_paths: list[str]
+    redaction_patterns: list[RedactionPatternConfig]
+
+
+# ---------------------------------------------------------------------------
+# API & WebSocket Contract Models (openapi.yaml + ws-events.schema.json)
+# ---------------------------------------------------------------------------
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    version: str
+    mode: Literal["dev", "prod"]
+    uptime_sec: float
+
+
+class ErrorResponse(BaseModel):
+    error_code: str
+    message: str
+    details: dict[str, Any] | None = None
+
+
+class TriageOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    block_id: BlockId
+    category_id: int = Field(ge=1, le=25)
+    category_slug: str
+    complexity: int = Field(ge=1, le=5)
+    needs_web_search: bool
+    skills: list[str] = Field(default_factory=list, max_length=5)
+    obsidian_queries: list[str] = Field(default_factory=list, max_length=3)
+    execution_mode: ExecutionMode
+    recommended_pipeline_id: str | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    reasoning_brief: str = Field(min_length=5, max_length=280)
+
+
+class ChatPromptRequest(BaseModel):
+    conversation_id: str | None = None
+    project_id: str | None = None
+    prompt: str = Field(min_length=1)
+    cost_preference: CostPreference = CostPreference.BALANCED
+    explicit_provider_id: str | None = None
+    explicit_model_id: str | None = None
+    mentioned_files: list[str] = Field(default_factory=list)
+    mentioned_obsidian_notes: list[str] = Field(default_factory=list)
+    mentioned_skills: list[str] = Field(default_factory=list)
+
+
+class RoutingReceipt(BaseModel):
+    id: str
+    block_id: BlockId
+    category_id: int = Field(ge=1, le=25)
+    category_slug: str
+    complexity: int = Field(ge=1, le=5)
+    execution_mode: ExecutionMode
+    provider_id: str
+    model_id: str
+    contour: Contour
+    cost_tier: CostTier
+    proxy_policy_applied: ProxyPolicy
+    egress_country: str | None = None
+    activated_skills: list[str] = Field(default_factory=list)
+    obsidian_chunks_count: int = 0
+    estimated_cost_usd: float = 0.0
+    estimated_cost_rub: float = 0.0
+    decision_reason: str
+    escalation_targets: list[str] = Field(default_factory=list)
+
+
+class ProviderModel(BaseModel):
+    id: str
+    provider_id: str
+    model_slug: str
+    display_name: str
+    cost_tier: CostTier
+    modalities: list[str]
+    context_window: int
+    max_output_tokens: int
+    currency: Literal["USD", "RUB", "NONE"]
+    billing_unit: Literal[
+        "per_1m_tokens",
+        "per_second",
+        "per_image",
+        "per_request",
+        "subscription_included",
+    ]
+    input_price: float
+    output_price: float
+    unit_price: float
+    role_tags: list[str] = Field(default_factory=list)
+    supported_categories: list[int] = Field(default_factory=list)
+    latency_class: Literal[
+        "ultra_fast",
+        "fast",
+        "balanced",
+        "slow_reasoning",
+        "async_media_job",
+    ]
+    enabled: bool
+
+
+class QuotaBucketStatus(BaseModel):
+    id: str
+    window_name: str
+    quota_mode: QuotaMode
+    window_seconds: int = 0
+    limit_units: float = 0.0
+    used_units: float = 0.0
+    budget_currency: Literal["USD", "RUB", "NONE"] | None = None
+    budget_limit: float = 0.0
+    budget_spent: float = 0.0
+    reset_at: str | None = None
+    calibrated_at: str | None = None
+
+
+class ProviderStatus(BaseModel):
+    id: str
+    display_name: str
+    contour: Contour
+    enabled: bool
+    proxy_policy: ProxyPolicy
+    proxy_profile_id: str | None = None
+    geo_pin_country: str | None = None
+    base_url: str | None = None
+    runtime_endpoint: str | None = None
+    has_secret: bool = False
+    health: ProviderHealth
+    circuit_state: CircuitState
+    cooldown_until: str | None = None
+    last_error_code: str | None = None
+    last_error_message: str | None = None
+    quotas: list[QuotaBucketStatus] = Field(default_factory=list)
+    models: list[ProviderModel] = Field(default_factory=list)
+
+
+class ProxyProfileStatus(BaseModel):
+    id: str
+    name: str
+    proxy_policy: ProxyPolicy
+    scheme: str | None = None
+    host: str | None = None
+    port: int | None = None
+    expected_country: str | None = None
+    expected_ip_cidr: str | None = None
+    geo_check_ttl_sec: int = 300
+    last_checked_at: str | None = None
+    last_egress_ip: str | None = None
+    last_egress_country: str | None = None
+    is_healthy: bool = True
+    has_credential: bool = False
+    pool_nodes_count: int = 0
+
+
+class PingResult(BaseModel):
+    provider_id: str
+    ok: bool
+    health: ProviderHealth
+    proxy_policy: ProxyPolicy
+    egress_country: str | None = None
+    egress_ip: str | None = None
+    latency_ms: int
+    detail: str
+
+
+class MessageUsage(BaseModel):
+    provider_id: str
+    model_id: str
+    prompt_tokens: int
+    completion_tokens: int
+    reasoning_tokens: int = 0
+    cost_usd: float
+    cost_rub: float
+    latency_ms: int
+
+
+class ChatMessage(BaseModel):
+    id: str
+    conversation_id: str
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str
+    created_at: str
+    receipt: RoutingReceipt | None = None
+    usage: MessageUsage | None = None
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    project_id: str | None = None
+    title: str
+    cost_preference: CostPreference = CostPreference.BALANCED
+    created_at: str
+    updated_at: str
+    message_count: int = 0
+
+
+class ConversationDetail(BaseModel):
+    id: str
+    project_id: str | None = None
+    title: str
+    cost_preference: CostPreference = CostPreference.BALANCED
+    created_at: str
+    updated_at: str
+    messages: list[ChatMessage] = Field(default_factory=list)
+
+
+class AuditLogEntry(BaseModel):
+    id: str
+    seq_no: int
+    created_at: str
+    event_type: str
+    actor: str
+    severity: AuditSeverity
+    target_type: str | None = None
+    target_id: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    prev_hash: str
+    entry_hash: str
+
+
+class AuditChainVerifyResult(BaseModel):
+    valid: bool
+    total_entries: int
+    broken_seq_no: int | None = None
+    reason: str | None = None
+
+
+class WsEventEnvelope(BaseModel):
+    event_id: str = Field(default_factory=lambda: uuid4().hex)
+    seq: int = Field(ge=0)
+    timestamp: str = Field(default_factory=utc_now_iso)
+    direction: WsDirection
+    event_type: WsEventType
+    payload: dict[str, Any]

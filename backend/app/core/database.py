@@ -1,0 +1,584 @@
+"""SQLite WAL initializer, sqlite-vec loader (with fallback), audit hash-chain, and registry seeding."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import aiosqlite
+
+from app.core.models import (
+    AuditLogEntry,
+    AuditSeverity,
+    CircuitState,
+    Contour,
+    CostTier,
+    ModelConfig,
+    ProviderConfig,
+    ProviderHealth,
+    ProviderQuotaConfig,
+    ProvidersRegistryConfig,
+    ProxyPolicy,
+    QuotaMode,
+    utc_now_iso,
+)
+from app.core.security import SecretRedactor
+
+logger = logging.getLogger("omniai.database")
+
+_VEC0_DDL_PATTERN = re.compile(
+    r"CREATE\s+VIRTUAL\s+TABLE\s+IF\s+NOT\s+EXISTS\s+obsidian_chunks_vec\s+USING\s+vec0\s*\([^;]*\)\s*;",
+    re.IGNORECASE | re.DOTALL,
+)
+
+GENESIS_HASH = "GENESIS"
+
+
+def build_builtin_mock_provider() -> ProviderConfig:
+    """Return canonical built-in mock provider for dev/E2E verification without external keys."""
+    return ProviderConfig(
+        id="mock",
+        display_name="Mock Deterministic Provider (Dev/Test)",
+        contour=Contour.DIRECT_API,
+        enabled=True,
+        proxy_policy=ProxyPolicy.DIRECT,
+        proxy_profile_id="direct",
+        timeout_sec=30.0,
+        quota=ProviderQuotaConfig(
+            quota_mode=QuotaMode.EXACT_API,
+            budget_currency="USD",
+            monthly_budget=100.0,
+        ),
+        models=[
+            ModelConfig(
+                slug="mock-fast",
+                display_name="Mock Fast (Deterministic Streaming)",
+                enabled=True,
+                cost_tier=CostTier.CHEAP_API,
+                modalities=["text", "code", "tool_use"],
+                context_window=128000,
+                max_output_tokens=8192,
+                currency="USD",
+                billing_unit="per_1m_tokens",
+                input_price=0.10,
+                output_price=0.30,
+                role_tags=["triage_fast", "general_fast", "mock_default"],
+                supported_categories=list(range(1, 26)),
+                latency_class="ultra_fast",
+            ),
+            ModelConfig(
+                slug="mock-reasoning",
+                display_name="Mock Flagship Reasoning",
+                enabled=True,
+                cost_tier=CostTier.FLAGSHIP_API,
+                modalities=["text", "code", "tool_use", "reasoning"],
+                context_window=256000,
+                max_output_tokens=16384,
+                currency="USD",
+                billing_unit="per_1m_tokens",
+                input_price=1.00,
+                output_price=3.00,
+                role_tags=["flagship_reasoning", "code_planner"],
+                supported_categories=list(range(1, 26)),
+                latency_class="balanced",
+            ),
+        ],
+    )
+
+
+async def apply_connection_pragmas(conn: aiosqlite.Connection) -> None:
+    """Apply canonical SQLite WAL and per-connection safety PRAGMAs."""
+    await conn.execute("PRAGMA journal_mode = WAL;")
+    await conn.execute("PRAGMA foreign_keys = ON;")
+    await conn.execute("PRAGMA synchronous = NORMAL;")
+    await conn.execute("PRAGMA temp_store = MEMORY;")
+    await conn.execute("PRAGMA busy_timeout = 5000;")
+
+
+async def try_load_sqlite_vec(conn: aiosqlite.Connection) -> bool:
+    """Attempt to load sqlite-vec extension; fall back gracefully with warning if unavailable."""
+    try:
+        import sqlite_vec
+
+        loadable_path = sqlite_vec.loadable_path()
+        await conn.enable_load_extension(True)
+        try:
+            await conn.load_extension(loadable_path)
+        finally:
+            await conn.enable_load_extension(False)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "sqlite-vec extension unavailable; skipping vec0 table (obsidian_chunks_vec): %s",
+            exc,
+            extra={"event": "sqlite_vec_unavailable"},
+        )
+        return False
+
+
+def compute_audit_entry_hash(
+    prev_hash: str,
+    created_at: str,
+    event_type: str,
+    actor: str,
+    payload_json: str,
+) -> str:
+    """Compute canonical SHA-256 hash-chain link matching 06_NETWORK_PROXY_SECURITY.md."""
+    raw = f"{prev_hash}|{created_at}|{event_type}|{actor}|{payload_json}".encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+class DatabaseManager:
+    """Manages SQLite WAL initialization, short-lived connections, audit log, and registry sync."""
+
+    def __init__(self, db_path: Path, schema_sql_path: Path) -> None:
+        self.db_path = db_path
+        self.schema_sql_path = schema_sql_path
+        self.sqlite_vec_available: bool = False
+
+    async def initialize(self, *, force_disable_vec: bool = False) -> bool:
+        """Create/migrate database from schemas/database.sql. Returns whether sqlite-vec loaded."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        ddl_sql = self.schema_sql_path.read_text(encoding="utf-8")
+
+        conn = await aiosqlite.connect(str(self.db_path))
+        try:
+            await apply_connection_pragmas(conn)
+            vec_loaded = False if force_disable_vec else await try_load_sqlite_vec(conn)
+            self.sqlite_vec_available = vec_loaded
+
+            effective_sql = ddl_sql if vec_loaded else _VEC0_DDL_PATTERN.sub("", ddl_sql)
+            await conn.executescript(effective_sql)
+            await apply_connection_pragmas(conn)
+            await conn.commit()
+            return vec_loaded
+        finally:
+            await conn.close()
+
+    async def open_connection(self) -> aiosqlite.Connection:
+        """Open a configured SQLite connection; caller MUST close it cleanly."""
+        conn = await aiosqlite.connect(str(self.db_path))
+        conn.row_factory = aiosqlite.Row
+        await apply_connection_pragmas(conn)
+        return conn
+
+    async def seed_registry(
+        self,
+        registry: ProvidersRegistryConfig,
+        *,
+        include_mock: bool = False,
+    ) -> None:
+        """Sync proxy_profiles, providers, models, quota_buckets, and circuit_breakers into SQLite."""
+        providers = list(registry.providers)
+        if include_mock and all(p.id != "mock" for p in providers):
+            providers.append(build_builtin_mock_provider())
+
+        conn = await self.open_connection()
+        try:
+            now = utc_now_iso()
+            for profile in registry.proxy_profiles:
+                pool_json = json.dumps(
+                    [node.model_dump() for node in profile.pool_nodes],
+                    ensure_ascii=False,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO proxy_profiles (
+                        id, name, proxy_policy, scheme, host, port, credential_ref,
+                        expected_country, expected_ip_cidr, pool_nodes_json,
+                        geo_check_ttl_sec, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        proxy_policy = excluded.proxy_policy,
+                        scheme = excluded.scheme,
+                        host = excluded.host,
+                        port = excluded.port,
+                        credential_ref = excluded.credential_ref,
+                        expected_country = excluded.expected_country,
+                        expected_ip_cidr = excluded.expected_ip_cidr,
+                        pool_nodes_json = excluded.pool_nodes_json,
+                        geo_check_ttl_sec = excluded.geo_check_ttl_sec,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        profile.id,
+                        profile.name,
+                        profile.proxy_policy.value,
+                        profile.scheme,
+                        profile.host,
+                        profile.port,
+                        profile.credential_ref,
+                        profile.expected_country,
+                        profile.expected_ip_cidr,
+                        pool_json,
+                        profile.geo_check_ttl_sec,
+                        now,
+                    ),
+                )
+
+            for provider in providers:
+                cli_json = json.dumps(
+                    provider.cli_config.model_dump() if provider.cli_config else {},
+                    ensure_ascii=False,
+                )
+                handoff_json = json.dumps(
+                    provider.handoff_config.model_dump() if provider.handoff_config else {},
+                    ensure_ascii=False,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO providers (
+                        id, display_name, contour, enabled, proxy_policy, proxy_profile_id,
+                        geo_pin_country, secret_ref, base_url, runtime_endpoint, health,
+                        cli_config_json, handoff_config_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        display_name = excluded.display_name,
+                        contour = excluded.contour,
+                        proxy_policy = excluded.proxy_policy,
+                        proxy_profile_id = excluded.proxy_profile_id,
+                        geo_pin_country = excluded.geo_pin_country,
+                        secret_ref = excluded.secret_ref,
+                        base_url = excluded.base_url,
+                        runtime_endpoint = excluded.runtime_endpoint,
+                        cli_config_json = excluded.cli_config_json,
+                        handoff_config_json = excluded.handoff_config_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        provider.id,
+                        provider.display_name,
+                        provider.contour.value,
+                        1 if provider.enabled else 0,
+                        provider.proxy_policy.value,
+                        provider.proxy_profile_id,
+                        provider.geo_pin_country,
+                        provider.secret_ref,
+                        provider.base_url,
+                        provider.runtime_endpoint,
+                        ProviderHealth.HEALTHY.value,
+                        cli_json,
+                        handoff_json,
+                        now,
+                    ),
+                )
+
+                for model in provider.models:
+                    model_id = f"{provider.id}/{model.slug}"
+                    await conn.execute(
+                        """
+                        INSERT INTO models (
+                            id, provider_id, model_slug, display_name, cost_tier,
+                            modalities_json, context_window, max_output_tokens, currency,
+                            billing_unit, input_price, output_price, unit_price,
+                            role_tags_json, supported_categories_json, latency_class, enabled
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            display_name = excluded.display_name,
+                            cost_tier = excluded.cost_tier,
+                            modalities_json = excluded.modalities_json,
+                            context_window = excluded.context_window,
+                            max_output_tokens = excluded.max_output_tokens,
+                            currency = excluded.currency,
+                            billing_unit = excluded.billing_unit,
+                            input_price = excluded.input_price,
+                            output_price = excluded.output_price,
+                            unit_price = excluded.unit_price,
+                            role_tags_json = excluded.role_tags_json,
+                            supported_categories_json = excluded.supported_categories_json,
+                            latency_class = excluded.latency_class
+                        """,
+                        (
+                            model_id,
+                            provider.id,
+                            model.slug,
+                            model.display_name,
+                            model.cost_tier.value,
+                            json.dumps(model.modalities, ensure_ascii=False),
+                            model.context_window,
+                            model.max_output_tokens,
+                            model.currency,
+                            model.billing_unit,
+                            model.input_price,
+                            model.output_price,
+                            model.unit_price,
+                            json.dumps(model.role_tags, ensure_ascii=False),
+                            json.dumps(model.supported_categories),
+                            model.latency_class,
+                            1 if model.enabled else 0,
+                        ),
+                    )
+
+                # Ensure default circuit breaker row exists for provider (provider-level).
+                cb_id = f"cb:{provider.id}"
+                await conn.execute(
+                    """
+                    INSERT INTO circuit_breakers (
+                        id, provider_id, model_id, state, failure_count,
+                        failure_threshold, consecutive_successes, geo_blocked, updated_at
+                    ) VALUES (?, ?, NULL, ?, 0, ?, 0, 0, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        failure_threshold = excluded.failure_threshold
+                    """,
+                    (
+                        cb_id,
+                        provider.id,
+                        CircuitState.CLOSED.value,
+                        provider.circuit_breaker.failure_threshold,
+                        now,
+                    ),
+                )
+
+                # Seed quota buckets from provider quota config.
+                if provider.quota.windows:
+                    for window in provider.quota.windows:
+                        qb_id = f"qb:{provider.id}:{window.window_name}"
+                        await conn.execute(
+                            """
+                            INSERT INTO quota_buckets (
+                                id, provider_id, model_id, quota_mode, window_name,
+                                window_seconds, limit_units, used_units, budget_currency,
+                                budget_limit, budget_spent, updated_at
+                            ) VALUES (?, ?, NULL, ?, ?, ?, ?, 0.0, ?, ?, 0.0, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                                quota_mode = excluded.quota_mode,
+                                window_seconds = excluded.window_seconds,
+                                limit_units = excluded.limit_units,
+                                budget_currency = excluded.budget_currency,
+                                budget_limit = excluded.budget_limit
+                            """,
+                            (
+                                qb_id,
+                                provider.id,
+                                provider.quota.quota_mode.value,
+                                window.window_name,
+                                window.window_seconds,
+                                window.limit_units,
+                                provider.quota.budget_currency,
+                                provider.quota.monthly_budget,
+                                now,
+                            ),
+                        )
+                else:
+                    window_name = (
+                        "monthly_budget"
+                        if provider.quota.quota_mode == QuotaMode.EXACT_API
+                        else "unlimited_local"
+                    )
+                    qb_id = f"qb:{provider.id}:{window_name}"
+                    await conn.execute(
+                        """
+                        INSERT INTO quota_buckets (
+                            id, provider_id, model_id, quota_mode, window_name,
+                            window_seconds, limit_units, used_units, budget_currency,
+                            budget_limit, budget_spent, updated_at
+                        ) VALUES (?, ?, NULL, ?, ?, 2592000, 0.0, 0.0, ?, ?, 0.0, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            quota_mode = excluded.quota_mode,
+                            budget_currency = excluded.budget_currency,
+                            budget_limit = excluded.budget_limit
+                        """,
+                        (
+                            qb_id,
+                            provider.id,
+                            provider.quota.quota_mode.value,
+                            window_name,
+                            provider.quota.budget_currency,
+                            provider.quota.monthly_budget,
+                            now,
+                        ),
+                    )
+
+            await conn.commit()
+        finally:
+            await conn.close()
+
+
+class AuditLogger:
+    """Append-only hash-chained audit writer backed by SQLite audit_logs."""
+
+    def __init__(self, db: DatabaseManager, redactor: SecretRedactor) -> None:
+        self._db = db
+        self._redactor = redactor
+
+    async def log_event(
+        self,
+        event_type: str,
+        actor: str,
+        severity: AuditSeverity = AuditSeverity.INFO,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> AuditLogEntry:
+        """Append a redacted audit event with cryptographic hash-chain."""
+        safe_payload = self._redactor.redact_obj(payload or {})
+        payload_json = json.dumps(safe_payload, ensure_ascii=False, sort_keys=True)
+        entry_id = uuid4().hex
+        created_at = utc_now_iso()
+
+        conn = await self._db.open_connection()
+        try:
+            await conn.execute("BEGIN IMMEDIATE;")
+            cursor = await conn.execute(
+                "SELECT seq_no, entry_hash FROM audit_logs ORDER BY seq_no DESC LIMIT 1;"
+            )
+            last_row = await cursor.fetchone()
+            await cursor.close()
+
+            if last_row is None:
+                seq_no = 1
+                prev_hash = GENESIS_HASH
+            else:
+                seq_no = int(last_row["seq_no"]) + 1
+                prev_hash = str(last_row["entry_hash"])
+
+            entry_hash = compute_audit_entry_hash(
+                prev_hash=prev_hash,
+                created_at=created_at,
+                event_type=event_type,
+                actor=actor,
+                payload_json=payload_json,
+            )
+
+            await conn.execute(
+                """
+                INSERT INTO audit_logs (
+                    id, seq_no, created_at, event_type, actor, severity,
+                    target_type, target_id, payload_json, prev_hash, entry_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    seq_no,
+                    created_at,
+                    event_type,
+                    actor,
+                    severity.value,
+                    target_type,
+                    target_id,
+                    payload_json,
+                    prev_hash,
+                    entry_hash,
+                ),
+            )
+            await conn.commit()
+            return AuditLogEntry(
+                id=entry_id,
+                seq_no=seq_no,
+                created_at=created_at,
+                event_type=event_type,
+                actor=actor,
+                severity=severity,
+                target_type=target_type,
+                target_id=target_id,
+                payload=safe_payload,
+                prev_hash=prev_hash,
+                entry_hash=entry_hash,
+            )
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.close()
+
+    async def list_entries(
+        self,
+        *,
+        severity: AuditSeverity | None = None,
+        limit: int = 100,
+    ) -> list[AuditLogEntry]:
+        conn = await self._db.open_connection()
+        try:
+            if severity is not None:
+                cursor = await conn.execute(
+                    """
+                    SELECT * FROM audit_logs
+                    WHERE severity = ?
+                    ORDER BY seq_no DESC
+                    LIMIT ?
+                    """,
+                    (severity.value, limit),
+                )
+            else:
+                cursor = await conn.execute(
+                    "SELECT * FROM audit_logs ORDER BY seq_no DESC LIMIT ?",
+                    (limit,),
+                )
+            rows = await cursor.fetchall()
+            await cursor.close()
+            return [
+                AuditLogEntry(
+                    id=str(row["id"]),
+                    seq_no=int(row["seq_no"]),
+                    created_at=str(row["created_at"]),
+                    event_type=str(row["event_type"]),
+                    actor=str(row["actor"]),
+                    severity=AuditSeverity(str(row["severity"])),
+                    target_type=row["target_type"],
+                    target_id=row["target_id"],
+                    payload=json.loads(str(row["payload_json"])),
+                    prev_hash=str(row["prev_hash"]),
+                    entry_hash=str(row["entry_hash"]),
+                )
+                for row in rows
+            ]
+        finally:
+            await conn.close()
+
+    async def verify_chain(self) -> tuple[bool, int, int | None, str | None]:
+        """Verify sequential order and SHA-256 hash links of all audit_logs."""
+        conn = await self._db.open_connection()
+        try:
+            cursor = await conn.execute("SELECT * FROM audit_logs ORDER BY seq_no ASC;")
+            rows = list(await cursor.fetchall())
+            await cursor.close()
+        finally:
+            await conn.close()
+
+        expected_prev = GENESIS_HASH
+        expected_seq = 1
+        for row in rows:
+            seq_no = int(row["seq_no"])
+            if seq_no != expected_seq:
+                return False, len(rows), seq_no, f"Sequence gap: expected {expected_seq}, got {seq_no}"
+            if str(row["prev_hash"]) != expected_prev:
+                return False, len(rows), seq_no, "prev_hash mismatch"
+            recomputed = compute_audit_entry_hash(
+                prev_hash=str(row["prev_hash"]),
+                created_at=str(row["created_at"]),
+                event_type=str(row["event_type"]),
+                actor=str(row["actor"]),
+                payload_json=str(row["payload_json"]),
+            )
+            if str(row["entry_hash"]) != recomputed:
+                return False, len(rows), seq_no, "entry_hash mismatch"
+            expected_prev = recomputed
+            expected_seq += 1
+
+        return True, len(rows), None, None
+
+
+def check_sync_sqlite_audit_immutable(db_path: Path) -> tuple[bool, bool]:
+    """Utility helper verifying UPDATE and DELETE triggers on audit_logs."""
+    conn = sqlite3.connect(str(db_path))
+    update_blocked = False
+    delete_blocked = False
+    try:
+        try:
+            conn.execute("UPDATE audit_logs SET actor = 'tamper';")
+        except sqlite3.DatabaseError:
+            update_blocked = True
+        try:
+            conn.execute("DELETE FROM audit_logs;")
+        except sqlite3.DatabaseError:
+            delete_blocked = True
+    finally:
+        conn.close()
+    return update_blocked, delete_blocked

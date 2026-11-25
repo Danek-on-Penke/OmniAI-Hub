@@ -1,0 +1,309 @@
+"""Core security primitives: SecretVault (keyring), SecretRedactor, and Win32 SafePathResolver."""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+import threading
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any, Protocol
+
+import keyring
+
+DEFAULT_KEYRING_SERVICE = "OmniAIHub"
+
+WIN32_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+DEFAULT_PROTECTED_PATHS: tuple[str, ...] = (
+    r"%USERPROFILE%\.ssh",
+    r"%USERPROFILE%\.aws",
+    r"%USERPROFILE%\.gnupg",
+    r"%USERPROFILE%\.kube",
+    r"%LOCALAPPDATA%\Google\Chrome\User Data",
+    r"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data",
+    r"%APPDATA%\Microsoft\Credentials",
+    r"%LOCALAPPDATA%\Microsoft\Credentials",
+    r"C:\Windows",
+    r"C:\Program Files",
+    r"C:\Program Files (x86)",
+    r"C:\ProgramData\Microsoft",
+)
+
+
+class PathSecurityError(ValueError):
+    """Raised when a path fails Win32 Path Traversal or protected path checks."""
+
+
+class KeyringBackendProtocol(Protocol):
+    """Minimal keyring protocol for dependency injection in tests."""
+
+    def get_password(self, service_name: str, username: str) -> str | None: ...
+
+    def set_password(self, service_name: str, username: str, password: str) -> None: ...
+
+    def delete_password(self, service_name: str, username: str) -> None: ...
+
+
+class SecretRedactor:
+    """Scrubs live secrets and known secret patterns from logs, errors, and WS streams."""
+
+    _QUERY_TOKEN_PATTERN = re.compile(r"([?&](?:token|access_token|api_key)=)([^&\s\"']+)", re.IGNORECASE)
+    _PROXY_URI_CREDS_PATTERN = re.compile(r"((?:socks5h?|https?)://)[^:\s/@]+:[^@\s]+@")
+
+    def __init__(self, extra_patterns: Sequence[tuple[str, str]] | None = None) -> None:
+        self._lock = threading.RLock()
+        self._live_secrets: dict[str, str] = {}  # secret_value -> hint
+        self._patterns: list[tuple[str, re.Pattern[str]]] = [
+            ("openai_key", re.compile(r"sk-[A-Za-z0-9_\-]{20,}")),
+            ("google_api_key", re.compile(r"AIza[0-9A-Za-z\-_]{35}")),
+            ("github_pat", re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}")),
+            ("bearer_header", re.compile(r"(?i)Bearer\s+[A-Za-z0-9\-._~+/]+=*")),
+        ]
+        if extra_patterns:
+            self.set_patterns(extra_patterns)
+
+    def set_patterns(self, patterns: Sequence[tuple[str, str]]) -> None:
+        """Replace configured regex patterns (e.g. loaded from guardrails.yaml)."""
+        compiled: list[tuple[str, re.Pattern[str]]] = []
+        for name, raw_regex in patterns:
+            if name == "proxy_uri_credentials":
+                # Handled explicitly by _PROXY_URI_CREDS_PATTERN to preserve scheme.
+                continue
+            compiled.append((name, re.compile(raw_regex)))
+        with self._lock:
+            self._patterns = compiled
+
+    def register_secret(self, secret_value: str, hint: str = "secret") -> None:
+        """Register a live secret (length >= 8) for exact literal scrubbing."""
+        if not secret_value or len(secret_value) < 8:
+            return
+        with self._lock:
+            self._live_secrets[secret_value] = hint
+
+    def unregister_secret(self, secret_value: str) -> None:
+        with self._lock:
+            self._live_secrets.pop(secret_value, None)
+
+    def redact(self, text: str) -> str:
+        """Return text with all live secrets and token/proxy patterns replaced."""
+        if not text:
+            return text
+        with self._lock:
+            live_items = sorted(self._live_secrets.items(), key=lambda item: len(item[0]), reverse=True)
+            patterns = list(self._patterns)
+
+        result = text
+        for secret_value, hint in live_items:
+            if secret_value in result:
+                result = result.replace(secret_value, f"[REDACTED:{hint}]")
+
+        result = self._PROXY_URI_CREDS_PATTERN.sub(r"\1[REDACTED:proxy_uri_credentials]@", result)
+        result = self._QUERY_TOKEN_PATTERN.sub(r"\1[REDACTED:query_token]", result)
+
+        for name, pattern in patterns:
+            result = pattern.sub(f"[REDACTED:{name}]", result)
+
+        return result
+
+    def redact_obj(self, value: Any) -> Any:
+        """Recursively redact strings inside dicts, lists, and tuples."""
+        if isinstance(value, str):
+            return self.redact(value)
+        if isinstance(value, dict):
+            return {self.redact(str(k)) if isinstance(k, str) else k: self.redact_obj(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.redact_obj(v) for v in value]
+        if isinstance(value, tuple):
+            return tuple(self.redact_obj(v) for v in value)
+        return value
+
+
+class SecretVault:
+    """Secure secret storage backed by Windows Credential Manager (keyring)."""
+
+    def __init__(
+        self,
+        redactor: SecretRedactor | None = None,
+        backend: KeyringBackendProtocol | None = None,
+        default_service: str = DEFAULT_KEYRING_SERVICE,
+    ) -> None:
+        self._redactor = redactor
+        self._backend: KeyringBackendProtocol = backend or keyring
+        self._default_service = default_service
+
+    def parse_ref(self, ref_or_account: str) -> tuple[str, str]:
+        """Parse 'keyring://<service>/<account>' or return (default_service, account)."""
+        raw = ref_or_account.strip()
+        if not raw:
+            raise ValueError("Secret reference cannot be empty.")
+        if raw.startswith("keyring://"):
+            remainder = raw.removeprefix("keyring://")
+            if "/" not in remainder:
+                raise ValueError(f"Invalid keyring URI {raw!r}; expected keyring://<service>/<account>.")
+            service, account = remainder.split("/", 1)
+            if not service or not account:
+                raise ValueError(f"Invalid keyring URI {raw!r}; empty service or account.")
+            return service, account
+        return self._default_service, raw
+
+    @staticmethod
+    def build_ref(account: str, service: str = DEFAULT_KEYRING_SERVICE) -> str:
+        return f"keyring://{service}/{account}"
+
+    def set_secret(self, ref_or_account: str, secret_value: str) -> str:
+        if not secret_value:
+            raise ValueError("Secret value cannot be empty.")
+        service, account = self.parse_ref(ref_or_account)
+        self._backend.set_password(service, account, secret_value)
+        if self._redactor is not None:
+            self._redactor.register_secret(secret_value, hint=account)
+        return self.build_ref(account, service)
+
+    def get_secret(self, ref_or_account: str) -> str | None:
+        service, account = self.parse_ref(ref_or_account)
+        secret_value = self._backend.get_password(service, account)
+        if secret_value and self._redactor is not None:
+            self._redactor.register_secret(secret_value, hint=account)
+        return secret_value
+
+    def has_secret(self, ref_or_account: str) -> bool:
+        value = self.get_secret(ref_or_account)
+        return value is not None and value != ""
+
+    def delete_secret(self, ref_or_account: str) -> bool:
+        service, account = self.parse_ref(ref_or_account)
+        existing = self._backend.get_password(service, account)
+        if existing is None:
+            return False
+        try:
+            self._backend.delete_password(service, account)
+        except keyring.errors.PasswordDeleteError:
+            return False
+        if self._redactor is not None:
+            self._redactor.unregister_secret(existing)
+        return True
+
+
+def _is_reparse_point_or_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    return bool(file_attrs & reparse_flag)
+
+
+def _norm_case_path(path: Path) -> Path:
+    return Path(os.path.normcase(str(path)))
+
+
+class SafePathResolver:
+    """Validates file paths against Win32 Path Traversal, ADS, UNC, reserved names, and junctions."""
+
+    def __init__(
+        self,
+        base_dir: Path,
+        protected_paths: Iterable[str] = DEFAULT_PROTECTED_PATHS,
+    ) -> None:
+        resolved_base = Path(os.path.expandvars(str(base_dir))).resolve(strict=True)
+        self._base_dir = resolved_base
+        self._base_norm = _norm_case_path(resolved_base)
+        self._protected_norms: list[Path] = []
+        for raw_protected in protected_paths:
+            expanded = os.path.expandvars(raw_protected)
+            if "%" in expanded:
+                continue
+            resolved_prot = Path(expanded).resolve(strict=False)
+            self._protected_norms.append(_norm_case_path(resolved_prot))
+
+    @property
+    def base_dir(self) -> Path:
+        return self._base_dir
+
+    @staticmethod
+    def _validate_raw_syntax(raw_path: str) -> None:
+        if not raw_path or not raw_path.strip():
+            raise PathSecurityError("Empty path is forbidden.")
+        if "\x00" in raw_path:
+            raise PathSecurityError("NUL byte in path is forbidden.")
+
+        # Block UNC paths and Win32 device prefixes (\\?\, \\.\, \\server\share).
+        if raw_path.startswith(("\\\\", "//")):
+            raise PathSecurityError(f"UNC or Win32 device path is forbidden: {raw_path!r}")
+
+        # Block NTFS Alternate Data Streams: ':' is only valid as drive separator at index 1.
+        colon_indices = [idx for idx, ch in enumerate(raw_path) if ch == ":"]
+        if colon_indices:
+            valid_drive = (
+                len(colon_indices) == 1
+                and colon_indices[0] == 1
+                and raw_path[0].isascii()
+                and raw_path[0].isalpha()
+            )
+            if not valid_drive:
+                raise PathSecurityError(f"NTFS Alternate Data Stream or invalid ':' is forbidden: {raw_path!r}")
+
+        # Inspect every path component for Win32 reserved device names and trailing dots/spaces.
+        body = raw_path[2:] if (len(raw_path) >= 2 and raw_path[1] == ":" and raw_path[0].isalpha()) else raw_path
+        segments = re.split(r"[\\/]+", body)
+        for seg in segments:
+            if not seg or seg in {".", ".."}:
+                continue
+            cleaned = seg.rstrip(" .")
+            stem = cleaned.split(".", 1)[0].upper()
+            if stem in WIN32_RESERVED_NAMES:
+                raise PathSecurityError(f"Win32 reserved device name is forbidden: {seg!r}")
+
+    def resolve(self, user_path: str | Path, *, must_exist: bool = False) -> Path:
+        raw_str = str(user_path)
+        self._validate_raw_syntax(raw_str)
+
+        candidate = Path(raw_str)
+        if not candidate.is_absolute():
+            candidate = self._base_dir / candidate
+
+        # Check intermediate existing segments strictly inside base_dir for symlinks/junctions
+        # escaping outside base_dir.
+        probe = self._base_dir
+        try:
+            rel_parts = candidate.relative_to(self._base_dir).parts
+        except ValueError:
+            rel_parts = ()
+
+        for part in rel_parts:
+            if part in {".", ".."}:
+                continue
+            probe = probe / part
+            if (probe.exists() or probe.is_symlink()) and _is_reparse_point_or_symlink(probe):
+                target = probe.resolve(strict=False)
+                if not _norm_case_path(target).is_relative_to(self._base_norm):
+                    raise PathSecurityError(f"Symlink/junction escape outside base_dir: {probe}")
+
+        resolved_target = candidate.resolve(strict=False)
+        target_norm = _norm_case_path(resolved_target)
+
+        if not target_norm.is_relative_to(self._base_norm):
+            raise PathSecurityError(f"Path traversal outside base_dir ({self._base_dir}): {raw_str!r}")
+
+        for prot_norm in self._protected_norms:
+            if target_norm == prot_norm or target_norm.is_relative_to(prot_norm):
+                raise PathSecurityError(f"Access to protected system path is forbidden: {resolved_target}")
+
+        if must_exist and not resolved_target.exists():
+            raise FileNotFoundError(f"Resolved path does not exist: {resolved_target}")
+
+        return resolved_target
