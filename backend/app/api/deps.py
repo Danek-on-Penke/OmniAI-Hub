@@ -1,0 +1,59 @@
+"""Dependency container shared across FastAPI routes, middleware, and WebSocket hub."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, cast
+
+from fastapi import Depends, HTTPException, Request, WebSocket
+
+if TYPE_CHECKING:
+    from app.api.ws_hub import WsHub
+    from app.core.config import AppSettings
+    from app.core.database import AuditLogger, DatabaseManager
+    from app.core.models import GuardrailsConfig, ProvidersRegistryConfig, RoutingMatrixConfig
+    from app.core.security import SecretRedactor, SecretVault
+    from app.network.geo_drift import GeoDriftChecker
+    from app.network.proxy_router import ProxyRouter
+    from app.providers.circuit_breaker import CircuitBreakerService
+    from app.providers.quota_ledger import QuotaLedgerService
+    from app.providers.registry import ProviderRegistryService
+    from app.router.stage1_router import Stage1Router
+
+
+@dataclass
+class AppContainer:
+    settings: AppSettings
+    started_monotonic: float
+    redactor: SecretRedactor
+    vault: SecretVault
+    db: DatabaseManager
+    audit: AuditLogger
+    proxy_router: ProxyRouter
+    geo_checker: GeoDriftChecker
+    circuit_breaker: CircuitBreakerService
+    quota_ledger: QuotaLedgerService
+    registry: ProviderRegistryService
+    router: Stage1Router
+    ws_hub: WsHub
+    providers_cfg: ProvidersRegistryConfig
+    routing_matrix_cfg: RoutingMatrixConfig
+    guardrails_cfg: GuardrailsConfig
+    dev_session_file_written: bool = False
+
+
+def get_container(request: Request) -> AppContainer:
+    container = getattr(request.app.state, "container", None)
+    if container is None:
+        raise HTTPException(status_code=503, detail="Backend container not initialized")
+    return cast("AppContainer", container)
+
+
+def get_ws_container(websocket: WebSocket) -> AppContainer:
+    container = getattr(websocket.app.state, "container", None)
+    if container is None:
+        raise RuntimeError("Backend container not initialized")
+    return cast("AppContainer", container)
+
+
+ContainerDep = Annotated[AppContainer, Depends(get_container)]

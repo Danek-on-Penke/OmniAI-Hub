@@ -164,9 +164,13 @@ class DatabaseManager:
     async def open_connection(self) -> aiosqlite.Connection:
         """Open a configured SQLite connection; caller MUST close it cleanly."""
         conn = await aiosqlite.connect(str(self.db_path))
-        conn.row_factory = aiosqlite.Row
-        await apply_connection_pragmas(conn)
-        return conn
+        try:
+            conn.row_factory = aiosqlite.Row
+            await apply_connection_pragmas(conn)
+            return conn
+        except BaseException:
+            await conn.close()
+            raise
 
     async def seed_registry(
         self,

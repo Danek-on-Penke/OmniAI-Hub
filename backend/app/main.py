@@ -1,0 +1,264 @@
+"""FastAPI application factory, lifespan manager, error handlers, and CLI entrypoint."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from app import __version__
+from app.api.deps import AppContainer
+from app.api.middleware import GatewaySecurityMiddleware
+from app.api.routes_chat import router as chat_router
+from app.api.routes_conversations import router as conversations_router
+from app.api.routes_future import router as future_router
+from app.api.routes_providers import router as providers_router
+from app.api.routes_system import router as system_router
+from app.api.ws_hub import WsHub, ws_router
+from app.core.config import AppSettings, load_settings
+from app.core.database import AuditLogger, DatabaseManager
+from app.core.logging import configure_logging, shutdown_logging
+from app.core.models import AuditSeverity, Contour, ErrorResponse
+from app.core.security import KeyringBackendProtocol, SecretRedactor, SecretVault
+from app.core.yaml_loader import (
+    load_guardrails_config,
+    load_providers_config,
+    load_routing_matrix_config,
+)
+from app.network.geo_drift import GeoDriftChecker
+from app.network.proxy_router import ProxyRouter
+from app.providers.base import ProviderAdapter
+from app.providers.circuit_breaker import CircuitBreakerService
+from app.providers.direct_api import DirectApiAdapter
+from app.providers.local_runtime import LocalRuntimeAdapter
+from app.providers.mock_adapter import MockProviderAdapter
+from app.providers.quota_ledger import QuotaLedgerService
+from app.providers.registry import ProviderRegistryService
+from app.router.stage1_router import Stage1Router
+
+logger = logging.getLogger("omniai.main")
+
+
+def _write_dev_session_file(settings: AppSettings) -> Path:
+    session_path = settings.effective_run_dir / "dev-session.json"
+    session_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "host": settings.host,
+        "port": settings.port,
+        "token": settings.boot_session_token,
+        "mode": settings.mode,
+        "pid": os.getpid(),
+    }
+    session_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return session_path
+
+
+def create_app(
+    settings: AppSettings | None = None,
+    *,
+    keyring_backend: KeyringBackendProtocol | None = None,
+    proxy_transport_factory: Any | None = None,
+    geo_check_endpoint_override: str | None = None,
+) -> FastAPI:
+    """Create configured FastAPI application with strict lifespan isolation."""
+    resolved_settings = settings or load_settings(argv=[])
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        resolved_settings.ensure_directories()
+        redactor = SecretRedactor()
+        redactor.register_secret(resolved_settings.boot_session_token, hint="boot_token")
+        configure_logging(resolved_settings.effective_logs_dir, redactor)
+
+        providers_cfg = load_providers_config(resolved_settings)
+        routing_matrix_cfg = load_routing_matrix_config(resolved_settings)
+        guardrails_cfg = load_guardrails_config(resolved_settings)
+        redactor.set_patterns(
+            [(p.name, p.regex) for p in guardrails_cfg.redaction_patterns]
+        )
+
+        vault = SecretVault(redactor=redactor, backend=keyring_backend)
+        schema_sql = resolved_settings.repo_root / "schemas" / "database.sql"
+        db = DatabaseManager(
+            db_path=resolved_settings.effective_db_path,
+            schema_sql_path=schema_sql,
+        )
+        await db.initialize()
+        await db.seed_registry(providers_cfg, include_mock=resolved_settings.is_mock_enabled)
+
+        audit = AuditLogger(db=db, redactor=redactor)
+        ws_hub = WsHub(redactor=redactor)
+        proxy_router = ProxyRouter(
+            db=db,
+            vault=vault,
+            redactor=redactor,
+            transport_factory=proxy_transport_factory,
+        )
+        geo_endpoint = (
+            geo_check_endpoint_override
+            or os.environ.get("OMNIAI_GEO_CHECK_ENDPOINT")
+            or providers_cfg.defaults.geo_check_endpoint
+        )
+        geo_checker = GeoDriftChecker(
+            db=db,
+            proxy_router=proxy_router,
+            audit=audit,
+            geo_check_endpoint=geo_endpoint,
+            ws_emit=ws_hub.broadcast,
+        )
+        circuit_breaker = CircuitBreakerService(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+            ws_emit=ws_hub.broadcast,
+        )
+        quota_ledger = QuotaLedgerService(
+            db=db,
+            fx_usd_rub=providers_cfg.defaults.fx_usd_rub,
+            ws_emit=ws_hub.broadcast,
+        )
+
+        adapters: dict[str, ProviderAdapter] = {
+            "mock": MockProviderAdapter(),
+            Contour.DIRECT_API.value: DirectApiAdapter(
+                db=db,
+                proxy_router=proxy_router,
+                geo_checker=geo_checker,
+                vault=vault,
+                redactor=redactor,
+            ),
+            Contour.LOCAL_RUNTIME.value: LocalRuntimeAdapter(proxy_router=proxy_router),
+        }
+        registry = ProviderRegistryService(
+            db=db,
+            vault=vault,
+            redactor=redactor,
+            audit=audit,
+            circuit_breaker=circuit_breaker,
+            adapters=adapters,
+        )
+        await registry.preload_secrets_into_redactor()
+
+        stage1_router = Stage1Router(
+            db=db,
+            registry=registry,
+            circuit_breaker=circuit_breaker,
+            quota_ledger=quota_ledger,
+            geo_checker=geo_checker,
+            matrix=routing_matrix_cfg,
+            enable_mock=resolved_settings.is_mock_enabled,
+        )
+
+        dev_session_path: Path | None = None
+        if resolved_settings.mode == "dev":
+            dev_session_path = _write_dev_session_file(resolved_settings)
+
+        container = AppContainer(
+            settings=resolved_settings,
+            started_monotonic=time.monotonic(),
+            redactor=redactor,
+            vault=vault,
+            db=db,
+            audit=audit,
+            proxy_router=proxy_router,
+            geo_checker=geo_checker,
+            circuit_breaker=circuit_breaker,
+            quota_ledger=quota_ledger,
+            registry=registry,
+            router=stage1_router,
+            ws_hub=ws_hub,
+            providers_cfg=providers_cfg,
+            routing_matrix_cfg=routing_matrix_cfg,
+            guardrails_cfg=guardrails_cfg,
+            dev_session_file_written=dev_session_path is not None,
+        )
+        app.state.container = container
+
+        await audit.log_event(
+            event_type="APP_BOOT",
+            actor="system",
+            severity=AuditSeverity.INFO,
+            payload={
+                "version": __version__,
+                "mode": resolved_settings.mode,
+                "host": resolved_settings.host,
+                "port": resolved_settings.port,
+                "mock_enabled": resolved_settings.is_mock_enabled,
+                "sqlite_vec_available": db.sqlite_vec_available,
+            },
+        )
+        logger.info(
+            "OmniAI Hub gateway booted on %s:%s (mode=%s)",
+            resolved_settings.host,
+            resolved_settings.port,
+            resolved_settings.mode,
+            extra={"event": "app_boot"},
+        )
+
+        try:
+            yield
+        finally:
+            await ws_hub.shutdown()
+            await proxy_router.aclose()
+            if dev_session_path is not None and dev_session_path.exists():
+                with suppress(OSError):
+                    dev_session_path.unlink()
+            shutdown_logging()
+
+    app = FastAPI(
+        title="OmniAI Hub Local Gateway API",
+        version=__version__,
+        docs_url="/docs" if resolved_settings.mode == "dev" else None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    app.add_middleware(GatewaySecurityMiddleware)
+
+    @app.exception_handler(HTTPException)
+    async def handle_http_exception(_request: Request, exc: HTTPException) -> JSONResponse:
+        if isinstance(exc.detail, dict) and "error_code" in exc.detail:
+            err = ErrorResponse(
+                error_code=str(exc.detail["error_code"]),
+                message=str(exc.detail.get("message", "Request error")),
+                details=exc.detail.get("details"),
+            )
+        else:
+            err = ErrorResponse(
+                error_code=f"HTTP_{exc.status_code}",
+                message=str(exc.detail),
+            )
+        return JSONResponse(status_code=exc.status_code, content=err.model_dump())
+
+    app.include_router(system_router)
+    app.include_router(conversations_router)
+    app.include_router(providers_router)
+    app.include_router(chat_router)
+    app.include_router(future_router)
+    app.include_router(ws_router)
+    return app
+
+
+def cli_main() -> None:
+    """Run local FastAPI gateway via uvicorn."""
+    settings = load_settings(argv=sys.argv[1:])
+    app = create_app(settings=settings)
+    uvicorn.run(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_level="info" if settings.mode == "dev" else "warning",
+    )
+
+
+if __name__ == "__main__":
+    cli_main()
