@@ -10,6 +10,7 @@ import {
   type SessionCredentials,
 } from "./api/client";
 import { HubWebSocketClient } from "./api/ws";
+import { AnalyticsAuditView } from "./components/AnalyticsAuditView";
 import { AuthGateModal } from "./components/AuthGateModal";
 import { ChatView, type SendChatPayload } from "./components/ChatView";
 import { MemorySkillsView } from "./components/MemorySkillsView";
@@ -125,6 +126,7 @@ export function App() {
               queryClient.invalidateQueries({ queryKey: ["conversations"] }),
               queryClient.invalidateQueries({ queryKey: ["providers"] }),
               queryClient.invalidateQueries({ queryKey: ["analytics"] }),
+              queryClient.invalidateQueries({ queryKey: ["audit"] }),
               queryClient.refetchQueries({
                 queryKey: ["conversation", conversation_id],
               }),
@@ -139,6 +141,8 @@ export function App() {
             break;
           case "circuit.changed":
             void queryClient.invalidateQueries({ queryKey: ["providers"] });
+            void queryClient.invalidateQueries({ queryKey: ["analytics"] });
+            void queryClient.invalidateQueries({ queryKey: ["audit"] });
             break;
           case "obsidian.index_progress":
             setObsidianProgress(event.payload);
@@ -155,9 +159,11 @@ export function App() {
           case "approval.resolved":
             void queryClient.invalidateQueries({ queryKey: ["approvals"] });
             void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+            void queryClient.invalidateQueries({ queryKey: ["audit"] });
             break;
           case "system.error":
             setSystemError(event.payload);
+            void queryClient.invalidateQueries({ queryKey: ["audit"] });
             break;
           default:
             break;
@@ -300,13 +306,13 @@ export function App() {
     },
   });
 
-  const sendChatMutation = useMutation({
-    mutationFn: (
+  const buildChatPromptPayload = useCallback(
+    (
       arg: SendChatPayload & {
         overrideProviderId?: string;
         overrideModelId?: string;
       },
-    ) => {
+    ): ChatPromptRequest => {
       const targetProviderId =
         arg.overrideProviderId ??
         (selectionMode === "explicit" ? selectedProviderId : null);
@@ -333,8 +339,24 @@ export function App() {
         payload.explicit_provider_id = targetProviderId;
         payload.explicit_model_id = targetModelId;
       }
-      return apiClient!.sendChatCompletion(payload);
+      return payload;
     },
+    [
+      activeConversationId,
+      costPreference,
+      selectedModelId,
+      selectedProviderId,
+      selectionMode,
+    ],
+  );
+
+  const sendChatMutation = useMutation({
+    mutationFn: (
+      arg: SendChatPayload & {
+        overrideProviderId?: string;
+        overrideModelId?: string;
+      },
+    ) => apiClient!.sendChatCompletion(buildChatPromptPayload(arg)),
     onMutate: () => {
       setSendError(null);
       setSystemError(null);
@@ -478,8 +500,10 @@ export function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          activeView={activeView}
           activeProject={activeProject}
           pendingApprovalsCount={pendingApprovalsCount}
+          onChangeView={setActiveView}
           onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
           providers={providers}
           selectionMode={selectionMode}
@@ -524,12 +548,15 @@ export function App() {
             onEscalate={(receiptId, targetModelId) =>
               escalateMutation.mutate({ receiptId, targetModelId })
             }
+            onPreviewTriage={(payload) =>
+              apiClient.previewTriage(buildChatPromptPayload(payload))
+            }
             onOpenSettings={() => openSettings("providers")}
             onNavigateToMemory={(tab, target) =>
               handleOpenMemoryTab(tab, target)
             }
           />
-        ) : (
+        ) : activeView === "memory" ? (
           <MemorySkillsView
             apiClient={apiClient}
             activeTab={memoryTab}
@@ -538,6 +565,17 @@ export function App() {
             pendingApprovalsCount={pendingApprovalsCount}
             initialContextTarget={memoryContextTarget}
             onClearContextTarget={() => setMemoryContextTarget(null)}
+          />
+        ) : (
+          <AnalyticsAuditView
+            apiClient={apiClient}
+            analytics={analyticsQuery.data}
+            isLoadingAnalytics={analyticsQuery.isFetching}
+            providers={providers}
+            onResetCircuit={(providerId) => resetCircuitMutation.mutate(providerId)}
+            onRefreshAnalytics={() =>
+              void queryClient.invalidateQueries({ queryKey: ["analytics"] })
+            }
           />
         )}
       </div>

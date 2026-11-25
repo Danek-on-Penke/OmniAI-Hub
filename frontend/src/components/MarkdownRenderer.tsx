@@ -44,7 +44,7 @@ function CodeBlockPre({ children }: { children?: ReactNode }) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-hub-border bg-[#0d1117]">
+    <div className="not-prose my-3 overflow-hidden rounded-lg border border-hub-border bg-[#0d1117]">
       <div className="flex items-center justify-between border-b border-hub-border bg-[#131924] px-3 py-1.5 text-xs text-slate-400">
         <span className="font-mono uppercase tracking-wider text-slate-300">
           {lang}
@@ -98,16 +98,19 @@ const markdownComponents: Components = {
   },
   table({ children }) {
     return (
-      <div className="my-3 overflow-x-auto rounded-lg border border-hub-border">
-        <table className="min-w-full divide-y divide-hub-border text-left text-xs">
+      <div className="not-prose my-3 overflow-x-auto rounded-lg border border-hub-border bg-[#0d1117]">
+        <table className="min-w-full border-collapse divide-y divide-hub-border text-left text-xs">
           {children}
         </table>
       </div>
     );
   },
+  thead({ children }) {
+    return <thead className="bg-hub-elevated">{children}</thead>;
+  },
   th({ children }) {
     return (
-      <th className="bg-hub-elevated px-3 py-2 font-semibold text-slate-200">
+      <th className="border-b border-hub-border px-3 py-2 font-semibold text-slate-200">
         {children}
       </th>
     );
@@ -123,7 +126,7 @@ const markdownComponents: Components = {
 
 export function MarkdownRenderer({ content }: { content: string }) {
   return (
-    <div className="prose prose-invert prose-sm max-w-none prose-headings:text-slate-100 prose-p:leading-relaxed prose-a:text-sky-400 prose-strong:text-white prose-li:marker:text-slate-500">
+    <div className="prose prose-invert prose-sm max-w-none break-words prose-headings:text-slate-100 prose-p:leading-relaxed prose-a:text-sky-400 prose-strong:text-white prose-li:marker:text-slate-500">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}

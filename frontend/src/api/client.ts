@@ -4,6 +4,9 @@ import type {
   ApprovalRequestItem,
   ApprovalResolveRequest,
   ApprovalStatus,
+  AuditChainVerifyResult,
+  AuditLogEntry,
+  AuditSeverity,
   ChatCompletionAcceptedResponse,
   ChatPromptRequest,
   ConversationDetail,
@@ -44,6 +47,7 @@ import type {
   SkillReferenceResponse,
   SkillTemplateResponse,
   StopGenerationResponse,
+  TriagePreviewResponse,
 } from "../types/api";
 
 export interface SessionCredentials {
@@ -238,6 +242,13 @@ export class HubApiClient {
     );
   }
 
+  previewTriage(body: ChatPromptRequest): Promise<TriagePreviewResponse> {
+    return this.request<TriagePreviewResponse>("/chat/triage", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
   sendChatCompletion(
     body: ChatPromptRequest,
   ): Promise<ChatCompletionAcceptedResponse> {
@@ -334,6 +345,23 @@ export class HubApiClient {
 
   getLlmOpsAnalytics(): Promise<LlmOpsAnalytics> {
     return this.request<LlmOpsAnalytics>("/analytics/llmops");
+  }
+
+  listAuditLogs(options?: {
+    severity?: AuditSeverity;
+    limit?: number;
+  }): Promise<AuditLogEntry[]> {
+    const params = new URLSearchParams();
+    if (options?.severity) params.set("severity", options.severity);
+    if (options?.limit !== undefined) {
+      params.set("limit", String(options.limit));
+    }
+    const qs = params.toString();
+    return this.request<AuditLogEntry[]>(`/audit${qs ? `?${qs}` : ""}`);
+  }
+
+  verifyAuditChain(): Promise<AuditChainVerifyResult> {
+    return this.request<AuditChainVerifyResult>("/audit/verify-chain");
   }
 
   // Projects

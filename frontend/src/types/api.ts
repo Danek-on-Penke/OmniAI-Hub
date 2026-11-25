@@ -65,6 +65,13 @@ export type ApprovalType =
 
 export type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
 
+export type AuditSeverity = "INFO" | "WARN" | "SECURITY_BLOCK" | "ERROR";
+
+export type TriageSource =
+  | "llm_triage"
+  | "heuristic_fallback"
+  | "manual_override";
+
 export interface ErrorResponse {
   error_code: string;
   message: string;
@@ -195,6 +202,10 @@ export interface RoutingReceipt {
   category_slug: string;
   complexity: number;
   execution_mode: ExecutionMode;
+  triage_source?: TriageSource;
+  triage_latency_ms?: number;
+  fallback_used?: boolean;
+  fallback_reason?: string | null;
   provider_id: string;
   model_id: string;
   contour: Contour;
@@ -209,6 +220,30 @@ export interface RoutingReceipt {
   estimated_cost_rub: number;
   decision_reason: string;
   escalation_targets: string[];
+}
+
+export interface TriageOutput {
+  block_id: BlockId;
+  category_id: number;
+  category_slug: string;
+  complexity: number;
+  needs_web_search: boolean;
+  skills: string[];
+  obsidian_queries: string[];
+  execution_mode: ExecutionMode;
+  recommended_pipeline_id?: string | null;
+  confidence: number;
+  reasoning_brief: string;
+}
+
+export interface TriagePreviewResponse {
+  triage: TriageOutput;
+  triage_source: TriageSource;
+  triage_latency_ms: number;
+  required_contours: Contour[];
+  suggested_skills: string[];
+  escalation_recommended: boolean;
+  receipt_preview: RoutingReceipt;
 }
 
 export interface MessageUsage {
@@ -298,6 +333,25 @@ export interface ProviderLlmOpsBreakdown {
   cost_rub: number;
 }
 
+export interface LlmOpsCategoryBreakdown {
+  category_id: number;
+  category_slug: string;
+  block_id: BlockId;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  cost_rub: number;
+  escalated_count: number;
+}
+
+export interface LlmOpsDayBreakdown {
+  date: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  cost_rub: number;
+}
+
 export interface LlmOpsAnalytics {
   total_requests: number;
   total_prompt_tokens: number;
@@ -306,8 +360,36 @@ export interface LlmOpsAnalytics {
   total_cost_rub: number;
   avg_latency_ms: number;
   escalation_rate_pct: number;
+  fallback_count: number;
+  fallback_rate_pct: number;
+  circuit_trip_count: number;
+  estimated_savings_usd: number;
+  estimated_savings_rub: number;
   fx_usd_rub: number;
   by_provider: ProviderLlmOpsBreakdown[];
+  by_category: LlmOpsCategoryBreakdown[];
+  by_day: LlmOpsDayBreakdown[];
+}
+
+export interface AuditLogEntry {
+  id: string;
+  seq_no: number;
+  created_at: string;
+  event_type: string;
+  actor: string;
+  severity: AuditSeverity;
+  target_type: string | null;
+  target_id: string | null;
+  payload: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface AuditChainVerifyResult {
+  valid: boolean;
+  total_entries: number;
+  broken_seq_no: number | null;
+  reason: string | null;
 }
 
 export interface DevSessionBridgeResponse {

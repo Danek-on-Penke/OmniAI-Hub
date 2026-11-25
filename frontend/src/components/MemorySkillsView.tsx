@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import {
   AlertTriangle,
   BookOpen,
@@ -642,8 +642,8 @@ function ObsidianTab({
                     </div>
                   )}
 
-                  <div className="max-h-96 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3 prose prose-invert prose-sm max-w-none">
-                    <ReactMarkdown>{openedNote.content}</ReactMarkdown>
+                  <div className="max-h-96 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3">
+                    <MarkdownRenderer content={openedNote.content} />
                   </div>
                 </div>
               )
@@ -1338,8 +1338,8 @@ function ProjectsTab({
                   Загрузка AGENTS.md...
                 </div>
               ) : agentsMdQuery.data?.exists ? (
-                <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3 prose prose-invert prose-sm max-w-none">
-                  <ReactMarkdown>{agentsMdQuery.data.content}</ReactMarkdown>
+                <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3">
+                  <MarkdownRenderer content={agentsMdQuery.data.content} />
                 </div>
               ) : (
                 <div className="mt-3 rounded-lg border border-hub-border/70 bg-hub-bg p-4 text-xs text-slate-400">

@@ -23,7 +23,7 @@ export type AuthStatus =
   | "auth_error";
 
 export type SettingsTab = "providers" | "proxies";
-export type MainView = "chat" | "memory";
+export type MainView = "chat" | "memory" | "analytics";
 export type MemoryTab = "obsidian" | "skills" | "projects" | "mcp";
 
 export interface ActiveStreamState {
@@ -102,6 +102,10 @@ function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
     category_slug: payload.category_slug,
     complexity: payload.complexity,
     execution_mode: payload.execution_mode,
+    triage_source: payload.triage_source,
+    triage_latency_ms: payload.triage_latency_ms,
+    fallback_used: payload.fallback_used ?? false,
+    fallback_reason: payload.fallback_reason ?? null,
     provider_id: payload.provider_id,
     model_id: payload.model_id,
     contour: payload.contour,

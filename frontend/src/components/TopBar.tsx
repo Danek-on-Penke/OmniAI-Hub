@@ -1,12 +1,22 @@
 /** Top bar: contour-grouped provider/model selector, proxy badge, WS indicator, and Settings trigger. */
 
-import { Globe, Settings, ShieldAlert, Wifi, WifiOff } from "lucide-react";
+import {
+  BarChart3,
+  FolderGit2,
+  Globe,
+  Settings,
+  ShieldAlert,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 import type { WsConnectionStatus } from "../api/ws";
-import type { Contour, CostPreference, ProviderStatus } from "../types/api";
-
-import { FolderGit2 } from "lucide-react";
-import type { MemoryTab } from "../store/useHubStore";
-import type { Project } from "../types/api";
+import type { MainView, MemoryTab } from "../store/useHubStore";
+import type {
+  Contour,
+  CostPreference,
+  Project,
+  ProviderStatus,
+} from "../types/api";
 
 interface TopBarProps {
   providers: ProviderStatus[];
@@ -16,8 +26,10 @@ interface TopBarProps {
   costPreference: CostPreference;
   wsStatus: WsConnectionStatus;
   lastWsSeq: number;
+  activeView: MainView;
   activeProject: Project | null;
   pendingApprovalsCount: number;
+  onChangeView: (view: MainView) => void;
   onSelectAuto: () => void;
   onSelectModel: (providerId: string, modelId: string) => void;
   onChangeCostPreference: (pref: CostPreference) => void;
@@ -54,8 +66,10 @@ export function TopBar({
   costPreference,
   wsStatus,
   lastWsSeq,
+  activeView,
   activeProject,
   pendingApprovalsCount,
+  onChangeView,
   onSelectAuto,
   onSelectModel,
   onChangeCostPreference,
@@ -194,6 +208,22 @@ export function TopBar({
 
       {/* Right side: Project / HITL / WebSocket Status + Settings */}
       <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            onChangeView(activeView === "analytics" ? "chat" : "analytics")
+          }
+          title="Переключить экран «Аналитика и Аудит»"
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            activeView === "analytics"
+              ? "border-hub-accent bg-hub-accent/20 text-white"
+              : "border-hub-border bg-hub-bg text-slate-300 hover:border-slate-500 hover:text-white"
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-hub-accent" />
+          <span className="hidden lg:inline">Аналитика</span>
+        </button>
+
         <button
           type="button"
           onClick={() => onOpenMemoryTab("projects")}

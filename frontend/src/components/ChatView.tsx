@@ -6,14 +6,15 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import ReactMarkdown from "react-markdown";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
   AtSign,
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Compass,
   Cpu,
   FileCode,
   FolderGit2,
@@ -24,6 +25,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import type {
   ChatMessage,
   MessageUsage,
@@ -33,6 +35,7 @@ import type {
   ProjectFileEntry,
   RoutingReceipt,
   SkillHeader,
+  TriagePreviewResponse,
 } from "../types/api";
 import type { SystemErrorPayload } from "../types/ws";
 import type { ActiveStreamState, MemoryTab } from "../store/useHubStore";
@@ -73,6 +76,7 @@ interface ChatViewProps {
   onSelectMockAndSend: (payload: SendChatPayload) => void;
   onStopGeneration: (messageId: string) => void;
   onEscalate: (receiptId: string, targetModelId?: string) => void;
+  onPreviewTriage?: (payload: SendChatPayload) => Promise<TriagePreviewResponse>;
   onOpenSettings: () => void;
   onNavigateToMemory?: (tab: MemoryTab, queryOrPath?: string) => void;
 }
@@ -257,6 +261,9 @@ function RoutingReceiptCard({
   onOpenProjectFile?: (relPath: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [selectedEscalateTarget, setSelectedEscalateTarget] = useState<string>(
+    receipt.escalation_targets[0] ?? "",
+  );
 
   const activatedSkills = receipt.activated_skills ?? [];
   const obsidianRefs = receipt.obsidian_refs ?? [];
@@ -269,7 +276,11 @@ function RoutingReceiptCard({
   const canEscalate = Boolean(
     receipt.escalation_targets.length > 0 && !isStreaming,
   );
-  const targetEscalateModel = receipt.escalation_targets[0];
+  const targetEscalateModel = receipt.escalation_targets.includes(
+    selectedEscalateTarget,
+  )
+    ? selectedEscalateTarget
+    : receipt.escalation_targets[0];
 
   return (
     <div className="mt-2 rounded-lg border border-hub-border bg-hub-bg/80 px-3 py-2 text-xs text-slate-300">
@@ -282,6 +293,29 @@ function RoutingReceiptCard({
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">
             {receipt.execution_mode}
           </span>
+          {receipt.triage_source && (
+            <span
+              title={`Источник Triage: ${receipt.triage_source}${receipt.triage_latency_ms !== undefined ? ` (${receipt.triage_latency_ms} ms)` : ""}`}
+              className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+            >
+              {receipt.triage_source}
+              {receipt.triage_latency_ms !== undefined
+                ? ` · ${receipt.triage_latency_ms}ms`
+                : ""}
+            </span>
+          )}
+          {receipt.fallback_used && (
+            <span
+              title={
+                receipt.fallback_reason ??
+                "Сработал автоматический fallback на резервного провайдера"
+              }
+              className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              FALLBACK
+            </span>
+          )}
           <span className="rounded bg-hub-elevated px-1.5 py-0.5 text-[10px] text-sky-300">
             {receipt.proxy_policy_applied}
             {receipt.egress_country ? ` (${receipt.egress_country})` : ""}
@@ -304,17 +338,33 @@ function RoutingReceiptCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {canEscalate && (
-            <button
-              type="button"
-              onClick={() => onEscalate(receipt.id, targetEscalateModel)}
-              title={`Эскалировать на ${targetEscalateModel}`}
-              className="inline-flex items-center gap-1 rounded border border-hub-border bg-hub-elevated px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-hub-accent hover:text-white"
-            >
-              <ArrowUpRight className="h-3 w-3 text-hub-accent" />
-              <span>Эскалация</span>
-            </button>
+            <div className="inline-flex items-center gap-1">
+              {receipt.escalation_targets.length > 1 && (
+                <select
+                  aria-label="Цель эскалации"
+                  value={targetEscalateModel}
+                  onChange={(e) => setSelectedEscalateTarget(e.target.value)}
+                  className="max-w-[165px] rounded border border-hub-border bg-hub-panel px-1.5 py-0.5 font-mono text-[10px] text-slate-200 outline-none focus:border-hub-accent"
+                >
+                  {receipt.escalation_targets.map((target) => (
+                    <option key={target} value={target}>
+                      {target}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => onEscalate(receipt.id, targetEscalateModel)}
+                title={`Эскалировать на ${targetEscalateModel}`}
+                className="inline-flex items-center gap-1 rounded border border-hub-border bg-hub-elevated px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-hub-accent hover:text-white"
+              >
+                <ArrowUpRight className="h-3 w-3 text-hub-accent" />
+                <span>Эскалация</span>
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -397,7 +447,22 @@ function RoutingReceiptCard({
               Уровень:{" "}
               <strong className="text-white">{receipt.cost_tier}</strong>
             </span>
+            {receipt.triage_source && (
+              <span>
+                Triage:{" "}
+                <strong className="text-white">{receipt.triage_source}</strong>
+                {receipt.triage_latency_ms !== undefined
+                  ? ` (${receipt.triage_latency_ms} ms)`
+                  : ""}
+              </span>
+            )}
           </div>
+          {receipt.fallback_reason && (
+            <div className="text-amber-300">
+              <span className="font-medium">Fallback:</span>{" "}
+              {receipt.fallback_reason}
+            </div>
+          )}
           <div>
             <span className="font-medium text-slate-300">Причина выбора:</span>{" "}
             {receipt.decision_reason}
@@ -429,6 +494,7 @@ export function ChatView({
   onSelectMockAndSend,
   onStopGeneration,
   onEscalate,
+  onPreviewTriage,
   onOpenSettings,
   onNavigateToMemory,
 }: ChatViewProps) {
@@ -437,6 +503,12 @@ export function ChatView({
   const [attachedChips, setAttachedChips] = useState<ChatContextChip[]>([]);
   const [dismissedAtPos, setDismissedAtPos] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [triagePreview, setTriagePreview] =
+    useState<TriagePreviewResponse | null>(null);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [triagePreviewError, setTriagePreviewError] = useState<string | null>(
+    null,
+  );
   const [remoteObsidianNotes, setRemoteObsidianNotes] = useState<
     ObsidianNoteSummary[]
   >([]);
@@ -766,7 +838,26 @@ export function ChatView({
     setCursorPos(0);
     setDismissedAtPos(null);
     setAttachedChips([]);
+    setTriagePreview(null);
+    setTriagePreviewError(null);
   }, [buildPayload, input, isSending, isStreaming, onSendMessage]);
+
+  const handlePreviewTriage = useCallback(async () => {
+    const trimmed = input.trim();
+    if (!trimmed || !onPreviewTriage || isPreviewLoading) return;
+    setIsPreviewLoading(true);
+    setTriagePreviewError(null);
+    try {
+      const res = await onPreviewTriage(buildPayload(trimmed));
+      setTriagePreview(res);
+    } catch (err) {
+      setTriagePreviewError(
+        err instanceof Error ? err.message : "Ошибка предпросмотра Triage",
+      );
+    } finally {
+      setIsPreviewLoading(false);
+    }
+  }, [buildPayload, input, isPreviewLoading, onPreviewTriage]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (activeMention && suggestions.length > 0) {
@@ -980,12 +1071,12 @@ export function ChatView({
                     {isUser ? (
                       <div className="whitespace-pre-wrap">{msg.content}</div>
                     ) : (
-                      <div className="prose prose-invert prose-sm max-w-none break-words prose-pre:rounded-lg prose-pre:border prose-pre:border-hub-border prose-pre:bg-hub-bg">
-                        <ReactMarkdown>
-                          {msg.content || (isThisStreaming ? "▌" : "")}
-                        </ReactMarkdown>
+                      <div>
+                        <MarkdownRenderer
+                          content={msg.content || (isThisStreaming ? "▌" : "")}
+                        />
                         {isThisStreaming && msg.content && (
-                          <span className="ml-1 inline-block h-4 w-1.5 animate-pulse bg-sky-400 align-middle" />
+                          <span className="mt-1 inline-block h-4 w-1.5 animate-pulse bg-sky-400 align-middle" />
                         )}
                       </div>
                     )}
@@ -1171,7 +1262,108 @@ export function ChatView({
                 </span>
               );
             })}
+
+            {onPreviewTriage && (
+              <button
+                type="button"
+                disabled={!input.trim() || isPreviewLoading || isStreaming}
+                onClick={() => void handlePreviewTriage()}
+                title="Определить категорию, сложность, маршрут и скиллы до отправки"
+                className="ml-auto inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isPreviewLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Compass className="h-3 w-3 text-sky-400" />
+                )}
+                <span>Превью Triage</span>
+              </button>
+            )}
           </div>
+
+          {/* Triage Preview Banner */}
+          {triagePreviewError && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
+              <span>Превью Triage: {triagePreviewError}</span>
+              <button
+                type="button"
+                onClick={() => setTriagePreviewError(null)}
+                className="rounded p-0.5 hover:bg-rose-500/20"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {triagePreview && (
+            <div className="mb-2 rounded-xl border border-sky-500/35 bg-[#0e1726] px-3 py-2.5 text-xs text-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 font-medium text-sky-300">
+                    <Compass className="h-3.5 w-3.5" />
+                    Блок {triagePreview.triage.block_id} · #
+                    {triagePreview.triage.category_id} (
+                    {triagePreview.triage.category_slug})
+                  </span>
+                  <span className="rounded bg-hub-elevated px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+                    сложность {triagePreview.triage.complexity}/5
+                  </span>
+                  <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    {triagePreview.triage_source} ·{" "}
+                    {triagePreview.triage_latency_ms} ms
+                  </span>
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                    маршрут: {triagePreview.receipt_preview.provider_id}/
+                    {triagePreview.receipt_preview.model_id}
+                  </span>
+                  {triagePreview.escalation_recommended && (
+                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                      Рекомендована эскалация
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setTriagePreview(null)}
+                  aria-label="Закрыть предпросмотр Triage"
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="mt-1.5 text-[11px] text-slate-400">
+                {triagePreview.triage.reasoning_brief}
+              </div>
+
+              {triagePreview.suggested_skills.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] text-slate-400">
+                    Предложенные скиллы (нажмите для прикрепления):
+                  </span>
+                  {triagePreview.suggested_skills.map((skillName) => (
+                    <button
+                      key={`preview-skill-${skillName}`}
+                      type="button"
+                      onClick={() =>
+                        addChip({
+                          kind: "skill",
+                          id: skillName,
+                          label: skillName,
+                          sublabel: "triage",
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200 transition hover:border-violet-400 hover:bg-violet-500/25"
+                    >
+                      <Sparkles className="h-2.5 w-2.5 text-violet-400" />
+                      <span>@skill:{skillName}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Input Box */}
           <div className="flex items-end gap-2 rounded-xl border border-hub-border bg-hub-bg p-2 focus-within:border-hub-accent">

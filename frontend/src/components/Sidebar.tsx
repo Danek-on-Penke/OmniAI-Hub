@@ -2,6 +2,8 @@
 
 import {
   Activity,
+  BarChart3,
+  BrainCircuit,
   MessageSquare,
   Plus,
   RotateCcw,
@@ -13,8 +15,6 @@ import type {
   LlmOpsAnalytics,
   ProviderStatus,
 } from "../types/api";
-
-import { BrainCircuit, MessageSquare as NavChatIcon } from "lucide-react";
 import type { MainView } from "../store/useHubStore";
 
 interface SidebarProps {
@@ -142,35 +142,47 @@ export function Sidebar({
       </div>
 
       {/* Primary Navigation Switcher */}
-      <div className="grid grid-cols-2 gap-1.5 border-b border-hub-border px-3 py-2">
+      <div className="grid grid-cols-3 gap-1 border-b border-hub-border px-2.5 py-2">
         <button
           type="button"
           onClick={() => onChangeView("chat")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
             activeView === "chat"
               ? "bg-hub-accent text-white"
               : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
           }`}
         >
-          <NavChatIcon className="h-3.5 w-3.5" />
+          <MessageSquare className="h-3.5 w-3.5 shrink-0" />
           <span>Чат</span>
         </button>
         <button
           type="button"
           onClick={() => onChangeView("memory")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+          className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
             activeView === "memory"
               ? "bg-hub-accent text-white"
               : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
           }`}
         >
-          <BrainCircuit className="h-3.5 w-3.5" />
+          <BrainCircuit className="h-3.5 w-3.5 shrink-0" />
           <span>Память</span>
           {pendingApprovalsCount > 0 && (
-            <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-slate-950">
+            <span className="rounded-full bg-amber-500 px-1 py-0.2 text-[9px] font-bold text-slate-950">
               {pendingApprovalsCount}
             </span>
           )}
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView("analytics")}
+          className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+            activeView === "analytics"
+              ? "bg-hub-accent text-white"
+              : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+          <span>Аудит</span>
         </button>
       </div>
 
@@ -253,14 +265,29 @@ export function Sidebar({
           </button>
         </div>
 
-        {/* Total spend pill */}
-        <div className="mb-2.5 flex items-center justify-between rounded-lg border border-hub-border/70 bg-hub-panel px-2.5 py-1.5 text-[11px]">
-          <span className="text-slate-400">Расходы (Ledger):</span>
-          <span className="font-mono font-medium text-slate-200">
-            ${(analytics?.total_cost_usd ?? 0).toFixed(4)} ·{" "}
-            {(analytics?.total_cost_rub ?? 0).toFixed(2)}₽
-          </span>
-        </div>
+        {/* Total spend & savings pill */}
+        <button
+          type="button"
+          onClick={() => onChangeView("analytics")}
+          title="Открыть экран Аналитика и Аудит"
+          className="mb-2.5 flex w-full flex-col gap-0.5 rounded-lg border border-hub-border/70 bg-hub-panel px-2.5 py-1.5 text-left text-[11px] transition hover:border-hub-accent/60"
+        >
+          <div className="flex w-full items-center justify-between">
+            <span className="text-slate-400">Расходы (Ledger):</span>
+            <span className="font-mono font-medium text-slate-200">
+              ${(analytics?.total_cost_usd ?? 0).toFixed(4)} ·{" "}
+              {(analytics?.total_cost_rub ?? 0).toFixed(2)}₽
+            </span>
+          </div>
+          {(analytics?.estimated_savings_usd ?? 0) > 0 && (
+            <div className="flex w-full items-center justify-between text-[10px] text-emerald-400">
+              <span>Экономия vs flagship:</span>
+              <span className="font-mono">
+                +${analytics!.estimated_savings_usd.toFixed(4)}
+              </span>
+            </div>
+          )}
+        </button>
 
         <div className="max-h-48 space-y-2 overflow-y-auto pr-0.5">
           {visibleProviders.map((prov) => {

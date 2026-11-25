@@ -11,6 +11,7 @@ import type {
   ObsidianSyncStatus,
   ProxyPolicy,
   QuotaMode,
+  TriageSource,
 } from "./api";
 
 export type WsDirection =
@@ -55,6 +56,10 @@ export interface ChatReceiptPayload {
   category_slug: string;
   complexity: number;
   execution_mode: ExecutionMode;
+  triage_source?: TriageSource;
+  triage_latency_ms?: number;
+  fallback_used?: boolean;
+  fallback_reason?: string | null;
   provider_id: string;
   model_id: string;
   contour: Contour;
