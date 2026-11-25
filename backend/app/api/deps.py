@@ -9,10 +9,14 @@ from fastapi import Depends, HTTPException, Request, WebSocket
 
 if TYPE_CHECKING:
     from app.api.ws_hub import WsHub
+    from app.core.approvals import ApprovalService
     from app.core.config import AppSettings
     from app.core.database import AuditLogger, DatabaseManager
+    from app.core.guardrails import GuardrailsEngine
     from app.core.models import GuardrailsConfig, ProvidersRegistryConfig, RoutingMatrixConfig
     from app.core.security import SecretRedactor, SecretVault
+    from app.mcp.client_manager import McpClientManager
+    from app.mcp.local_server import LocalMcpBundle
     from app.memory.context_builder import ContextBuilder
     from app.memory.obsidian_indexer import ObsidianIndexerService
     from app.memory.obsidian_search import ObsidianSearchService
@@ -46,6 +50,10 @@ class AppContainer:
     skill_loader: SkillLoaderService
     project_service: ProjectService
     context_builder: ContextBuilder
+    guardrails_engine: GuardrailsEngine
+    approval_service: ApprovalService
+    local_mcp_bundle: LocalMcpBundle
+    mcp_client_manager: McpClientManager
     providers_cfg: ProvidersRegistryConfig
     routing_matrix_cfg: RoutingMatrixConfig
     guardrails_cfg: GuardrailsConfig

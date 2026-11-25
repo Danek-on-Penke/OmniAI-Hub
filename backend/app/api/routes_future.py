@@ -125,30 +125,3 @@ async def artifacts_pin(artifact_id: str) -> None:
 async def artifacts_download(artifact_id: str) -> None:
     del artifact_id
     _not_implemented("Artifact Store")
-
-
-@router.get("/mcp/servers", tags=["Memory & Skills & MCP"])
-async def mcp_servers_list() -> None:
-    _not_implemented("MCP client/server")
-
-
-@router.post("/mcp/servers", tags=["Memory & Skills & MCP"])
-async def mcp_servers_create() -> None:
-    _not_implemented("MCP client/server")
-
-
-@router.post("/mcp/servers/{server_id}/reconnect", tags=["Memory & Skills & MCP"])
-async def mcp_servers_reconnect(server_id: str) -> None:
-    del server_id
-    _not_implemented("MCP client/server")
-
-
-@router.get("/approvals", tags=["Approvals & Audit"])
-async def approvals_list() -> None:
-    _not_implemented("HITL Approvals")
-
-
-@router.post("/approvals/{approval_id}/resolve", tags=["Approvals & Audit"])
-async def approvals_resolve(approval_id: str) -> None:
-    del approval_id
-    _not_implemented("HITL Approvals")

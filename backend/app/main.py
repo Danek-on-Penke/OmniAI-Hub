@@ -16,21 +16,26 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from app import __version__
 from app.api.deps import AppContainer
 from app.api.middleware import GatewaySecurityMiddleware
+from app.api.routes_approvals import router as approvals_router
 from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
 from app.api.routes_future import router as future_router
+from app.api.routes_mcp import router as mcp_router
 from app.api.routes_memory import router as memory_router
 from app.api.routes_projects import router as projects_router
 from app.api.routes_providers import router as providers_router
 from app.api.routes_skills import router as skills_router
 from app.api.routes_system import router as system_router
 from app.api.ws_hub import WsHub, ws_router
+from app.core.approvals import ApprovalService
 from app.core.config import AppSettings, load_settings
 from app.core.database import AuditLogger, DatabaseManager
+from app.core.guardrails import GuardrailsEngine
 from app.core.logging import configure_logging, shutdown_logging
 from app.core.models import AuditSeverity, Contour, ErrorResponse
 from app.core.security import KeyringBackendProtocol, SecretRedactor, SecretVault
@@ -39,6 +44,8 @@ from app.core.yaml_loader import (
     load_providers_config,
     load_routing_matrix_config,
 )
+from app.mcp.client_manager import McpClientManager
+from app.mcp.local_server import create_local_mcp_bundle
 from app.memory.context_builder import ContextBuilder
 from app.memory.obsidian_indexer import ObsidianIndexerService
 from app.memory.obsidian_search import ObsidianSearchService
@@ -56,6 +63,17 @@ from app.router.stage1_router import Stage1Router
 from app.skills.skill_loader import SkillLoaderService
 
 logger = logging.getLogger("omniai.main")
+
+
+class _LocalMcpRouteApp:
+    """ASGI wrapper delegating /mcp HTTP requests to the lifespan-bound Streamable HTTP manager."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        app = scope.get("app")
+        container = getattr(getattr(app, "state", None), "container", None)
+        if container is None:
+            raise RuntimeError("Backend container not initialized")
+        await container.local_mcp_bundle.asgi_app(scope, receive, send)
 
 
 def _write_dev_session_file(settings: AppSettings) -> Path:
@@ -198,6 +216,30 @@ def create_app(
             obsidian_search=obsidian_search,
             redactor=redactor,
         )
+        guardrails_engine = GuardrailsEngine(guardrails_cfg)
+        approval_service = ApprovalService(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+            ws_emit=ws_hub.broadcast,
+        )
+        local_mcp_bundle = create_local_mcp_bundle(
+            obsidian_search=obsidian_search,
+            project_service=project_service,
+            skill_loader=skill_loader,
+            redactor=redactor,
+        )
+        mcp_client_manager = McpClientManager(
+            db=db,
+            settings=resolved_settings,
+            vault=vault,
+            redactor=redactor,
+            audit=audit,
+            guardrails=guardrails_engine,
+            approvals=approval_service,
+            local_mcp_server=local_mcp_bundle.mcp_server,
+        )
+        await mcp_client_manager.ensure_local_server_registered()
 
         obsidian_boot_task: asyncio.Task[Any] | None = None
         if obsidian_indexer.vault_path is not None:
@@ -227,6 +269,10 @@ def create_app(
             skill_loader=skill_loader,
             project_service=project_service,
             context_builder=context_builder,
+            guardrails_engine=guardrails_engine,
+            approval_service=approval_service,
+            local_mcp_bundle=local_mcp_bundle,
+            mcp_client_manager=mcp_client_manager,
             providers_cfg=providers_cfg,
             routing_matrix_cfg=routing_matrix_cfg,
             guardrails_cfg=guardrails_cfg,
@@ -256,7 +302,8 @@ def create_app(
         )
 
         try:
-            yield
+            async with local_mcp_bundle.session_manager.run():
+                yield
         finally:
             if obsidian_boot_task is not None and not obsidian_boot_task.done():
                 obsidian_boot_task.cancel()
@@ -298,11 +345,14 @@ def create_app(
     app.include_router(projects_router)
     app.include_router(memory_router)
     app.include_router(skills_router)
+    app.include_router(mcp_router)
+    app.include_router(approvals_router)
     app.include_router(conversations_router)
     app.include_router(providers_router)
     app.include_router(chat_router)
     app.include_router(future_router)
     app.include_router(ws_router)
+    app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))
     return app
 
 
