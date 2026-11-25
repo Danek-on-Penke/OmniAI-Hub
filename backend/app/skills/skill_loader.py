@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from app.core.security import WIN32_RESERVED_NAMES, PathSecurityError, SafePathR
 
 _FRONTMATTER_RE = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 _KEBAB_CASE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+logger = logging.getLogger("omniai.skills.loader")
 
 
 class SkillValidationError(ValueError):
@@ -189,7 +191,8 @@ class SkillLoaderService:
                     safe_md = root_resolver.resolve(rel_md, must_exist=True)
                     raw_text = safe_md.read_text(encoding="utf-8", errors="replace")
                     fm, _body = parse_skill_markdown(raw_text, expected_name=child.name)
-                except (PathSecurityError, FileNotFoundError, SkillValidationError):
+                except (PathSecurityError, FileNotFoundError, SkillValidationError) as exc:
+                    logger.warning("Skipping invalid skill %s: %s", child.name, exc)
                     continue
 
                 slug = str(fm["name"]).strip()

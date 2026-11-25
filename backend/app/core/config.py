@@ -44,7 +44,7 @@ class AppSettings(BaseModel):
     providers_config_path: Path | None = None
     routing_matrix_config_path: Path | None = None
     guardrails_config_path: Path | None = None
-    boot_session_token: str = Field(default_factory=lambda: secrets.token_urlsafe(32))
+    boot_session_token: str = Field(default_factory=lambda: secrets.token_hex(32))
 
     @field_validator("host")
     @classmethod

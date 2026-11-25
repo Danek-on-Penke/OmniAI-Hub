@@ -99,3 +99,21 @@ SECRET_MARKER_ONLY_IN_BODY
             skill_name="rag-reviewer",
             markdown_content="---\nname: other-name\ndescription: mismatch\n---\nHi",
         )
+
+
+@pytest.mark.asyncio
+async def test_workspace_repository_skills_parse_cleanly(tmp_path: Path) -> None:
+    settings = load_settings(argv=["--data-dir", str(tmp_path / "data")], environ={})
+    settings.ensure_directories()
+    db = DatabaseManager(
+        db_path=settings.effective_db_path,
+        schema_sql_path=settings.repo_root / "schemas" / "database.sql",
+    )
+    await db.initialize()
+    loader = SkillLoaderService(db=db, repo_root=settings.repo_root, scan_global=False)
+    headers = await loader.sync_and_list_headers()
+    names = {h.name for h in headers}
+    assert "meta-feature-delivery" in names
+    detail = await loader.load_skill("meta-feature-delivery")
+    assert detail is not None
+    assert "Zero-Collision" in detail.body
