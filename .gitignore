@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+target/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+configs/providers.yaml
+configs/routing-matrix.yaml
+configs/guardrails.yaml
+.worktrees/
