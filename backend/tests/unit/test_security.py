@@ -199,3 +199,25 @@ def test_jsonl_logging_redacts_secrets_and_releases_file_handles(tmp_path: Path)
     record = json.loads(content.strip().splitlines()[0])
     assert "[REDACTED:provider:test]" in record["msg"]
     assert record["details"]["token"] == "[REDACTED:provider:test]"
+
+
+def test_secret_redacting_filter_scrubs_uvicorn_access_args() -> None:
+    from app.core.logging import SecretRedactingFilter
+
+    redactor = SecretRedactor()
+    redactor.register_secret("super-boot-token-999999", hint="boot_token")
+    filt = SecretRedactingFilter(redactor)
+
+    rec = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=("127.0.0.1:50000", "GET", "/api/v1/ws?token=super-boot-token-999999", "1.1", 101),
+        exc_info=None,
+    )
+    assert filt.filter(rec) is True
+    rendered = rec.getMessage()
+    assert "super-boot-token-999999" not in rendered
+    assert "[REDACTED:" in rendered

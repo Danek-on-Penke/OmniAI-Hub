@@ -54,12 +54,34 @@ class RedactingStreamFormatter(logging.Formatter):
         return self._redactor.redact(formatted)
 
 
+class SecretRedactingFilter(logging.Filter):
+    """Logging filter that scrubs secrets from record.msg and tuple/dict record.args."""
+
+    def __init__(self, redactor: SecretRedactor) -> None:
+        super().__init__()
+        self._redactor = redactor
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = self._redactor.redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                self._redactor.redact(a) if isinstance(a, str) else a for a in record.args
+            )
+        elif isinstance(record.args, dict):
+            record.args = {
+                k: (self._redactor.redact(v) if isinstance(v, str) else v)
+                for k, v in record.args.items()
+            }
+        return True
+
+
 def configure_logging(
     logs_dir: Path,
     redactor: SecretRedactor,
     level: int = logging.INFO,
 ) -> logging.Logger:
-    """Configure root 'omniai' logger with JSONL rotating file + redacted stdout."""
+    """Configure root 'omniai' logger and attach redacting filter to uvicorn loggers."""
     logs_dir.mkdir(parents=True, exist_ok=True)
     date_tag = datetime.now(tz=UTC).strftime("%Y-%m-%d")
     log_file = logs_dir / f"hub-{date_tag}.jsonl"
@@ -88,6 +110,15 @@ def configure_logging(
 
     logger.addHandler(file_handler)
     logger.addHandler(stream_handler)
+
+    redacting_filter = SecretRedactingFilter(redactor)
+    for uvicorn_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uv_logger = logging.getLogger(uvicorn_logger_name)
+        uv_logger.filters = [
+            f for f in uv_logger.filters if not isinstance(f, SecretRedactingFilter)
+        ]
+        uv_logger.addFilter(redacting_filter)
+
     return logger
 
 

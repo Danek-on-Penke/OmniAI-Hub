@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import stat
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import keyring
+
+logger = logging.getLogger("omniai.security")
 
 DEFAULT_KEYRING_SERVICE = "OmniAIHub"
 
@@ -141,6 +144,16 @@ class SecretVault:
         self._redactor = redactor
         self._backend: KeyringBackendProtocol = backend or keyring
         self._default_service = default_service
+        self._presence_cache: dict[tuple[str, str], bool] = {}
+        self._access_denied: bool = False
+
+    @staticmethod
+    def _is_access_denied(exc: BaseException) -> bool:
+        if isinstance(exc, PermissionError):
+            return True
+        if getattr(exc, "winerror", None) == 5:
+            return True
+        return bool(exc.args and exc.args[0] == 5)
 
     def parse_ref(self, ref_or_account: str) -> tuple[str, str]:
         """Parse 'keyring://<service>/<account>' or return (default_service, account)."""
@@ -166,30 +179,53 @@ class SecretVault:
             raise ValueError("Secret value cannot be empty.")
         service, account = self.parse_ref(ref_or_account)
         self._backend.set_password(service, account, secret_value)
+        self._access_denied = False
+        self._presence_cache[(service, account)] = True
         if self._redactor is not None:
             self._redactor.register_secret(secret_value, hint=account)
         return self.build_ref(account, service)
 
     def get_secret(self, ref_or_account: str) -> str | None:
+        if self._access_denied:
+            return None
         service, account = self.parse_ref(ref_or_account)
-        secret_value = self._backend.get_password(service, account)
+        try:
+            secret_value = self._backend.get_password(service, account)
+        except Exception as exc:
+            if self._is_access_denied(exc):
+                self._access_denied = True
+                logger.warning(
+                    "Credential Manager access denied (WinError 5); disabling keyring reads for this session.",
+                    extra={"event": "keyring_access_denied"},
+                )
+                return None
+            raise
+        self._presence_cache[(service, account)] = bool(secret_value)
         if secret_value and self._redactor is not None:
             self._redactor.register_secret(secret_value, hint=account)
         return secret_value
 
     def has_secret(self, ref_or_account: str) -> bool:
+        if self._access_denied:
+            return False
+        service, account = self.parse_ref(ref_or_account)
+        if (service, account) in self._presence_cache:
+            return self._presence_cache[(service, account)]
         value = self.get_secret(ref_or_account)
         return value is not None and value != ""
 
     def delete_secret(self, ref_or_account: str) -> bool:
         service, account = self.parse_ref(ref_or_account)
-        existing = self._backend.get_password(service, account)
+        existing = self.get_secret(ref_or_account)
         if existing is None:
+            self._presence_cache[(service, account)] = False
             return False
         try:
             self._backend.delete_password(service, account)
         except keyring.errors.PasswordDeleteError:
+            self._presence_cache[(service, account)] = False
             return False
+        self._presence_cache[(service, account)] = False
         if self._redactor is not None:
             self._redactor.unregister_secret(existing)
         return True

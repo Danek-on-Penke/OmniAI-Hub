@@ -2,8 +2,8 @@
 
 **OmniAI Hub** — локальный десктопный агрегатор, маршрутизатор и мультиагентный оркестратор ИИ-инструментов для личного использования под **Windows 11** (разработка ПО, исследования и учёба, работа с текстом, мультимедиа, автоматизация и локальный LLMOps).
 
-> **Статус репозитория:** `Architecture-Only Blueprint`.
-> Репозиторий содержит исчерпывающую архитектурную спецификацию, формальные контракты данных (SQLite DDL, OpenAPI 3.1, JSON Schema Draft 2020-12), ADR, эталонные YAML-конфигурации и шаблоны скиллов (`SKILL.md`). Исполняемый код будет создаваться на последующих этапах строго по данным спецификациям (см. [Дорожную карту реализации](docs/architecture/10_IMPLEMENTATION_ROADMAP.md)).
+> **Статус репозитория:** `Этапы 0–1 (MVP) реализованы`.
+> Реализован фундамент (конфигурация, SQLite WAL + `sqlite-vec` + `FTS5`, `SecretVault`/`SecretRedactor`/`SafePathResolver`), локальный FastAPI/WebSocket шлюз (`127.0.0.1:18470`), per-provider изоляция прокси + Geo-Drift Protection, Контур A (`direct_api`) + Контур B (`local_runtime` / Ollama) + встроенный `mock` провайдер, учёт в `usage_ledger` / Circuit Breaker и тёмный React-интерфейс. Этапы 2–5 (Obsidian RAG, MCP, Оркестратор кода, Browser Handoff, Tauri оболочка, Пайплайны) запланированы далее согласно [Дорожной карте реализации](docs/architecture/10_IMPLEMENTATION_ROADMAP.md).
 
 ---
 
@@ -97,7 +97,49 @@
 
 ---
 
-## Быстрый старт для будущих разработчиков и ИИ-агентов
+## Быстрый старт и локальный запуск MVP (Windows 11)
+
+### 1. Первичная настройка окружения
+Требуются **Python 3.12+** (рекомендуется через `uv`), **Node.js 20+** (`npm.cmd`) и **Git**.
+
+```powershell
+# 1. Backend: виртуальное окружение на Python 3.12 и зависимости
+uv venv backend\.venv --python 3.12
+uv pip install --python backend\.venv\Scripts\python.exe -e "backend[dev]"
+
+# 2. Frontend: зависимости Node.js (используйте npm.cmd, если ExecutionPolicy блокирует npm.ps1)
+npm.cmd --prefix frontend install
+```
+
+### 2. Конфигурация провайдеров и API-ключей
+1. Скопируйте эталонный реестр провайдеров (файл `configs/providers.yaml` уже добавлен в `.gitignore`):
+   ```powershell
+   Copy-Item configs\providers.example.yaml configs\providers.yaml
+   ```
+   При необходимости настройте профили прокси (`DIRECT`, `STATIC_PINNED_PROXY`, `PROXY_POOL`) и `fx_usd_rub`. Секреты в YAML писать **запрещено** — там хранятся только ссылки `keyring://OmniAIHub/...`.
+2. Запустите единый dev-стенд одной командой:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
+   ```
+   Скрипт поднимет Backend (`http://127.0.0.1:18470`, `OMNIAI_MODE=dev`, встроенный `mock` провайдер включён) и Frontend (`http://localhost:5173`), автоматически передаст `per-boot` токен через dev-bridge Vite и корректно остановит оба дерева процессов по `Ctrl+C`.
+3. Для добавления реальных API-ключей откройте в интерфейсе **Настройки -> Провайдеры и ключи**, вставьте ключ и нажмите **«Сохранить в Keyring»** (ключ сохраняется в Windows Credential Manager, не возвращается в UI и не попадает в SQLite/логи), затем нажмите **«Проверить соединение / Прокси»**.
+
+### 3. Проверки качества и тесты
+```powershell
+# Backend (ruff, mypy, pytest)
+backend\.venv\Scripts\ruff.exe check backend/
+backend\.venv\Scripts\mypy.exe backend/app --config-file backend/pyproject.toml
+backend\.venv\Scripts\pytest.exe backend/tests -c backend/pyproject.toml -q
+
+# Frontend (typecheck, lint, production build)
+npm.cmd --prefix frontend run typecheck
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run build
+```
+
+---
+
+## Контракты для разработчиков и ИИ-агентов
 
 1. **Прочитайте** [AGENTS.md](AGENTS.md) и зафиксируйте канонический словарь идентификаторов и правила границ модулей.
 2. **Изучите** [00_SYSTEM_OVERVIEW.md](docs/architecture/00_SYSTEM_OVERVIEW.md) и [10_IMPLEMENTATION_ROADMAP.md](docs/architecture/10_IMPLEMENTATION_ROADMAP.md) для понимания очередности этапов (Этап 0 -> Этап 5).
