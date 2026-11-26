@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   BrainCircuit,
+  Layers,
   MessageSquare,
   Plus,
   RotateCcw,
@@ -28,6 +29,7 @@ interface SidebarProps {
   activeView: MainView;
   pendingApprovalsCount: number;
   orchestratorIndicator?: OrchestratorNavIndicator;
+  pipelineActiveCount?: number;
   onChangeView: (view: MainView) => void;
   onSelectConversation: (id: string) => void;
   onCreateConversation: () => void;
@@ -89,6 +91,7 @@ export function Sidebar({
   activeView,
   pendingApprovalsCount,
   orchestratorIndicator = "idle",
+  pipelineActiveCount = 0,
   onChangeView,
   onSelectConversation,
   onCreateConversation,
@@ -203,15 +206,33 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          onClick={() => onChangeView("analytics")}
+          onClick={() => onChangeView("pipelines")}
           className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+            activeView === "pipelines"
+              ? "bg-hub-accent text-white"
+              : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5 shrink-0" />
+          <span>Пайплайны</span>
+          {pipelineActiveCount > 0 && (
+            <span
+              title="Активные мультимодальные пайплайны"
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"
+            />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView("analytics")}
+          className={`col-span-2 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
             activeView === "analytics"
               ? "bg-hub-accent text-white"
               : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
           }`}
         >
           <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-          <span>Аудит</span>
+          <span>Аналитика и Аудит</span>
         </button>
       </div>
 

@@ -42,6 +42,7 @@ import type {
   OrchestratorRun,
   OrchestratorRunStatus,
   Project,
+  ProviderModel,
   ProviderStatus,
 } from "../types/api";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -265,6 +266,49 @@ function renderDiffLineClass(line: string): string {
   return "text-slate-300";
 }
 
+const NON_PLANNER_MODEL_RE =
+  /(flux|kling|tripo|stable[-_ ]?audio|elevenlabs|fish[-_ ]?(audio|speech)|f5[-_ ]?tts|gigaam|whisper|suno|gamma|comfyui|marp|slidev|runway|midjourney|dall[-_ ]?e|bge-m3|embed)/i;
+
+function isPlannerCompatibleModel(
+  provider: ProviderStatus,
+  model: ProviderModel,
+): boolean {
+  if (provider.contour === "web_handoff") return false;
+  if (model.latency_class === "async_media_job") return false;
+  const mods = new Set(model.modalities.map((x) => x.toLowerCase()));
+  const tags = new Set(model.role_tags.map((x) => x.toLowerCase()));
+  if (mods.has("embedding") || tags.has("obsidian_embedding")) return false;
+  if (
+    mods.has("image_out") ||
+    mods.has("video_out") ||
+    mods.has("audio_out") ||
+    mods.has("3d_out")
+  ) {
+    return false;
+  }
+  if (
+    tags.has("presentations_local") ||
+    tags.has("image_gen") ||
+    tags.has("video_gen") ||
+    tags.has("3d_gen") ||
+    tags.has("tts") ||
+    tags.has("stt_local")
+  ) {
+    return false;
+  }
+  const hasTextOrReasoning =
+    mods.has("text") || mods.has("reasoning") || mods.has("code");
+  if (!hasTextOrReasoning) return false;
+  if (
+    NON_PLANNER_MODEL_RE.test(model.id) ||
+    NON_PLANNER_MODEL_RE.test(model.display_name) ||
+    NON_PLANNER_MODEL_RE.test(provider.id)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function OrchestratorView({
   apiClient,
   projects,
@@ -285,13 +329,13 @@ export function OrchestratorView({
     hydrateTaskLogs,
   } = useHubStore();
 
-  // Planner model options from enabled providers, defaulting to offline mock/mock-reasoning
+  // Planner model options from enabled providers (text/reasoning only, no media generators)
   const plannerModelOptions = useMemo(() => {
     const opts: { id: string; label: string }[] = [];
     for (const p of providers) {
       if (!p.enabled) continue;
       for (const m of p.models) {
-        if (!m.enabled) continue;
+        if (!m.enabled || !isPlannerCompatibleModel(p, m)) continue;
         opts.push({
           id: m.id,
           label: `${p.display_name} · ${m.display_name}`,

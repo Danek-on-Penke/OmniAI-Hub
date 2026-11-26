@@ -15,6 +15,7 @@ import { AuthGateModal } from "./components/AuthGateModal";
 import { ChatView, type SendChatPayload } from "./components/ChatView";
 import { MemorySkillsView } from "./components/MemorySkillsView";
 import { OrchestratorView } from "./components/OrchestratorView";
+import { PipelinesView } from "./components/PipelinesView";
 import type { MemoryTab } from "./store/useHubStore";
 import { SettingsModal } from "./components/SettingsModal";
 import {
@@ -70,6 +71,10 @@ export function App() {
     applyDagTaskUpdate,
     appendPtyOutput,
     applyPtyExit,
+    applyPipelineStageUpdate,
+    applyHandoffStatus,
+    applyHandoffCapture,
+    pipelineStageUpdates,
     setSystemError,
     openSettings,
     closeSettings,
@@ -205,6 +210,44 @@ export function App() {
               queryKey: ["orchestrator-run", event.payload.run_id],
             });
             break;
+          case "pipeline.stage_update":
+            applyPipelineStageUpdate(event.payload);
+            void queryClient.invalidateQueries({
+              queryKey: ["pipeline-runs"],
+            });
+            if (
+              [
+                "COMPLETED",
+                "FAILED",
+                "QUALITY_GATE_FAILED",
+                "CANCELLED",
+                "AWAITING_HANDOFF",
+              ].includes(event.payload.status)
+            ) {
+              void Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["artifacts"] }),
+                queryClient.invalidateQueries({ queryKey: ["analytics"] }),
+                queryClient.invalidateQueries({ queryKey: ["audit"] }),
+                queryClient.invalidateQueries({ queryKey: ["handoff-sessions"] }),
+              ]);
+            }
+            break;
+          case "handoff.status":
+            applyHandoffStatus(event.payload);
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["handoff-sessions"] }),
+              queryClient.invalidateQueries({ queryKey: ["pipeline-runs"] }),
+            ]);
+            break;
+          case "handoff.capture":
+            applyHandoffCapture(event.payload);
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["handoff-sessions"] }),
+              queryClient.invalidateQueries({ queryKey: ["pipeline-runs"] }),
+              queryClient.invalidateQueries({ queryKey: ["artifacts"] }),
+              queryClient.invalidateQueries({ queryKey: ["audit"] }),
+            ]);
+            break;
           case "system.error":
             setSystemError(event.payload);
             void queryClient.invalidateQueries({ queryKey: ["audit"] });
@@ -238,6 +281,9 @@ export function App() {
     applyDagTaskUpdate,
     appendPtyOutput,
     applyPtyExit,
+    applyPipelineStageUpdate,
+    applyHandoffStatus,
+    applyHandoffCapture,
     setSystemError,
   ]);
 
@@ -312,6 +358,12 @@ export function App() {
   const orchestratorRunsQuery = useQuery({
     queryKey: ["orchestrator-runs"],
     queryFn: () => apiClient!.listOrchestratorRuns(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const pipelineRunsQuery = useQuery({
+    queryKey: ["pipeline-runs"],
+    queryFn: () => apiClient!.listPipelineRuns({ limit: 50 }),
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
@@ -519,6 +571,15 @@ export function App() {
   const skills = skillsQuery.data ?? [];
   const obsidianNotes = obsidianNotesQuery.data ?? [];
   const orchestratorRuns = orchestratorRunsQuery.data ?? [];
+  const pipelineRuns = pipelineRunsQuery.data ?? [];
+  const pipelineActiveCount = pipelineRuns.filter((r) => {
+    const effective = pipelineStageUpdates[r.id]?.status ?? r.status;
+    return (
+      effective === "PENDING" ||
+      effective === "RUNNING" ||
+      effective === "AWAITING_HANDOFF"
+    );
+  }).length;
 
   const orchestratorIndicator: OrchestratorNavIndicator = orchestratorRuns.some(
     (r) =>
@@ -570,6 +631,7 @@ export function App() {
         activeView={activeView}
         pendingApprovalsCount={pendingApprovalsCount}
         orchestratorIndicator={orchestratorIndicator}
+        pipelineActiveCount={pipelineActiveCount}
         onChangeView={setActiveView}
         conversations={conversations}
         activeConversationId={activeConversationId}
@@ -591,6 +653,7 @@ export function App() {
           activeProject={activeProject}
           pendingApprovalsCount={pendingApprovalsCount}
           orchestratorIndicator={orchestratorIndicator}
+          pipelineActiveCount={pipelineActiveCount}
           onChangeView={setActiveView}
           onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
           providers={providers}
@@ -663,6 +726,11 @@ export function App() {
             runs={orchestratorRuns}
             onSendPtyInput={handleSendPtyInput}
             onNavigateToProjects={() => handleOpenMemoryTab("projects")}
+          />
+        ) : activeView === "pipelines" ? (
+          <PipelinesView
+            apiClient={apiClient}
+            activeProject={activeProject}
           />
         ) : (
           <AnalyticsAuditView

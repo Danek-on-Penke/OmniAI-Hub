@@ -8,9 +8,13 @@ import type {
   CostTier,
   DagTaskStatus,
   ExecutionMode,
+  HandoffReturnFormat,
+  HandoffSessionStatus,
+  HandoffTargetSite,
   ObsidianRefItem,
   ObsidianSyncStatus,
   OrchestratorRunStatus,
+  PipelineRunStatus,
   ProxyPolicy,
   QuotaMode,
   TriageSource,
@@ -185,6 +189,39 @@ export interface PtyResizePayload {
   rows: number;
 }
 
+export interface PipelineStageUpdatePayload {
+  pipeline_run_id: string;
+  pipeline_id: string;
+  status: PipelineRunStatus;
+  current_stage: string;
+  stage_title?: string;
+  progress_pct?: number;
+  artifact_ids?: string[];
+  detail?: string | null;
+  error_message?: string | null;
+}
+
+export interface HandoffDispatchPayload {
+  session_id: string;
+  target_site: HandoffTargetSite;
+  target_url: string;
+  payload: Record<string, unknown>;
+  return_format: HandoffReturnFormat;
+}
+
+export interface HandoffCapturePayload {
+  session_id: string;
+  captured_at: string;
+  fallback_clipboard?: boolean;
+  result: Record<string, unknown>;
+}
+
+export interface HandoffStatusPayload {
+  session_id: string;
+  status: HandoffSessionStatus;
+  detail?: string;
+}
+
 interface WsEnvelopeBase<TType extends WsEventType, TPayload> {
   event_id: string;
   seq: number;
@@ -209,25 +246,8 @@ export type WsEventEnvelope =
   | WsEnvelopeBase<"obsidian.index_progress", ObsidianIndexProgressPayload>
   | WsEnvelopeBase<"approval.requested", ApprovalRequestedPayload>
   | WsEnvelopeBase<"approval.resolved", ApprovalResolvedPayload>
-  | WsEnvelopeBase<"system.error", SystemErrorPayload>
-  | WsEnvelopeBase<
-      Exclude<
-        WsEventType,
-        | "chat.delta"
-        | "chat.receipt"
-        | "chat.completed"
-        | "dag.status"
-        | "dag.task_update"
-        | "pty.output"
-        | "pty.exit"
-        | "pty.input"
-        | "pty.resize"
-        | "quota.updated"
-        | "circuit.changed"
-        | "obsidian.index_progress"
-        | "approval.requested"
-        | "approval.resolved"
-        | "system.error"
-      >,
-      Record<string, unknown>
-    >;
+  | WsEnvelopeBase<"pipeline.stage_update", PipelineStageUpdatePayload>
+  | WsEnvelopeBase<"handoff.dispatch", HandoffDispatchPayload>
+  | WsEnvelopeBase<"handoff.capture", HandoffCapturePayload>
+  | WsEnvelopeBase<"handoff.status", HandoffStatusPayload>
+  | WsEnvelopeBase<"system.error", SystemErrorPayload>;

@@ -4,6 +4,10 @@ import type {
   ApprovalRequestItem,
   ApprovalResolveRequest,
   ApprovalStatus,
+  Artifact,
+  ArtifactSaveToObsidianRequest,
+  ArtifactSaveToObsidianResponse,
+  ArtifactType,
   AuditChainVerifyResult,
   AuditLogEntry,
   AuditSeverity,
@@ -16,6 +20,9 @@ import type {
   ErrorResponse,
   EscalateRequest,
   GeoCheckResult,
+  HandoffClientInfo,
+  HandoffSession,
+  HandoffSessionStatus,
   HealthResponse,
   LlmOpsAnalytics,
   LocalMcpServerInfo,
@@ -38,7 +45,12 @@ import type {
   OrchestratorRun,
   OrchestratorRunCreateRequest,
   OrchestratorTaskLogsResponse,
+  PairingStartResponse,
   PingResult,
+  PipelineManifest,
+  PipelineRun,
+  PipelineRunRequest,
+  PipelineRunStatus,
   Project,
   ProjectAgentsMdResponse,
   ProjectCreateRequest,
@@ -51,8 +63,6 @@ import type {
   SkillCreateRequest,
   SkillDetail,
   SkillHeader,
-  HandoffClientInfo,
-  PairingStartResponse,
   SkillReferenceResponse,
   SkillTemplateResponse,
   StopGenerationResponse,
@@ -160,6 +170,28 @@ export class HubApiClient {
     this.token = creds.token;
   }
 
+  private async toApiError(response: Response): Promise<ApiError> {
+    let parsedError: ErrorResponse | null = null;
+    try {
+      const raw = (await response.json()) as Partial<ErrorResponse>;
+      if (raw && typeof raw.message === "string") {
+        parsedError = {
+          error_code: raw.error_code ?? `HTTP_${response.status}`,
+          message: raw.message,
+          details: raw.details ?? null,
+        };
+      }
+    } catch {
+      // Fallback when server returned non-JSON body
+    }
+    return new ApiError(
+      response.status,
+      parsedError?.error_code ?? `HTTP_${response.status}`,
+      parsedError?.message ?? `${response.status} ${response.statusText}`,
+      parsedError?.details ?? null,
+    );
+  }
+
   private async request<T>(
     path: string,
     init: RequestInit = {},
@@ -179,25 +211,7 @@ export class HubApiClient {
     });
 
     if (!response.ok) {
-      let parsedError: ErrorResponse | null = null;
-      try {
-        const raw = (await response.json()) as Partial<ErrorResponse>;
-        if (raw && typeof raw.message === "string") {
-          parsedError = {
-            error_code: raw.error_code ?? `HTTP_${response.status}`,
-            message: raw.message,
-            details: raw.details ?? null,
-          };
-        }
-      } catch {
-        // Fallback when server returned non-JSON body
-      }
-      throw new ApiError(
-        response.status,
-        parsedError?.error_code ?? `HTTP_${response.status}`,
-        parsedError?.message ?? `${response.status} ${response.statusText}`,
-        parsedError?.details ?? null,
-      );
+      throw await this.toApiError(response);
     }
 
     if (response.status === 204) {
@@ -691,6 +705,136 @@ export class HubApiClient {
       {
         method: "DELETE",
       },
+    );
+  }
+
+  listPipelines(): Promise<PipelineManifest[]> {
+    return this.request<PipelineManifest[]>("/pipelines");
+  }
+
+  runPipeline(
+    pipelineId: string,
+    body: PipelineRunRequest,
+  ): Promise<PipelineRun> {
+    return this.request<PipelineRun>(
+      `/pipelines/${encodeURIComponent(pipelineId)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  listPipelineRuns(params?: {
+    pipeline_id?: string;
+    project_id?: string;
+    status?: PipelineRunStatus;
+    limit?: number;
+  }): Promise<PipelineRun[]> {
+    const qs = new URLSearchParams();
+    if (params?.pipeline_id) qs.set("pipeline_id", params.pipeline_id);
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const q = qs.toString();
+    return this.request<PipelineRun[]>(
+      `/pipelines/runs${q ? `?${q}` : ""}`,
+    );
+  }
+
+  getPipelineRun(runId: string): Promise<PipelineRun> {
+    return this.request<PipelineRun>(
+      `/pipelines/runs/${encodeURIComponent(runId)}`,
+    );
+  }
+
+  cancelPipelineRun(runId: string): Promise<PipelineRun> {
+    return this.request<PipelineRun>(
+      `/pipelines/runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+    );
+  }
+
+  listArtifacts(params?: {
+    pipeline_run_id?: string;
+    artifact_type?: ArtifactType;
+    pinned?: boolean;
+    limit?: number;
+  }): Promise<Artifact[]> {
+    const qs = new URLSearchParams();
+    if (params?.pipeline_run_id) qs.set("pipeline_run_id", params.pipeline_run_id);
+    if (params?.artifact_type) qs.set("artifact_type", params.artifact_type);
+    if (params?.pinned !== undefined) qs.set("pinned", String(params.pinned));
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const q = qs.toString();
+    return this.request<Artifact[]>(`/artifacts${q ? `?${q}` : ""}`);
+  }
+
+  patchArtifactPin(artifactId: string, pinned: boolean): Promise<Artifact> {
+    return this.request<Artifact>(
+      `/artifacts/${encodeURIComponent(artifactId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ pinned }),
+      },
+    );
+  }
+
+  saveArtifactToObsidian(
+    artifactId: string,
+    body?: ArtifactSaveToObsidianRequest,
+  ): Promise<ArtifactSaveToObsidianResponse> {
+    return this.request<ArtifactSaveToObsidianResponse>(
+      `/artifacts/${encodeURIComponent(artifactId)}/save-to-obsidian`,
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      },
+    );
+  }
+
+  /** Fetch protected artifact bytes via Authorization header (never passes Bearer token in URL). */
+  async fetchArtifactBlob(
+    artifactId: string,
+    inline = false,
+  ): Promise<{ blob: Blob; contentType: string; filename: string | null }> {
+    const response = await fetch(
+      `${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}/download?inline=${inline ? "true" : "false"}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+        },
+      },
+    );
+    if (!response.ok) {
+      throw await this.toApiError(response);
+    }
+    const contentType =
+      response.headers.get("Content-Type") || "application/octet-stream";
+    const disp = response.headers.get("Content-Disposition") || "";
+    const match = /filename\*?=(?:UTF-8'')?"?([^";\n]+)"?/i.exec(disp);
+    const filename = match?.[1] ? decodeURIComponent(match[1]) : null;
+    const blob = await response.blob();
+    return { blob, contentType, filename };
+  }
+
+  listHandoffSessions(
+    statusFilter?: HandoffSessionStatus,
+    limit = 30,
+  ): Promise<HandoffSession[]> {
+    const qs = new URLSearchParams();
+    if (statusFilter) qs.set("status", statusFilter);
+    qs.set("limit", String(limit));
+    return this.request<HandoffSession[]>(
+      `/handoff/sessions?${qs.toString()}`,
+    );
+  }
+
+  cancelHandoffSession(sessionId: string): Promise<HandoffSession> {
+    return this.request<HandoffSession>(
+      `/handoff/sessions/${encodeURIComponent(sessionId)}/cancel`,
+      { method: "POST" },
     );
   }
 }

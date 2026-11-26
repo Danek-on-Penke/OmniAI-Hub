@@ -16,7 +16,10 @@ import type {
   ChatReceiptPayload,
   DagStatusPayload,
   DagTaskUpdatePayload,
+  HandoffCapturePayload,
+  HandoffStatusPayload,
   ObsidianIndexProgressPayload,
+  PipelineStageUpdatePayload,
   PtyExitPayload,
   PtyOutputPayload,
   SystemErrorPayload,
@@ -29,7 +32,12 @@ export type AuthStatus =
   | "auth_error";
 
 export type SettingsTab = "providers" | "proxies" | "extension";
-export type MainView = "chat" | "memory" | "analytics" | "orchestrator";
+export type MainView =
+  | "chat"
+  | "memory"
+  | "pipelines"
+  | "analytics"
+  | "orchestrator";
 export type MemoryTab = "obsidian" | "skills" | "projects" | "mcp";
 
 const MAX_PTY_LOG_ENTRIES = 5000;
@@ -82,6 +90,13 @@ interface HubStoreState {
     { exitCode: number; killedByTimeout?: boolean }
   >;
 
+  activePipelineId: string | null;
+  activePipelineRunId: string | null;
+  pipelineStageUpdates: Record<string, PipelineStageUpdatePayload>;
+  pipelineStageHistory: Record<string, PipelineStageUpdatePayload[]>;
+  handoffStatusUpdates: Record<string, HandoffStatusPayload>;
+  handoffCaptureUpdates: Record<string, HandoffCapturePayload>;
+
   setSession: (
     session: SessionCredentials | null,
     status: AuthStatus,
@@ -122,6 +137,12 @@ interface HubStoreState {
     dagTaskId: string,
     entries: OrchestratorTaskLogEntry[],
   ) => void;
+
+  setActivePipelineId: (pipelineId: string | null) => void;
+  setActivePipelineRunId: (runId: string | null) => void;
+  applyPipelineStageUpdate: (payload: PipelineStageUpdatePayload) => void;
+  applyHandoffStatus: (payload: HandoffStatusPayload) => void;
+  applyHandoffCapture: (payload: HandoffCapturePayload) => void;
 }
 
 function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
@@ -183,6 +204,13 @@ export const useHubStore = create<HubStoreState>((set) => ({
   orchestratorTaskUpdates: {},
   orchestratorLogs: {},
   orchestratorExitCodes: {},
+
+  activePipelineId: null,
+  activePipelineRunId: null,
+  pipelineStageUpdates: {},
+  pipelineStageHistory: {},
+  handoffStatusUpdates: {},
+  handoffCaptureUpdates: {},
 
   setSession: (session, authStatus, authErrorMessage = null) =>
     set({ session, authStatus, authErrorMessage }),
@@ -436,4 +464,46 @@ export const useHubStore = create<HubStoreState>((set) => ({
         },
       };
     }),
+
+  setActivePipelineId: (activePipelineId) => set({ activePipelineId }),
+  setActivePipelineRunId: (activePipelineRunId) => set({ activePipelineRunId }),
+
+  applyPipelineStageUpdate: (payload) =>
+    set((state) => {
+      const prevHist = state.pipelineStageHistory[payload.pipeline_run_id] ?? [];
+      const last = prevHist[prevHist.length - 1];
+      const isDuplicate =
+        last &&
+        last.current_stage === payload.current_stage &&
+        last.status === payload.status &&
+        last.progress_pct === payload.progress_pct &&
+        last.detail === payload.detail;
+      const nextHist = isDuplicate ? prevHist : [...prevHist.slice(-49), payload];
+      return {
+        pipelineStageUpdates: {
+          ...state.pipelineStageUpdates,
+          [payload.pipeline_run_id]: payload,
+        },
+        pipelineStageHistory: {
+          ...state.pipelineStageHistory,
+          [payload.pipeline_run_id]: nextHist,
+        },
+      };
+    }),
+
+  applyHandoffStatus: (payload) =>
+    set((state) => ({
+      handoffStatusUpdates: {
+        ...state.handoffStatusUpdates,
+        [payload.session_id]: payload,
+      },
+    })),
+
+  applyHandoffCapture: (payload) =>
+    set((state) => ({
+      handoffCaptureUpdates: {
+        ...state.handoffCaptureUpdates,
+        [payload.session_id]: payload,
+      },
+    })),
 }));

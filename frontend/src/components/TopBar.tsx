@@ -4,6 +4,7 @@ import {
   BarChart3,
   FolderGit2,
   Globe,
+  Layers,
   Settings,
   ShieldAlert,
   Wifi,
@@ -32,6 +33,7 @@ interface TopBarProps {
   activeProject: Project | null;
   pendingApprovalsCount: number;
   orchestratorIndicator?: OrchestratorNavIndicator;
+  pipelineActiveCount?: number;
   onChangeView: (view: MainView) => void;
   onSelectAuto: () => void;
   onSelectModel: (providerId: string, modelId: string) => void;
@@ -73,6 +75,7 @@ export function TopBar({
   activeProject,
   pendingApprovalsCount,
   orchestratorIndicator = "idle",
+  pipelineActiveCount = 0,
   onChangeView,
   onSelectAuto,
   onSelectModel,
@@ -238,6 +241,28 @@ export function TopBar({
             <span
               title="Выполняется DAG-прогон"
               className="h-2 w-2 rounded-full bg-sky-400 animate-pulse"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onChangeView(activeView === "pipelines" ? "chat" : "pipelines")
+          }
+          title="Переключить экран «Пайплайны и Артефакты»"
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            activeView === "pipelines"
+              ? "border-hub-accent bg-hub-accent/20 text-white"
+              : "border-hub-border bg-hub-bg text-slate-300 hover:border-slate-500 hover:text-white"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5 text-hub-accent" />
+          <span className="hidden lg:inline">Пайплайны</span>
+          {pipelineActiveCount > 0 && (
+            <span
+              title="Активные пайплайны"
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"
             />
           )}
         </button>

@@ -845,3 +845,194 @@ export interface HandoffClientInfo {
   created_at: string;
 }
 
+export type ArtifactType =
+  | "markdown"
+  | "html"
+  | "audio"
+  | "image"
+  | "video"
+  | "3d_model"
+  | "pdf"
+  | "pptx"
+  | "json"
+  | "stems_bundle";
+
+export type PipelineRunStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "AWAITING_HANDOFF"
+  | "QUALITY_GATE_FAILED"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export type PipelineStageType =
+  | "llm_call"
+  | "obsidian_rag"
+  | "skill_apply"
+  | "local_tool"
+  | "media_api"
+  | "web_handoff"
+  | "transform"
+  | "quality_gate";
+
+export interface PipelineStageTransform {
+  engine:
+    | "regex"
+    | "json_extract"
+    | "ffmpeg"
+    | "marp_cli"
+    | "slidev_cli"
+    | "demucs"
+    | "none";
+  config: Record<string, unknown>;
+}
+
+export interface PipelineQualityGate {
+  gate_type:
+    | "llm_critic"
+    | "schema_check"
+    | "audio_integrity"
+    | "pdf_page_count"
+    | "citation_verify"
+    | "file_non_empty";
+  min_score: number;
+  max_retries: number;
+  on_fail: "retry_stage" | "fallback_target" | "abort_pipeline" | "warn_and_continue";
+}
+
+export interface PipelineStageSpec {
+  stage_id: string;
+  title: string;
+  stage_type: PipelineStageType;
+  optional: boolean;
+  primary_target?: string | null;
+  fallback_targets: string[];
+  skill_name?: string | null;
+  parameters: Record<string, unknown>;
+  transform?: PipelineStageTransform | null;
+  quality_gate?: PipelineQualityGate | null;
+  save_as_artifact: boolean;
+}
+
+export interface PipelineInputPropertySchema {
+  type?: "string" | "integer" | "number" | "boolean" | "array" | "object";
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: Array<string | number | boolean>;
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+}
+
+export interface PipelineInputsSchema {
+  type?: string;
+  required?: string[];
+  properties?: Record<string, PipelineInputPropertySchema>;
+}
+
+export interface PipelineManifest {
+  schema_version: string;
+  pipeline_id: string;
+  display_name: string;
+  description: string;
+  category_id: number;
+  supports_local_only: boolean;
+  aliases: string[];
+  inputs_schema: PipelineInputsSchema;
+  output_artifact_type: ArtifactType;
+  stages: PipelineStageSpec[];
+}
+
+export interface PipelineRunRequest {
+  project_id?: string | null;
+  conversation_id?: string | null;
+  inputs: Record<string, unknown>;
+}
+
+export interface Artifact {
+  id: string;
+  pipeline_run_id?: string | null;
+  project_id?: string | null;
+  filename: string;
+  artifact_type: ArtifactType;
+  mime_type: string;
+  file_path: string;
+  size_bytes: number;
+  sha256: string;
+  pinned: boolean;
+  metadata: Record<string, unknown>;
+  expires_at?: string | null;
+  created_at: string;
+}
+
+export interface ArtifactSaveToObsidianRequest {
+  rel_path?: string | null;
+  folder?: string;
+  title?: string | null;
+  tags?: string[];
+}
+
+export interface ArtifactSaveToObsidianResponse {
+  artifact_id: string;
+  rel_path: string;
+  indexed: boolean;
+}
+
+export interface PipelineRun {
+  id: string;
+  pipeline_id: string;
+  resolved_pipeline_id: string;
+  project_id?: string | null;
+  conversation_id?: string | null;
+  status: PipelineRunStatus;
+  current_stage?: string | null;
+  progress_pct: number;
+  inputs: Record<string, unknown>;
+  stage_outputs: Record<string, unknown>;
+  error_message?: string | null;
+  total_cost_usd: number;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  artifacts: Artifact[];
+}
+
+export type HandoffSessionStatus =
+  | "CREATED"
+  | "DISPATCHED"
+  | "INJECTED"
+  | "AWAITING_USER_ACTION"
+  | "CAPTURED"
+  | "COMPLETED"
+  | "EXPIRED"
+  | "CANCELLED"
+  | "FAILED";
+
+export type HandoffTargetSite = "claude_free" | "gamma" | "alice_ai" | "suno";
+
+export type HandoffReturnFormat =
+  | "markdown"
+  | "audio_url"
+  | "presentation_url"
+  | "file_download";
+
+export interface HandoffSession {
+  id: string;
+  client_id?: string | null;
+  conversation_id?: string | null;
+  pipeline_run_id?: string | null;
+  target_site: HandoffTargetSite;
+  target_url: string;
+  status: HandoffSessionStatus;
+  payload: Record<string, unknown>;
+  result: Record<string, unknown>;
+  fallback_clipboard: boolean;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
