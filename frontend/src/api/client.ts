@@ -51,6 +51,8 @@ import type {
   SkillCreateRequest,
   SkillDetail,
   SkillHeader,
+  HandoffClientInfo,
+  PairingStartResponse,
   SkillReferenceResponse,
   SkillTemplateResponse,
   StopGenerationResponse,
@@ -669,6 +671,25 @@ export class HubApiClient {
       `/orchestrator/runs/${encodeURIComponent(runId)}/cleanup`,
       {
         method: "POST",
+      },
+    );
+  }
+
+  startExtensionPairing(): Promise<PairingStartResponse> {
+    return this.request<PairingStartResponse>("/auth/pairing/start", {
+      method: "POST",
+    });
+  }
+
+  listHandoffClients(): Promise<HandoffClientInfo[]> {
+    return this.request<HandoffClientInfo[]>("/handoff/clients");
+  }
+
+  revokeHandoffClient(clientId: string): Promise<void> {
+    return this.request<void>(
+      `/handoff/clients/${encodeURIComponent(clientId)}`,
+      {
+        method: "DELETE",
       },
     );
   }

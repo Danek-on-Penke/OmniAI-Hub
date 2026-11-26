@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "OmniAI Hub Companion (Contour D)",
+  "short_name": "OmniAI Hub",
+  "version": "0.5.0",
+  "description": "Smart-Handoff для площадок Контура D и быстрый клиппинг в локальный OmniAI Hub / Obsidian Vault.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "alarms",
+    "contextMenus",
+    "scripting",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://claude.ai/*",
+    "https://*.claude.ai/*",
+    "https://gamma.app/*",
+    "https://*.gamma.app/*",
+    "https://alice.yandex.ru/*",
+    "https://ya.ru/*",
+    "https://suno.com/*",
+    "https://*.suno.com/*",
+    "https://app.suno.ai/*"
+  ],
+  "background": {
+    "service_worker": "dist/background.js"
+  },
+  "action": {
+    "default_title": "OmniAI Hub Companion",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://*.claude.ai/*",
+        "https://gamma.app/*",
+        "https://*.gamma.app/*",
+        "https://alice.yandex.ru/*",
+        "https://ya.ru/*",
+        "https://suno.com/*",
+        "https://*.suno.com/*",
+        "https://app.suno.ai/*"
+      ],
+      "js": [
+        "dist/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

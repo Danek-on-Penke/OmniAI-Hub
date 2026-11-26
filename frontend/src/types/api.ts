@@ -830,3 +830,18 @@ export interface OrchestratorRun {
   worktrees: WorktreeInfo[];
 }
 
+export interface PairingStartResponse {
+  pairing_code: string;
+  expires_at: string;
+  ttl_seconds: number;
+}
+
+export interface HandoffClientInfo {
+  id: string;
+  name: string;
+  pinned_extension_id: string;
+  is_revoked: boolean;
+  last_seen_at?: string | null;
+  created_at: string;
+}
+

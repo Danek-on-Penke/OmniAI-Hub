@@ -1,0 +1,696 @@
+/** Content script for OmniAI Hub Smart-Handoff (Contour D adapters, page context extraction, floating widget). */
+
+import type {
+  HandoffDispatchPayload,
+  HandoffReturnFormat,
+  HandoffTargetSite,
+  PageContextSnapshot,
+  TabCommandMessage,
+} from "./types";
+
+interface SiteAdapter {
+  site: HandoffTargetSite;
+  displayName: string;
+  hostPatterns: RegExp[];
+  loginPathPatterns: RegExp[];
+  loginSelectors: string[];
+  inputSelectors: string[];
+  responseSelectors: string[];
+}
+
+const SITE_ADAPTERS: Record<HandoffTargetSite, SiteAdapter> = {
+  claude_free: {
+    site: "claude_free",
+    displayName: "Claude Web",
+    hostPatterns: [/^([a-z0-9-]+\.)?claude\.ai$/i],
+    loginPathPatterns: [/^\/login/i, /^\/oauth/i],
+    loginSelectors: ['button[data-testid="login-button"]', 'a[href*="/login"]'],
+    inputSelectors: [
+      'div.ProseMirror[contenteditable="true"]',
+      'div[contenteditable="true"][enterkeyhint="enter"]',
+      'fieldset div[contenteditable="true"]',
+      "textarea",
+    ],
+    responseSelectors: [
+      'div[data-testid="chat-message-assistant"]',
+      "div.font-claude-message",
+      "article",
+      "main .prose",
+    ],
+  },
+  gamma: {
+    site: "gamma",
+    displayName: "Gamma App",
+    hostPatterns: [/^([a-z0-9-]+\.)?gamma\.app$/i],
+    loginPathPatterns: [/^\/signin/i, /^\/login/i, /^\/signup/i],
+    loginSelectors: ['a[href*="/signin"]', 'a[href*="/login"]'],
+    inputSelectors: [
+      'textarea[placeholder*="Describe"]',
+      'textarea[placeholder*="topic"]',
+      "textarea",
+      'div[contenteditable="true"]',
+    ],
+    responseSelectors: [
+      'a[href*="/docs/"]',
+      '[data-testid="deck-title"]',
+      "main h1, main h2",
+      "main",
+    ],
+  },
+  alice_ai: {
+    site: "alice_ai",
+    displayName: "Alice AI",
+    hostPatterns: [/^alice\.yandex\.ru$/i, /^(www\.)?ya\.ru$/i],
+    loginPathPatterns: [/passport\.yandex/i],
+    loginSelectors: ['a[href*="passport.yandex"]'],
+    inputSelectors: [
+      'textarea[placeholder*="Спросите"]',
+      'textarea[placeholder*="Задайте"]',
+      "textarea",
+      'div[contenteditable="true"]',
+    ],
+    responseSelectors: [
+      ".alice-message__text",
+      '[class*="assistant"]',
+      '[class*="answer"]',
+      "main",
+    ],
+  },
+  suno: {
+    site: "suno",
+    displayName: "Suno AI",
+    hostPatterns: [/^([a-z0-9-]+\.)?suno\.(com|ai)$/i],
+    loginPathPatterns: [/^\/sign-in/i, /^\/login/i],
+    loginSelectors: ['button[data-testid="sign-in-button"]', 'a[href*="/sign-in"]'],
+    inputSelectors: [
+      'textarea[placeholder*="lyrics"]',
+      'textarea[placeholder*="Describe"]',
+      'textarea[placeholder*="song"]',
+      "textarea",
+      'div[contenteditable="true"]',
+    ],
+    responseSelectors: [
+      'a[href*="/song/"]',
+      "audio[src]",
+      '[data-testid="song-title"]',
+      "main",
+    ],
+  },
+};
+
+const WIDGET_HOST_ID = "omniai-hub-handoff-host";
+
+interface ActiveOverlayState {
+  sessionId: string;
+  targetSite: HandoffTargetSite;
+  returnFormat: HandoffReturnFormat;
+  promptText: string;
+  injected: boolean;
+  statusMessage: string;
+  statusKind: "info" | "warn" | "error" | "ok";
+}
+
+let activeOverlay: ActiveOverlayState | null = null;
+
+function detectCurrentSite(hostname = window.location.hostname): HandoffTargetSite | null {
+  for (const adapter of Object.values(SITE_ADAPTERS)) {
+    if (adapter.hostPatterns.some((re) => re.test(hostname))) {
+      return adapter.site;
+    }
+  }
+  return null;
+}
+
+function queryFirstVisible(selectors: string[]): HTMLElement | null {
+  for (const selector of selectors) {
+    try {
+      const nodes = document.querySelectorAll<HTMLElement>(selector);
+      for (const el of nodes) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          return el;
+        }
+      }
+      if (nodes.length > 0) {
+        return nodes[0];
+      }
+    } catch {
+      // Skip invalid selector cleanly
+    }
+  }
+  return null;
+}
+
+function queryLatestText(selectors: string[]): string {
+  for (const selector of selectors) {
+    try {
+      const nodes = document.querySelectorAll<HTMLElement>(selector);
+      if (nodes.length === 0) {
+        continue;
+      }
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const txt = (nodes[i].innerText || nodes[i].textContent || "").trim();
+        if (txt.length > 0) {
+          return txt;
+        }
+      }
+    } catch {
+      // Ignore malformed selector
+    }
+  }
+  return "";
+}
+
+function isLoginRequired(adapter: SiteAdapter): boolean {
+  const path = window.location.pathname;
+  if (adapter.loginPathPatterns.some((re) => re.test(path))) {
+    return true;
+  }
+  return queryFirstVisible(adapter.loginSelectors) !== null && queryFirstVisible(adapter.inputSelectors) === null;
+}
+
+function extractPromptText(payload: Record<string, unknown>): string {
+  for (const key of ["prompt", "topic", "text", "lyrics", "query", "concept"]) {
+    const val = payload[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  const entries = Object.entries(payload);
+  if (entries.length === 0) {
+    return "";
+  }
+  return JSON.stringify(payload, null, 2);
+}
+
+function insertIntoEditable(target: HTMLElement, text: string): boolean {
+  target.focus();
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
+    const proto =
+      target instanceof HTMLTextAreaElement
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (setter) {
+      setter.call(target, text);
+    } else {
+      target.value = text;
+    }
+    target.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  if (target.isContentEditable) {
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const ok = document.execCommand("insertText", false, text);
+      if (ok) {
+        target.dispatchEvent(
+          new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }),
+        );
+        return true;
+      }
+    }
+    target.textContent = text;
+    target.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    return true;
+  }
+  return false;
+}
+
+function collectPageContext(): PageContextSnapshot {
+  const selected = window.getSelection()?.toString().trim() ?? "";
+  const rawBody = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+  return {
+    title: document.title || window.location.hostname,
+    url: window.location.href,
+    selected_text: selected.slice(0, 12000),
+    page_excerpt: rawBody.slice(0, 2500),
+    detected_site: detectCurrentSite(),
+  };
+}
+
+function captureSiteOutput(
+  site: HandoffTargetSite,
+  returnFormat: HandoffReturnFormat,
+): Record<string, unknown> {
+  const adapter = SITE_ADAPTERS[site];
+  const userSelection = window.getSelection()?.toString().trim() ?? "";
+  const domText = userSelection || queryLatestText(adapter.responseSelectors);
+
+  const result: Record<string, unknown> = {
+    source_site: site,
+    source_url: window.location.href,
+    page_title: document.title,
+    return_format: returnFormat,
+    captured_at: new Date().toISOString(),
+  };
+
+  if (domText) {
+    result.text = domText.slice(0, 32000);
+    result.markdown = domText.slice(0, 32000);
+  }
+
+  if (site === "gamma" || returnFormat === "presentation_url") {
+    const deckLink =
+      document.querySelector<HTMLAnchorElement>('a[href*="/docs/"], a[href*="gamma.app/docs/"]')?.href ||
+      (window.location.href.includes("/docs/") ? window.location.href : "");
+    if (deckLink) {
+      result.presentation_url = deckLink;
+    }
+  }
+
+  if (site === "suno" || returnFormat === "audio_url") {
+    const audioEl = document.querySelector<HTMLAudioElement>("audio[src]");
+    const songLink = document.querySelector<HTMLAnchorElement>('a[href*="/song/"]');
+    const audioUrl = audioEl?.src || songLink?.href || (window.location.href.includes("/song/") ? window.location.href : "");
+    if (audioUrl) {
+      result.audio_url = audioUrl;
+    }
+  }
+
+  return result;
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readClipboardSafely(): Promise<string> {
+  try {
+    const txt = await navigator.clipboard.readText();
+    return txt.trim();
+  } catch {
+    return "";
+  }
+}
+
+function reportStatus(
+  sessionId: string,
+  status: "INJECTED" | "AWAITING_USER_ACTION" | "FAILED",
+  detail: string,
+): void {
+  void chrome.runtime.sendMessage({
+    type: "CONTENT_REPORT_STATUS",
+    sessionId,
+    status,
+    detail,
+  });
+}
+
+function removeOverlay(): void {
+  activeOverlay = null;
+  const host = document.getElementById(WIDGET_HOST_ID);
+  if (host) {
+    host.remove();
+  }
+}
+
+function renderOverlay(): void {
+  if (!activeOverlay) {
+    removeOverlay();
+    return;
+  }
+  const state = activeOverlay;
+  const adapter = SITE_ADAPTERS[state.targetSite];
+
+  let host = document.getElementById(WIDGET_HOST_ID);
+  if (!host) {
+    host = document.createElement("div");
+    host.id = WIDGET_HOST_ID;
+    document.documentElement.appendChild(host);
+  }
+  const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+
+  const statusColors: Record<ActiveOverlayState["statusKind"], string> = {
+    info: "#38bdf8",
+    warn: "#f59e0b",
+    error: "#f87171",
+    ok: "#34d399",
+  };
+
+  shadow.innerHTML = "";
+
+  const style = document.createElement("style");
+  style.textContent = `
+    :host { all: initial; }
+    .omniai-card {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 2147483647;
+      width: 340px;
+      max-width: calc(100vw - 32px);
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      padding: 14px;
+    }
+    .omniai-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .omniai-title {
+      font-weight: 600;
+      font-size: 13px;
+      color: #ffffff;
+    }
+    .omniai-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #cbd5e1;
+    }
+    .omniai-status {
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #1e293b;
+      border-left: 3px solid ${statusColors[state.statusKind]};
+      margin-bottom: 10px;
+      color: #e2e8f0;
+    }
+    .omniai-preview {
+      font-size: 11px;
+      color: #94a3b8;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 6px 8px;
+      max-height: 68px;
+      overflow-y: auto;
+      margin-bottom: 10px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .omniai-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    button {
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .btn-primary {
+      background: #10b981;
+      color: #052e16;
+      flex: 1 1 auto;
+    }
+    .btn-primary:hover { background: #34d399; }
+    .btn-secondary {
+      background: #1e293b;
+      color: #e2e8f0;
+      border-color: #334155;
+    }
+    .btn-secondary:hover { background: #334155; }
+    .btn-danger {
+      background: transparent;
+      color: #fda4af;
+      border-color: #4c0519;
+    }
+    .btn-danger:hover { background: #4c0519; color: #ffffff; }
+  `;
+
+  const card = document.createElement("div");
+  card.className = "omniai-card";
+
+  const head = document.createElement("div");
+  head.className = "omniai-head";
+
+  const title = document.createElement("span");
+  title.className = "omniai-title";
+  title.textContent = `OmniAI Handoff · ${adapter.displayName}`;
+
+  const pill = document.createElement("span");
+  pill.className = "omniai-pill";
+  pill.textContent = `#${state.sessionId.slice(0, 8)}`;
+
+  head.append(title, pill);
+
+  const statusBox = document.createElement("div");
+  statusBox.className = "omniai-status";
+  statusBox.textContent = state.statusMessage;
+
+  card.append(head, statusBox);
+
+  if (state.promptText) {
+    const preview = document.createElement("div");
+    preview.className = "omniai-preview";
+    preview.textContent = state.promptText.slice(0, 260) + (state.promptText.length > 260 ? "…" : "");
+    card.append(preview);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "omniai-actions";
+
+  const captureBtn = document.createElement("button");
+  captureBtn.type = "button";
+  captureBtn.className = "btn-primary";
+  captureBtn.textContent = "Забрать ответ";
+  captureBtn.addEventListener("click", async () => {
+    await executeCapture(false);
+  });
+
+  const clipboardBtn = document.createElement("button");
+  clipboardBtn.type = "button";
+  clipboardBtn.className = "btn-secondary";
+  clipboardBtn.textContent = "В буфер / Из буфера";
+  clipboardBtn.addEventListener("click", async () => {
+    await executeCapture(true);
+  });
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn-danger";
+  cancelBtn.textContent = "Отмена";
+  cancelBtn.addEventListener("click", () => {
+    const sid = state.sessionId;
+    removeOverlay();
+    void chrome.runtime.sendMessage({
+      type: "CONTENT_CANCEL_SESSION",
+      sessionId: sid,
+    });
+  });
+
+  actions.append(captureBtn, clipboardBtn, cancelBtn);
+  card.append(actions);
+  shadow.append(style, card);
+}
+
+async function executeCapture(useClipboardFallback: boolean): Promise<Record<string, unknown>> {
+  if (!activeOverlay) {
+    return {};
+  }
+  const current = activeOverlay;
+  const captured = captureSiteOutput(current.targetSite, current.returnFormat);
+
+  if (useClipboardFallback || !captured.text) {
+    if (captured.text && typeof captured.text === "string") {
+      await copyTextSafely(captured.text);
+    } else {
+      const clipText = await readClipboardSafely();
+      if (clipText) {
+        captured.text = clipText;
+        captured.markdown = clipText;
+      } else if (current.promptText) {
+        const copiedPrompt = await copyTextSafely(current.promptText);
+        if (copiedPrompt) {
+          current.statusKind = "info";
+          current.statusMessage =
+            "Промпт скопирован в буфер (Ctrl+V). После генерации выделите ответ или скопируйте его и нажмите «Забрать ответ».";
+          renderOverlay();
+          return captured;
+        }
+      }
+    }
+  }
+
+  if (!captured.text && !captured.audio_url && !captured.presentation_url) {
+    current.statusKind = "warn";
+    current.statusMessage =
+      "Не найден текст ответа на странице. Выделите нужный фрагмент мышкой или скопируйте ответ в буфер обмена и повторите.";
+    renderOverlay();
+    return captured;
+  }
+
+  current.statusKind = "info";
+  current.statusMessage = "Отправка результата в OmniAI Hub...";
+  renderOverlay();
+
+  try {
+    const res = (await chrome.runtime.sendMessage({
+      type: "CONTENT_SUBMIT_CAPTURE",
+      sessionId: current.sessionId,
+      result: captured,
+      fallbackClipboard: useClipboardFallback,
+    })) as { ok?: boolean; error?: string } | undefined;
+
+    if (res && res.ok) {
+      current.statusKind = "ok";
+      current.statusMessage = "Результат успешно передан в OmniAI Hub!";
+      renderOverlay();
+      setTimeout(() => {
+        if (activeOverlay?.sessionId === current.sessionId) {
+          removeOverlay();
+        }
+      }, 1500);
+    } else {
+      current.statusKind = "error";
+      current.statusMessage = res?.error || "Не удалось отправить результат в OmniAI Hub.";
+      renderOverlay();
+    }
+  } catch (err) {
+    current.statusKind = "error";
+    current.statusMessage = err instanceof Error ? err.message : "Ошибка связи с расширением.";
+    renderOverlay();
+  }
+
+  return captured;
+}
+
+function handleDispatch(dispatch: HandoffDispatchPayload): void {
+  const adapter = SITE_ADAPTERS[dispatch.target_site];
+  const promptText = extractPromptText(dispatch.payload);
+
+  const loginNeeded = isLoginRequired(adapter);
+  let inserted = false;
+
+  if (!loginNeeded && promptText) {
+    const inputEl = queryFirstVisible(adapter.inputSelectors);
+    if (inputEl) {
+      inserted = insertIntoEditable(inputEl, promptText);
+    }
+  }
+
+  if (loginNeeded) {
+    activeOverlay = {
+      sessionId: dispatch.session_id,
+      targetSite: dispatch.target_site,
+      returnFormat: dispatch.return_format,
+      promptText,
+      injected: false,
+      statusKind: "warn",
+      statusMessage: `Требуется вход в ${adapter.displayName}. Авторизуйтесь на странице, затем используйте промпт ниже и нажмите «Забрать ответ».`,
+    };
+    reportStatus(
+      dispatch.session_id,
+      "AWAITING_USER_ACTION",
+      `Login required on ${adapter.displayName}`,
+    );
+  } else if (inserted) {
+    activeOverlay = {
+      sessionId: dispatch.session_id,
+      targetSite: dispatch.target_site,
+      returnFormat: dispatch.return_format,
+      promptText,
+      injected: true,
+      statusKind: "ok",
+      statusMessage:
+        "Промпт вставлен в поле ввода. Отправьте запрос вручную на сайте и нажмите «Забрать ответ».",
+    };
+    reportStatus(dispatch.session_id, "INJECTED", `Prompt injected on ${adapter.displayName}`);
+    reportStatus(
+      dispatch.session_id,
+      "AWAITING_USER_ACTION",
+      "Waiting for user submission and capture confirmation",
+    );
+  } else {
+    void copyTextSafely(promptText);
+    activeOverlay = {
+      sessionId: dispatch.session_id,
+      targetSite: dispatch.target_site,
+      returnFormat: dispatch.return_format,
+      promptText,
+      injected: false,
+      statusKind: "warn",
+      statusMessage:
+        "Поле ввода не найдено (селекторы не совпали). Промпт скопирован в буфер — вставьте через Ctrl+V и нажмите «Забрать ответ».",
+    };
+    reportStatus(
+      dispatch.session_id,
+      "AWAITING_USER_ACTION",
+      "Input selector miss; clipboard fallback active",
+    );
+  }
+
+  renderOverlay();
+}
+
+const winMarker = window as unknown as { __omniaiHubContentLoaded?: boolean };
+if (!winMarker.__omniaiHubContentLoaded) {
+  winMarker.__omniaiHubContentLoaded = true;
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    const cmd = message as TabCommandMessage | undefined;
+    if (!cmd || typeof cmd.type !== "string") {
+      return false;
+    }
+
+    if (cmd.type === "EXTRACT_PAGE_CONTEXT") {
+      sendResponse({ ok: true, context: collectPageContext() });
+      return false;
+    }
+
+    if (cmd.type === "DISPATCH_HANDOFF") {
+      handleDispatch(cmd.dispatch);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (cmd.type === "TRIGGER_CAPTURE") {
+      if (!activeOverlay || activeOverlay.sessionId !== cmd.sessionId) {
+        const site = detectCurrentSite() ?? "claude_free";
+        activeOverlay = {
+          sessionId: cmd.sessionId,
+          targetSite: site,
+          returnFormat: "markdown",
+          promptText: "",
+          injected: true,
+          statusKind: "info",
+          statusMessage: "Захват результата со страницы...",
+        };
+      }
+      void executeCapture(false).then((result) => {
+        sendResponse({ ok: true, result });
+      });
+      return true;
+    }
+
+    if (cmd.type === "CLEAR_OVERLAY") {
+      if (!cmd.sessionId || activeOverlay?.sessionId === cmd.sessionId) {
+        removeOverlay();
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    return false;
+  });
+}

@@ -28,7 +28,7 @@ export type AuthStatus =
   | "needs_token"
   | "auth_error";
 
-export type SettingsTab = "providers" | "proxies";
+export type SettingsTab = "providers" | "proxies" | "extension";
 export type MainView = "chat" | "memory" | "analytics" | "orchestrator";
 export type MemoryTab = "obsidian" | "skills" | "projects" | "mcp";
 

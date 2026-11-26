@@ -253,6 +253,14 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const handoffClientsQuery = useQuery({
+    queryKey: ["handoff-clients"],
+    queryFn: () => apiClient!.listHandoffClients(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+    refetchInterval:
+      settingsOpen && settingsTab === "extension" ? 5000 : false,
+  });
+
   const conversationsQuery = useQuery({
     queryKey: ["conversations"],
     queryFn: () => apiClient!.listConversations(),
@@ -503,6 +511,7 @@ export function App() {
 
   const providers = providersQuery.data ?? [];
   const proxies = proxiesQuery.data ?? [];
+  const handoffClients = handoffClientsQuery.data ?? [];
   const conversations = conversationsQuery.data ?? [];
   const messages = conversationDetailQuery.data?.messages ?? [];
   const projects = projectsQuery.data ?? [];
@@ -674,6 +683,7 @@ export function App() {
         activeTab={settingsTab}
         providers={providers}
         proxies={proxies}
+        handoffClients={handoffClients}
         onTabChange={(tab) => openSettings(tab)}
         onClose={closeSettings}
         onToggleProvider={async (providerId, enabled) => {
@@ -704,6 +714,18 @@ export function App() {
             queryClient.invalidateQueries({ queryKey: ["providers"] }),
           ]);
           return res;
+        }}
+        onStartExtensionPairing={async () => {
+          const res = await apiClient.startExtensionPairing();
+          void queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
+          return res;
+        }}
+        onRevokeHandoffClient={async (clientId) => {
+          await apiClient.revokeHandoffClient(clientId);
+          await queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
+        }}
+        onRefreshHandoffClients={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
         }}
       />
     </div>
