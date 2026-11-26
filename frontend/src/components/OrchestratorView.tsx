@@ -690,7 +690,7 @@ export function OrchestratorView({
       return {
         ...prev,
         tasks: prev.tasks.map((t) =>
-          t.task_id === taskKey ? { ...t, ...patch } : t,
+          t.task_key === taskKey ? { ...t, ...patch } : t,
         ),
       };
     });
@@ -1325,21 +1325,21 @@ export function OrchestratorView({
                   <div className="space-y-3">
                     {draftPlan.tasks.map((taskSpec) => (
                       <div
-                        key={taskSpec.task_id}
+                        key={taskSpec.task_key}
                         className="space-y-2 rounded-xl border border-hub-border bg-hub-surface p-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-mono text-xs font-semibold text-hub-accent">
-                            {taskSpec.task_id}
+                            {taskSpec.task_key}
                           </span>
                           <select
                             value={taskSpec.assigned_provider_id}
                             onChange={(e) =>
-                              updateDraftTask(taskSpec.task_id, {
+                              updateDraftTask(taskSpec.task_key, {
                                 assigned_provider_id: e.target.value,
                               })
                             }
-                            aria-label={`Провайдер для ${taskSpec.task_id}`}
+                            aria-label={`Провайдер для ${taskSpec.task_key}`}
                             className="rounded-md border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-200"
                           >
                             {cliProviderOptions.map((p) => (
@@ -1366,7 +1366,7 @@ export function OrchestratorView({
                               type="text"
                               value={taskSpec.title}
                               onChange={(e) =>
-                                updateDraftTask(taskSpec.task_id, {
+                                updateDraftTask(taskSpec.task_key, {
                                   title: e.target.value,
                                 })
                               }
@@ -1381,7 +1381,7 @@ export function OrchestratorView({
                               type="text"
                               value={taskSpec.depends_on.join(", ")}
                               onChange={(e) =>
-                                updateDraftTask(taskSpec.task_id, {
+                                updateDraftTask(taskSpec.task_key, {
                                   depends_on: splitListInput(e.target.value),
                                 })
                               }
@@ -1400,7 +1400,7 @@ export function OrchestratorView({
                               rows={2}
                               value={taskSpec.allowed_paths.join("\n")}
                               onChange={(e) =>
-                                updateDraftTask(taskSpec.task_id, {
+                                updateDraftTask(taskSpec.task_key, {
                                   allowed_paths: splitListInput(e.target.value),
                                 })
                               }
@@ -1415,7 +1415,7 @@ export function OrchestratorView({
                               rows={2}
                               value={taskSpec.forbidden_paths.join("\n")}
                               onChange={(e) =>
-                                updateDraftTask(taskSpec.task_id, {
+                                updateDraftTask(taskSpec.task_key, {
                                   forbidden_paths: splitListInput(
                                     e.target.value,
                                   ),
@@ -1434,7 +1434,7 @@ export function OrchestratorView({
                             type="text"
                             value={taskSpec.verification_commands.join(", ")}
                             onChange={(e) =>
-                              updateDraftTask(taskSpec.task_id, {
+                              updateDraftTask(taskSpec.task_key, {
                                 verification_commands: splitListInput(
                                   e.target.value,
                                 ),

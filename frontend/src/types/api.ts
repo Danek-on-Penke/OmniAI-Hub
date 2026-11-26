@@ -669,11 +669,12 @@ export type WorktreeStatus =
 export interface ContractFreezeStep {
   step_id: string;
   description: string;
-  target_paths: string[];
+  target_files: string[];
+  commands: string[];
 }
 
 export interface DagTaskSpec {
-  task_id: string;
+  task_key: string;
   title: string;
   description: string;
   depends_on: string[];
@@ -681,6 +682,7 @@ export interface DagTaskSpec {
   assigned_model_id?: string | null;
   allowed_paths: string[];
   forbidden_paths: string[];
+  required_skills: string[];
   verification_commands: string[];
   acceptance_criteria: string[];
   max_attempts: number;
@@ -688,14 +690,16 @@ export interface DagTaskSpec {
 }
 
 export interface DagPlan {
-  plan_id: string;
+  schema_version: "1.0";
+  run_id: string;
   project_id: string;
   goal_summary: string;
-  complexity_score: number;
+  planner_model_id: string;
   base_branch: string;
   contract_freeze_steps: ContractFreezeStep[];
   tasks: DagTaskSpec[];
   post_merge_verification_commands: string[];
+  agents_md_update_policy?: "orchestrator_only_after_merge";
 }
 
 export interface OrchestratorRunCreateRequest {
