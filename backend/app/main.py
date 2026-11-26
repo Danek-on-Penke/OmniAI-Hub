@@ -24,10 +24,11 @@ from app.api.middleware import GatewaySecurityMiddleware
 from app.api.routes_approvals import router as approvals_router
 from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
-from app.api.routes_future import router as future_router
+from app.api.routes_handoff import router as handoff_router
 from app.api.routes_mcp import router as mcp_router
 from app.api.routes_memory import router as memory_router
 from app.api.routes_orchestrator import router as orchestrator_router
+from app.api.routes_pipelines import router as pipelines_router
 from app.api.routes_projects import router as projects_router
 from app.api.routes_providers import router as providers_router
 from app.api.routes_skills import router as skills_router
@@ -45,6 +46,7 @@ from app.core.yaml_loader import (
     load_providers_config,
     load_routing_matrix_config,
 )
+from app.handoff.service import HandoffService
 from app.mcp.client_manager import McpClientManager
 from app.mcp.local_server import create_local_mcp_bundle
 from app.memory.context_builder import ContextBuilder
@@ -56,6 +58,10 @@ from app.orchestrator.cli_runner import CliRunnerService
 from app.orchestrator.dag_planner import DagPlannerService
 from app.orchestrator.engine import OrchestratorEngine
 from app.orchestrator.worktree_manager import WorktreeManager
+from app.pipelines.adapters import PipelineAdapterHub
+from app.pipelines.artifact_store import ArtifactStoreService
+from app.pipelines.registry import PipelineRegistry
+from app.pipelines.runner import PipelineRunnerService
 from app.projects.project_service import ProjectService
 from app.providers.base import ProviderAdapter
 from app.providers.circuit_breaker import CircuitBreakerService
@@ -281,6 +287,53 @@ def create_app(
             ws_emit=ws_hub.broadcast,
         )
 
+        pipeline_registry = PipelineRegistry(
+            repo_root=resolved_settings.repo_root,
+            extra_pipelines_dir=resolved_settings.data_dir / "pipelines",
+        )
+        artifact_store = ArtifactStoreService(
+            db=db,
+            audit=audit,
+            artifacts_dir=resolved_settings.effective_artifacts_dir,
+            protected_paths=guardrails_cfg.protected_paths,
+            obsidian_indexer=obsidian_indexer,
+        )
+        adapter_hub = PipelineAdapterHub(
+            vault=vault,
+            artifacts_dir=resolved_settings.effective_artifacts_dir,
+            obsidian_search=obsidian_search,
+        )
+        pipeline_runner = PipelineRunnerService(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+            registry=pipeline_registry,
+            artifact_store=artifact_store,
+            adapter_hub=adapter_hub,
+            project_service=project_service,
+            ws_emit=ws_hub.broadcast,
+            fx_usd_rub=providers_cfg.defaults.fx_usd_rub,
+        )
+        handoff_service = HandoffService(
+            db=db,
+            vault=vault,
+            redactor=redactor,
+            audit=audit,
+            ws_emit=ws_hub.broadcast,
+            obsidian_indexer=obsidian_indexer,
+            configured_pinned_extension_id=resolved_settings.pinned_extension_id,
+            protected_paths=guardrails_cfg.protected_paths,
+        )
+        await handoff_service.load_allowed_extensions()
+        pipeline_runner.set_handoff_service(handoff_service)
+        handoff_service.set_pipeline_completion_callback(
+            lambda r_id, s_id, res: pipeline_runner.complete_handoff_stage(
+                run_id=r_id,
+                session_id=s_id,
+                result=res,
+            )
+        )
+
         obsidian_boot_task: asyncio.Task[Any] | None = None
         if obsidian_indexer.vault_path is not None:
             await obsidian_indexer.start_watcher()
@@ -317,6 +370,10 @@ def create_app(
             worktree_manager=worktree_manager,
             cli_runner=cli_runner,
             orchestrator_engine=orchestrator_engine,
+            pipeline_registry=pipeline_registry,
+            artifact_store=artifact_store,
+            pipeline_runner=pipeline_runner,
+            handoff_service=handoff_service,
             providers_cfg=providers_cfg,
             routing_matrix_cfg=routing_matrix_cfg,
             guardrails_cfg=guardrails_cfg,
@@ -353,6 +410,8 @@ def create_app(
                 obsidian_boot_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):
                     await obsidian_boot_task
+            await pipeline_runner.shutdown()
+            await handoff_service.shutdown()
             await orchestrator_engine.shutdown()
             await obsidian_indexer.stop_watcher()
             await ws_hub.shutdown()
@@ -396,7 +455,8 @@ def create_app(
     app.include_router(providers_router)
     app.include_router(chat_router)
     app.include_router(orchestrator_router)
-    app.include_router(future_router)
+    app.include_router(pipelines_router)
+    app.include_router(handoff_router)
     app.include_router(ws_router)
     app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))
     return app

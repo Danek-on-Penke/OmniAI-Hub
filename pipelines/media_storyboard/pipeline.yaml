@@ -1,0 +1,52 @@
+schema_version: "1.0"
+pipeline_id: "media_storyboard"
+display_name: "Раскадровка и визуальный сценарий (Storyboard / ComfyUI)"
+description: "Построение режиссёрской раскадровки, промптов для ключевых кадров и SVG-превью сцен."
+category_id: 11
+supports_local_only: true
+output_artifact_type: "markdown"
+
+inputs_schema:
+  type: "object"
+  required: ["concept"]
+  properties:
+    concept:
+      type: "string"
+      title: "Идея видеоролика или сцены"
+      minLength: 3
+    scenes_count:
+      type: "integer"
+      title: "Число сцен"
+      minimum: 3
+      maximum: 10
+      default: 4
+    visual_style:
+      type: "string"
+      title: "Визуальный стиль"
+      enum: ["cinematic-noir", "anime-concept", "isometric-tech", "documentary"]
+      default: "cinematic-noir"
+    aspect_ratio:
+      type: "string"
+      title: "Формат кадра"
+      enum: ["16:9", "9:16", "1:1"]
+      default: "16:9"
+
+stages:
+  - stage_id: "storyboard_script"
+    title: "Генерация сценария сцен и камерных планов"
+    stage_type: "llm_call"
+    primary_target: "gemini/gemini-2.5-pro"
+    fallback_targets: ["mock/mock-reasoning"]
+    save_as_artifact: true
+
+  - stage_id: "keyframe_preview_render"
+    title: "Генерация превью-кадров (ComfyUI / Offline SVG)"
+    stage_type: "local_tool"
+    primary_target: "comfyui_local/flux-dev-workflow"
+    fallback_targets: ["fal_ai/kling-video-v1.6", "mock_pipeline_runner/storyboard-svg"]
+    quality_gate:
+      gate_type: "file_non_empty"
+      min_score: 0.8
+      max_retries: 1
+      on_fail: "warn_and_continue"
+    save_as_artifact: true

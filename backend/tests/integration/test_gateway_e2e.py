@@ -114,10 +114,12 @@ def test_gateway_auth_origin_and_dev_session_lifecycle(tmp_path: Path) -> None:
         ):
             pass
 
-        # 7. Future-stage endpoints return 501 Not Implemented in ErrorResponse format
-        r_future = client.get("/api/v1/pipelines", headers={"Authorization": f"Bearer {token}"})
-        assert r_future.status_code == 501
-        assert r_future.json()["error_code"] == "NOT_IMPLEMENTED"
+        # 7. Stage 5 pipelines endpoint is active and returns declarative pipeline manifests
+        r_pipelines = client.get("/api/v1/pipelines", headers={"Authorization": f"Bearer {token}"})
+        assert r_pipelines.status_code == 200
+        manifests = r_pipelines.json()
+        assert len(manifests) >= 7
+        assert any(m["pipeline_id"] == "slides_deck" for m in manifests)
 
     # Graceful shutdown cleans up dev-session.json
     assert not session_file.exists()

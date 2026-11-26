@@ -1,0 +1,53 @@
+schema_version: "1.0"
+pipeline_id: "deep_research_obsidian"
+display_name: "Deep Research & Study Конспект в Obsidian"
+description: "Декомпозиция вопроса, поиск по Obsidian и локальному контексту, синтез с проверкой цитат."
+category_id: 2
+supports_local_only: true
+output_artifact_type: "markdown"
+
+inputs_schema:
+  type: "object"
+  required: ["research_question"]
+  properties:
+    research_question:
+      type: "string"
+      title: "Исследовательский вопрос"
+      minLength: 4
+    depth:
+      type: "string"
+      title: "Глубина исследования"
+      enum: ["quick", "standard", "deep"]
+      default: "standard"
+    save_to_vault:
+      type: "boolean"
+      title: "Автоматически сохранить конспект в Obsidian Vault"
+      default: false
+    vault_folder:
+      type: "string"
+      title: "Папка в Obsidian Vault"
+      default: "Research/Inbox"
+
+stages:
+  - stage_id: "query_decomposer"
+    title: "Декомпозиция на поисковые подзапросы"
+    stage_type: "llm_call"
+    primary_target: "perplexity/sonar-deep-research"
+    fallback_targets: ["mock/mock-reasoning"]
+
+  - stage_id: "multi_source_search"
+    title: "Сбор фрагментов из Obsidian Vault и контекста"
+    stage_type: "obsidian_rag"
+    parameters:
+      limit: 6
+
+  - stage_id: "structured_synthesizer"
+    title: "Синтез конспекта и Citation Verification Gate"
+    stage_type: "llm_call"
+    primary_target: "mock/mock-reasoning"
+    quality_gate:
+      gate_type: "citation_verify"
+      min_score: 0.85
+      max_retries: 1
+      on_fail: "warn_and_continue"
+    save_as_artifact: true

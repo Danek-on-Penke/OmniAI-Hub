@@ -267,7 +267,7 @@ CREATE TABLE IF NOT EXISTS pipeline_artifacts (
     id               TEXT PRIMARY KEY,
     pipeline_run_id  TEXT REFERENCES pipeline_runs(id) ON DELETE CASCADE,
     project_id       TEXT REFERENCES projects(id) ON DELETE SET NULL,
-    artifact_type    TEXT NOT NULL CHECK (artifact_type IN ('markdown', 'audio', 'image', 'video', '3d_model', 'pdf', 'pptx', 'json', 'stems_bundle')),
+    artifact_type    TEXT NOT NULL CHECK (artifact_type IN ('markdown', 'html', 'audio', 'image', 'video', '3d_model', 'pdf', 'pptx', 'json', 'stems_bundle')),
     mime_type        TEXT NOT NULL,
     file_path        TEXT NOT NULL,
     size_bytes       INTEGER NOT NULL DEFAULT 0,

@@ -1,0 +1,70 @@
+schema_version: "1.0"
+pipeline_id: "slides_deck"
+display_name: "Презентации и слайд-дек (Slidev / Marp / Gamma)"
+description: "Проектирование структуры слайдов, генерация Marp Markdown, интерактивного HTML-дека и PDF-экспорта (или Smart-Handoff в Gamma)."
+category_id: 14
+supports_local_only: true
+output_artifact_type: "html"
+
+inputs_schema:
+  type: "object"
+  required: ["topic"]
+  properties:
+    topic:
+      type: "string"
+      title: "Тема презентации"
+      minLength: 3
+      description: "Опишите тему, ключевые тезисы или вставьте черновой текст"
+    slides_count:
+      type: "integer"
+      title: "Количество слайдов"
+      minimum: 3
+      maximum: 20
+      default: 5
+    audience:
+      type: "string"
+      title: "Целевая аудитория"
+      default: "Инженеры и продакт-менеджеры"
+    theme:
+      type: "string"
+      title: "Визуальная тема"
+      enum: ["dark-cyber", "minimal-light", "corporate-slate"]
+      default: "dark-cyber"
+    use_gamma_handoff:
+      type: "boolean"
+      title: "Отправить структуру в Gamma (Контур D)"
+      default: false
+    include_obsidian_context:
+      type: "boolean"
+      title: "Обогатить фактами из Obsidian Vault"
+      default: true
+
+stages:
+  - stage_id: "outline_architect"
+    title: "Проектирование структуры и тезисов слайдов"
+    stage_type: "llm_call"
+    primary_target: "gemini/gemini-2.5-pro"
+    fallback_targets: ["mock/mock-reasoning", "ollama_local/qwen2.5:7b-instruct"]
+    parameters:
+      max_words_per_slide: 45
+
+  - stage_id: "slides_markdown_build"
+    title: "Сборка Marp/Slidev Markdown"
+    stage_type: "transform"
+    transform:
+      engine: "marp_cli"
+      config:
+        format: "marp_markdown"
+    save_as_artifact: true
+
+  - stage_id: "slides_render"
+    title: "Рендеринг HTML-слайдов и PDF-документа"
+    stage_type: "local_tool"
+    primary_target: "slidev_marp_local/marp-pdf-pptx"
+    fallback_targets: ["gamma_web/gamma-deck-handoff", "mock_pipeline_runner/slides-html-pdf"]
+    quality_gate:
+      gate_type: "pdf_page_count"
+      min_score: 0.9
+      max_retries: 1
+      on_fail: "warn_and_continue"
+    save_as_artifact: true

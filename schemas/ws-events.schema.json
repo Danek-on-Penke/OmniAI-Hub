@@ -393,8 +393,11 @@
                 "enum": ["PENDING", "RUNNING", "AWAITING_HANDOFF", "QUALITY_GATE_FAILED", "COMPLETED", "FAILED", "CANCELLED"]
               },
               "current_stage": { "type": "string" },
+              "stage_title": { "type": "string" },
               "progress_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
-              "artifact_ids": { "type": "array", "items": { "type": "string" } }
+              "artifact_ids": { "type": "array", "items": { "type": "string" } },
+              "detail": { "type": ["string", "null"] },
+              "error_message": { "type": ["string", "null"] }
             }
           }
         }

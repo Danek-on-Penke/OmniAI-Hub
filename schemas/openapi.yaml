@@ -75,15 +75,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [pairing_code, expires_at]
+                required: [pairing_code, expires_at, ttl_seconds]
                 properties:
                   pairing_code: { type: string, minLength: 8, maxLength: 16 }
                   expires_at: { type: string, format: date-time }
+                  ttl_seconds: { type: integer }
 
   /auth/pairing/exchange:
     post:
       tags: [Auth]
-      summary: Однократный обмен pairing_code на закрепление pinned_extension_id
+      summary: Однократный обмен pairing_code на закрепление pinned_extension_id (допускает Origin chrome-extension://<id> с валидным pairing_code)
       security: []
       requestBody:
         required: true
@@ -103,10 +104,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [client_id, handoff_bearer_token, expires_at]
+                required: [client_id, pinned_extension_id, handoff_bearer_token, boot_id, expires_at]
                 properties:
                   client_id: { type: string }
+                  pinned_extension_id: { type: string }
                   handoff_bearer_token: { type: string }
+                  boot_id: { type: string }
                   expires_at: { type: string, format: date-time }
         "403":
           $ref: "#/components/responses/ErrorResponse"
@@ -114,7 +117,7 @@ paths:
   /auth/handoff-token:
     post:
       tags: [Auth]
-      summary: Получение per-boot scoped handoff токена по HMAC-подписи сопряжённого расширения
+      summary: Получение per-boot scoped handoff токена по HMAC-SHA256 подписи сопряжённого расширения
       security: []
       requestBody:
         required: true
@@ -130,7 +133,7 @@ paths:
                 signature_hmac: { type: string }
       responses:
         "200":
-          description: Выдан scoped токен только для /handoff/*
+          description: Выдан scoped токен строго для /handoff/* и /handoff/ws
           content:
             application/json:
               schema:
@@ -140,6 +143,10 @@ paths:
                   handoff_bearer_token: { type: string }
                   boot_id: { type: string }
                   expires_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
 
   /handoff/clients:
     get:
@@ -152,15 +159,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items:
-                  type: object
-                  required: [id, name, pinned_extension_id, is_revoked]
-                  properties:
-                    id: { type: string }
-                    name: { type: string }
-                    pinned_extension_id: { type: string }
-                    is_revoked: { type: boolean }
-                    last_seen_at: { type: string, format: date-time, nullable: true }
+                items: { $ref: "#/components/schemas/HandoffClientInfo" }
 
   /handoff/clients/{client_id}:
     delete:
@@ -174,6 +173,8 @@ paths:
       responses:
         "204":
           description: Доступ отозван
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /projects:
     get:
@@ -833,7 +834,37 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { type: object }
+                items: { $ref: "#/components/schemas/PipelineManifest" }
+
+  /pipelines/runs:
+    get:
+      tags: [Pipelines & Artifacts]
+      summary: Список прогонов мультимодальных пайплайнов
+      parameters:
+        - name: pipeline_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: project_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/PipelineRunStatus" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: История и активные прогоны пайплайнов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PipelineRun" }
 
   /pipelines/{pipeline_id}/run:
     post:
@@ -848,16 +879,17 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [inputs]
-              properties:
-                project_id: { type: string }
-                conversation_id: { type: string }
-                inputs: { type: object }
+            schema: { $ref: "#/components/schemas/PipelineRunCreateRequest" }
       responses:
         "202":
           description: Пайплайн запущен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PipelineRun" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /pipelines/runs/{pipeline_run_id}:
     get:
@@ -871,11 +903,51 @@ paths:
       responses:
         "200":
           description: Состояние прогона пайплайна
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PipelineRun" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /pipelines/runs/{pipeline_run_id}/cancel:
+    post:
+      tags: [Pipelines & Artifacts]
+      summary: Отмена выполняющегося или ожидающего Handoff прогона пайплайна
+      parameters:
+        - name: pipeline_run_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Прогон отменён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PipelineRun" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /artifacts:
     get:
       tags: [Pipelines & Artifacts]
       summary: Список артефактов в Artifact Store
+      parameters:
+        - name: pipeline_run_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: artifact_type
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ArtifactType" }
+        - name: pinned
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
       responses:
         "200":
           description: Артефакты
@@ -906,19 +978,59 @@ paths:
       responses:
         "200":
           description: Обновлено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Artifact" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /artifacts/{artifact_id}/download:
     get:
       tags: [Pipelines & Artifacts]
-      summary: Потоковая отдача бинарного артефакта в UI
+      summary: Потоковая отдача бинарного/текстового артефакта в UI
       parameters:
         - name: artifact_id
           in: path
           required: true
           schema: { type: string }
+        - name: inline
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Файл артефакта
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /artifacts/{artifact_id}/save-to-obsidian:
+    post:
+      tags: [Pipelines & Artifacts]
+      summary: Безопасный экспорт текстового/Markdown артефакта в Obsidian Vault с переиндексацией
+      parameters:
+        - name: artifact_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ArtifactSaveToObsidianRequest" }
+      responses:
+        "200":
+          description: Заметка сохранена в Obsidian Vault
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArtifactSaveToObsidianResponse" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
 
   /memory/obsidian/status:
     get:
@@ -1346,13 +1458,51 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ApprovalRequestItem" }
 
+  /handoff/ws:
+    get:
+      tags: [Browser Handoff]
+      summary: WebSocket канал сопряжённого расширения браузера (scoped handoff_bearer_token)
+      security:
+        - BootBearerAuth: []
+        - HandoffScopedAuth: []
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: Scoped handoff Bearer token
+          schema: { type: string }
+      responses:
+        "101":
+          description: Switching Protocols — активный канал Smart-Handoff
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
   /handoff/sessions:
     get:
       tags: [Browser Handoff]
       summary: Активные Handoff-сессии для расширения или UI
+      security:
+        - BootBearerAuth: []
+        - HandoffScopedAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/HandoffSessionStatus" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
       responses:
         "200":
           description: Список сессий
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/HandoffSession" }
     post:
       tags: [Browser Handoff]
       summary: Создание новой сессии Smart-Handoff для Контура D
@@ -1365,12 +1515,16 @@ paths:
               required: [target_site, payload]
               properties:
                 target_site: { type: string, enum: [claude_free, gamma, alice_ai, suno] }
-                conversation_id: { type: string }
-                pipeline_run_id: { type: string }
+                conversation_id: { type: [string, "null"] }
+                pipeline_run_id: { type: [string, "null"] }
+                target_url: { type: [string, "null"] }
                 payload: { type: object }
       responses:
         "201":
           description: Сессия создана и отправлена расширению
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandoffSession" }
 
   /handoff/sessions/{session_id}/submit:
     post:
@@ -1393,9 +1547,61 @@ paths:
               required: [result]
               properties:
                 result: { type: object }
+                fallback_clipboard: { type: boolean, default: false }
       responses:
         "200":
           description: Результат принят
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandoffSession" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /handoff/sessions/{session_id}/cancel:
+    post:
+      tags: [Browser Handoff]
+      summary: Отмена активной Handoff-сессии из UI или расширения
+      security:
+        - BootBearerAuth: []
+        - HandoffScopedAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Сессия отменена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandoffSession" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /handoff/clip:
+    post:
+      tags: [Browser Handoff]
+      summary: Клиппинг выделенного текста/страницы из расширения в Obsidian Vault, чат или пайплайн
+      security:
+        - BootBearerAuth: []
+        - HandoffScopedAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HandoffClipRequest" }
+      responses:
+        "200":
+          description: Клиппинг обработан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HandoffClipResponse" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
 
   /audit:
     get:
@@ -1974,18 +2180,181 @@ components:
           type: array
           items: { $ref: "#/components/schemas/WorktreeInfo" }
 
+    ArtifactType:
+      type: string
+      enum: [markdown, html, audio, image, video, 3d_model, pdf, pptx, json, stems_bundle]
+
     Artifact:
       type: object
       required: [id, artifact_type, mime_type, file_path, size_bytes, sha256, pinned]
       properties:
         id: { type: string }
-        pipeline_run_id: { type: string, nullable: true }
-        artifact_type: { type: string, enum: [markdown, audio, image, video, 3d_model, pdf, pptx, json, stems_bundle] }
+        pipeline_run_id: { type: [string, "null"] }
+        project_id: { type: [string, "null"] }
+        filename: { type: string }
+        artifact_type: { $ref: "#/components/schemas/ArtifactType" }
         mime_type: { type: string }
         file_path: { type: string }
         size_bytes: { type: integer }
         sha256: { type: string }
         pinned: { type: boolean }
+        metadata: { type: object }
+        expires_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    PipelineRunStatus:
+      type: string
+      enum: [PENDING, RUNNING, AWAITING_HANDOFF, QUALITY_GATE_FAILED, COMPLETED, FAILED, CANCELLED]
+
+    PipelineStageSpec:
+      type: object
+      required: [stage_id, title, stage_type]
+      properties:
+        stage_id: { type: string }
+        title: { type: string }
+        stage_type:
+          type: string
+          enum: [llm_call, obsidian_rag, skill_apply, local_tool, media_api, web_handoff, transform, quality_gate]
+        optional: { type: boolean }
+        primary_target: { type: [string, "null"] }
+        fallback_targets:
+          type: array
+          items: { type: string }
+        skill_name: { type: [string, "null"] }
+        parameters: { type: object }
+        transform: { type: [object, "null"] }
+        quality_gate: { type: [object, "null"] }
+        save_as_artifact: { type: boolean }
+
+    PipelineManifest:
+      type: object
+      required: [schema_version, pipeline_id, display_name, description, category_id, inputs_schema, stages, output_artifact_type]
+      properties:
+        schema_version: { type: string }
+        pipeline_id: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+        category_id: { type: integer, minimum: 1, maximum: 25 }
+        supports_local_only: { type: boolean }
+        aliases:
+          type: array
+          items: { type: string }
+        inputs_schema: { type: object }
+        output_artifact_type: { $ref: "#/components/schemas/ArtifactType" }
+        stages:
+          type: array
+          items: { $ref: "#/components/schemas/PipelineStageSpec" }
+
+    PipelineRunCreateRequest:
+      type: object
+      required: [inputs]
+      properties:
+        project_id: { type: [string, "null"] }
+        conversation_id: { type: [string, "null"] }
+        inputs: { type: object }
+
+    PipelineRun:
+      type: object
+      required: [id, pipeline_id, status, inputs, stage_outputs, total_cost_usd, created_at, updated_at, artifacts]
+      properties:
+        id: { type: string }
+        pipeline_id: { type: string }
+        resolved_pipeline_id: { type: string }
+        project_id: { type: [string, "null"] }
+        conversation_id: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/PipelineRunStatus" }
+        current_stage: { type: [string, "null"] }
+        progress_pct: { type: integer, minimum: 0, maximum: 100 }
+        inputs: { type: object }
+        stage_outputs: { type: object }
+        error_message: { type: [string, "null"] }
+        total_cost_usd: { type: number }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        artifacts:
+          type: array
+          items: { $ref: "#/components/schemas/Artifact" }
+
+    ArtifactSaveToObsidianRequest:
+      type: object
+      properties:
+        rel_path: { type: [string, "null"] }
+        folder: { type: string, default: "Inbox/Artifacts" }
+        title: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+
+    ArtifactSaveToObsidianResponse:
+      type: object
+      required: [artifact_id, rel_path, indexed]
+      properties:
+        artifact_id: { type: string }
+        rel_path: { type: string }
+        indexed: { type: boolean }
+
+    HandoffSessionStatus:
+      type: string
+      enum: [CREATED, DISPATCHED, INJECTED, AWAITING_USER_ACTION, CAPTURED, COMPLETED, EXPIRED, CANCELLED, FAILED]
+
+    HandoffClientInfo:
+      type: object
+      required: [id, name, pinned_extension_id, is_revoked, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        pinned_extension_id: { type: string }
+        is_revoked: { type: boolean }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    HandoffSession:
+      type: object
+      required: [id, target_site, target_url, status, payload, result, fallback_clipboard, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string }
+        client_id: { type: [string, "null"] }
+        conversation_id: { type: [string, "null"] }
+        pipeline_run_id: { type: [string, "null"] }
+        target_site: { type: string, enum: [claude_free, gamma, alice_ai, suno] }
+        target_url: { type: string }
+        status: { $ref: "#/components/schemas/HandoffSessionStatus" }
+        payload: { type: object }
+        result: { type: object }
+        fallback_clipboard: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+
+    HandoffClipRequest:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [save_to_obsidian, send_to_chat, run_pipeline] }
+        title: { type: [string, "null"] }
+        url: { type: [string, "null"] }
+        selected_text: { type: [string, "null"] }
+        page_excerpt: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+        folder: { type: string, default: "Clippings" }
+        pipeline_id: { type: [string, "null"] }
+        cost_preference: { type: string, enum: [eco_first, balanced, quality_first, local_only], default: balanced }
+
+    HandoffClipResponse:
+      type: object
+      required: [action, status, detail]
+      properties:
+        action: { type: string, enum: [save_to_obsidian, send_to_chat, run_pipeline] }
+        status: { type: string }
+        detail: { type: string }
+        obsidian_rel_path: { type: [string, "null"] }
+        conversation_id: { type: [string, "null"] }
+        message_id: { type: [string, "null"] }
+        pipeline_run_id: { type: [string, "null"] }
 
     ProjectAgentsMdResponse:
       type: object

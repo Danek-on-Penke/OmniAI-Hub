@@ -1,0 +1,55 @@
+schema_version: "1.0"
+pipeline_id: "author_style_text"
+display_name: "Текст в авторском стиле (Obsidian RAG + Critic)"
+description: "Извлечение стилевых образцов из Obsidian Vault, генерация черновика и проход Anti-Cliché Critic."
+category_id: 3
+supports_local_only: true
+output_artifact_type: "markdown"
+
+inputs_schema:
+  type: "object"
+  required: ["topic"]
+  properties:
+    topic:
+      type: "string"
+      title: "Тема материала"
+      minLength: 3
+    target_format:
+      type: "string"
+      title: "Целевой формат"
+      enum: ["article", "telegram_post", "essay", "release_notes"]
+      default: "article"
+    target_words:
+      type: "integer"
+      title: "Целевой объём (слов)"
+      minimum: 150
+      maximum: 3000
+      default: 600
+    style_tag:
+      type: "string"
+      title: "Тег стилевых образцов в Obsidian"
+      default: "style_sample"
+
+stages:
+  - stage_id: "style_rag_extract"
+    title: "Поиск стилевых и тематических заметок в Obsidian"
+    stage_type: "obsidian_rag"
+    parameters:
+      tag: "style_sample"
+      limit: 4
+
+  - stage_id: "draft_generate"
+    title: "Генерация авторского черновика"
+    stage_type: "llm_call"
+    primary_target: "openrouter/anthropic/claude-sonnet-4"
+    fallback_targets: ["mock/mock-reasoning", "ollama_local/qwen2.5:7b-instruct"]
+
+  - stage_id: "anti_cliche_critic"
+    title: "Anti-Cliché Critic Quality Gate"
+    stage_type: "quality_gate"
+    quality_gate:
+      gate_type: "llm_critic"
+      min_score: 0.8
+      max_retries: 2
+      on_fail: "retry_stage"
+    save_as_artifact: true

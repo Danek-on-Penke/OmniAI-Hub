@@ -18,6 +18,7 @@ from app.core.yaml_loader import (
     load_providers_config,
     load_routing_matrix_config,
 )
+from app.pipelines.registry import PipelineRegistry
 
 
 def _repo_root() -> Path:
@@ -93,3 +94,37 @@ def test_ws_event_envelope_validates_against_ws_schema() -> None:
         },
     )
     validator.validate(event.model_dump(mode="json"))
+
+    stage_event = WsEventEnvelope(
+        seq=2,
+        direction=WsDirection.SERVER_TO_CLIENT,
+        event_type=WsEventType.PIPELINE_STAGE_UPDATE,
+        payload={
+            "pipeline_run_id": "run-1",
+            "pipeline_id": "slides_deck",
+            "status": "RUNNING",
+            "current_stage": "slides_render",
+            "stage_title": "Рендеринг слайдов",
+            "progress_pct": 66,
+            "artifact_ids": ["art-1"],
+            "detail": "HTML ready",
+        },
+    )
+    validator.validate(stage_event.model_dump(mode="json"))
+
+
+def test_builtin_pipeline_manifests_validate_against_schema() -> None:
+    registry = PipelineRegistry(repo_root=_repo_root())
+    manifests = registry.list_manifests()
+    ids = {m.pipeline_id for m in manifests}
+    assert {
+        "slides_deck",
+        "tts_voiceover",
+        "audio_transcribe_to_md",
+        "media_storyboard",
+        "author_style_text",
+        "music_audio_studio",
+        "deep_research_obsidian",
+    }.issubset(ids)
+    assert registry.resolve_pipeline_id("presentations_builder") == "slides_deck"
+    assert registry.resolve_pipeline_id("voice_clone_tts") == "tts_voiceover"

@@ -154,3 +154,69 @@ async def test_database_sqlite_vec_fallback_warns_without_crashing(
         assert "obsidian_chunks_vec" not in tables
     finally:
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_pipeline_artifacts_table_migrates_for_html_type(tmp_path: Path) -> None:
+    settings = load_settings(argv=["--data-dir", str(tmp_path)], environ={})
+    settings.ensure_directories()
+    schema_sql = settings.repo_root / "schemas" / "database.sql"
+
+    # Simulate legacy Stages 0-4 DB without 'html' in CHECK constraint
+    legacy_conn = sqlite3.connect(str(settings.effective_db_path))
+    try:
+        legacy_conn.executescript(
+            """
+            CREATE TABLE pipeline_runs (
+                id TEXT PRIMARY KEY,
+                pipeline_id TEXT NOT NULL,
+                project_id TEXT,
+                conversation_id TEXT,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                current_stage TEXT,
+                inputs_json TEXT NOT NULL DEFAULT '{}',
+                stage_outputs_json TEXT NOT NULL DEFAULT '{}',
+                error_message TEXT,
+                total_cost_usd REAL NOT NULL DEFAULT 0.0,
+                created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z',
+                updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z',
+                completed_at TEXT
+            );
+            CREATE TABLE pipeline_artifacts (
+                id TEXT PRIMARY KEY,
+                pipeline_run_id TEXT REFERENCES pipeline_runs(id) ON DELETE CASCADE,
+                project_id TEXT,
+                artifact_type TEXT NOT NULL CHECK (artifact_type IN ('markdown', 'audio', 'image', 'video', '3d_model', 'pdf', 'pptx', 'json', 'stems_bundle')),
+                mime_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                sha256 TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                expires_at TEXT,
+                created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00Z'
+            );
+            INSERT INTO pipeline_runs (id, pipeline_id, status) VALUES ('r1', 'slides_deck', 'COMPLETED');
+            INSERT INTO pipeline_artifacts (id, pipeline_run_id, artifact_type, mime_type, file_path, size_bytes, sha256)
+            VALUES ('a1', 'r1', 'markdown', 'text/markdown', '2026-01/r1/slides.md', 10, 'abc');
+            """
+        )
+        legacy_conn.commit()
+    finally:
+        legacy_conn.close()
+
+    db = DatabaseManager(db_path=settings.effective_db_path, schema_sql_path=schema_sql)
+    await db.initialize()
+
+    check_conn = sqlite3.connect(str(settings.effective_db_path))
+    try:
+        check_conn.execute(
+            """
+            INSERT INTO pipeline_artifacts (id, pipeline_run_id, artifact_type, mime_type, file_path, size_bytes, sha256)
+            VALUES ('a2', 'r1', 'html', 'text/html', '2026-01/r1/slides.html', 20, 'def');
+            """
+        )
+        cnt = check_conn.execute("SELECT COUNT(*) FROM pipeline_artifacts;").fetchone()[0]
+        assert cnt == 2
+    finally:
+        check_conn.close()

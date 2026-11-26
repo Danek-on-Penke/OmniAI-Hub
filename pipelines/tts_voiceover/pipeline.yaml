@@ -1,0 +1,65 @@
+schema_version: "1.0"
+pipeline_id: "tts_voiceover"
+display_name: "Озвучка и клонирование голоса (F5-TTS / Fish Audio)"
+description: "Нормализация текста (числа, ударения), семантическое разбиение и синтез аудиофайла WAV с проверкой качества."
+category_id: 15
+supports_local_only: true
+output_artifact_type: "audio"
+
+inputs_schema:
+  type: "object"
+  required: ["text"]
+  properties:
+    text:
+      type: "string"
+      title: "Текст для озвучки"
+      minLength: 3
+      description: "Поддерживаются числа, даты, аббревиатуры и русский/английский текст"
+    language:
+      type: "string"
+      title: "Язык речи"
+      enum: ["ru", "en"]
+      default: "ru"
+    voice_profile:
+      type: "string"
+      title: "Голосовой профиль"
+      enum: ["neutral_studio", "warm_narrator", "energetic_host"]
+      default: "neutral_studio"
+    speed:
+      type: "number"
+      title: "Темп речи"
+      minimum: 0.7
+      maximum: 1.4
+      default: 1.0
+    backend_preference:
+      type: "string"
+      title: "Предпочитаемый движок"
+      enum: ["auto_offline_first", "local_f5_tts", "cloud_fish_audio"]
+      default: "auto_offline_first"
+
+stages:
+  - stage_id: "text_normalizer"
+    title: "Нормализация чисел, дат и ударений"
+    stage_type: "llm_call"
+    primary_target: "ollama_local/qwen2.5:7b-instruct"
+    fallback_targets: ["mock/mock-fast"]
+
+  - stage_id: "semantic_chunking"
+    title: "Семантическое разбиение по фразам"
+    stage_type: "transform"
+    transform:
+      engine: "regex"
+      config:
+        max_chars: 320
+
+  - stage_id: "tts_synthesize"
+    title: "Синтез речи и проверка аудио-целостности"
+    stage_type: "local_tool"
+    primary_target: "f5_tts_local/f5-tts-ru"
+    fallback_targets: ["fish_audio/fish-speech-1.5", "mock_pipeline_runner/wav-synth"]
+    quality_gate:
+      gate_type: "audio_integrity"
+      min_score: 0.85
+      max_retries: 2
+      on_fail: "retry_stage"
+    save_as_artifact: true

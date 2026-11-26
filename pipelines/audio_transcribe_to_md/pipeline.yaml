@@ -1,0 +1,62 @@
+schema_version: "1.0"
+pipeline_id: "audio_transcribe_to_md"
+display_name: "Транскрибация аудио и конспект встречи (GigaAM / Whisper)"
+description: "Распознавание речи из WAV-артефакта или аудиофайла с таймкодами, спикерами и Markdown-саммари."
+category_id: 17
+supports_local_only: true
+output_artifact_type: "markdown"
+
+inputs_schema:
+  type: "object"
+  properties:
+    source_artifact_id:
+      type: "string"
+      title: "ID аудио-артефакта (из Artifact Store)"
+      description: "Оставьте пустым для демо-синтеза тестовой записи или укажите ID .wav артефакта"
+      default: ""
+    audio_path:
+      type: "string"
+      title: "Относительный путь к аудиофайлу"
+      description: "Опционально: путь внутри директории артефактов или активного проекта"
+      default: ""
+    language:
+      type: "string"
+      title: "Язык распознавания"
+      enum: ["auto", "ru", "en"]
+      default: "auto"
+    include_timestamps:
+      type: "boolean"
+      title: "Добавить таймкоды и спикеров"
+      default: true
+    summarize_action_items:
+      type: "boolean"
+      title: "Сформировать Action Items в Markdown"
+      default: true
+
+stages:
+  - stage_id: "audio_ingest_check"
+    title: "Анализ входного аудио и метаданных"
+    stage_type: "transform"
+    transform:
+      engine: "ffmpeg"
+      config:
+        target_sample_rate: 16000
+
+  - stage_id: "asr_transcribe"
+    title: "Распознавание речи (GigaAM / Faster-Whisper)"
+    stage_type: "local_tool"
+    primary_target: "gigaam_whisper_local/gigaam-v2-rnnt"
+    fallback_targets: ["salute_speech/salute-tts-asr", "mock_pipeline_runner/asr-transcribe"]
+    quality_gate:
+      gate_type: "file_non_empty"
+      min_score: 0.8
+      max_retries: 1
+      on_fail: "retry_stage"
+    save_as_artifact: true
+
+  - stage_id: "meeting_summary_md"
+    title: "Структурирование конспекта и Action Items"
+    stage_type: "llm_call"
+    primary_target: "ollama_local/qwen2.5:7b-instruct"
+    fallback_targets: ["mock/mock-fast"]
+    save_as_artifact: true

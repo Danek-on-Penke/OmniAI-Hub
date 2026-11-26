@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from app.core.guardrails import GuardrailsEngine
     from app.core.models import GuardrailsConfig, ProvidersRegistryConfig, RoutingMatrixConfig
     from app.core.security import SecretRedactor, SecretVault
+    from app.handoff.service import HandoffService
     from app.mcp.client_manager import McpClientManager
     from app.mcp.local_server import LocalMcpBundle
     from app.memory.context_builder import ContextBuilder
@@ -26,6 +27,9 @@ if TYPE_CHECKING:
     from app.orchestrator.dag_planner import DagPlannerService
     from app.orchestrator.engine import OrchestratorEngine
     from app.orchestrator.worktree_manager import WorktreeManager
+    from app.pipelines.artifact_store import ArtifactStoreService
+    from app.pipelines.registry import PipelineRegistry
+    from app.pipelines.runner import PipelineRunnerService
     from app.projects.project_service import ProjectService
     from app.providers.circuit_breaker import CircuitBreakerService
     from app.providers.quota_ledger import QuotaLedgerService
@@ -62,6 +66,10 @@ class AppContainer:
     worktree_manager: WorktreeManager
     cli_runner: CliRunnerService
     orchestrator_engine: OrchestratorEngine
+    pipeline_registry: PipelineRegistry
+    artifact_store: ArtifactStoreService
+    pipeline_runner: PipelineRunnerService
+    handoff_service: HandoffService
     providers_cfg: ProvidersRegistryConfig
     routing_matrix_cfg: RoutingMatrixConfig
     guardrails_cfg: GuardrailsConfig

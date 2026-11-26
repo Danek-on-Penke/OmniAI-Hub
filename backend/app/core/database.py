@@ -206,11 +206,75 @@ class DatabaseManager:
 
             effective_sql = ddl_sql if vec_loaded else _VEC0_DDL_PATTERN.sub("", ddl_sql)
             await conn.executescript(effective_sql)
+            await self._migrate_pipeline_artifacts_html_check(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
         finally:
             await conn.close()
+
+    @staticmethod
+    async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:
+        """Safely migrate legacy Stages 0-4 pipeline_artifacts CHECK constraint to include 'html'."""
+        cur = await conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pipeline_artifacts';"
+        )
+        row = await cur.fetchone()
+        await cur.close()
+        if row is None or row[0] is None:
+            return
+        ddl = str(row[0])
+        if "'html'" in ddl:
+            return
+
+        await conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            await conn.execute("BEGIN IMMEDIATE;")
+            await conn.execute("ALTER TABLE pipeline_artifacts RENAME TO _pipeline_artifacts_legacy;")
+            await conn.execute(
+                """
+                CREATE TABLE pipeline_artifacts (
+                    id               TEXT PRIMARY KEY,
+                    pipeline_run_id  TEXT REFERENCES pipeline_runs(id) ON DELETE CASCADE,
+                    project_id       TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                    artifact_type    TEXT NOT NULL CHECK (artifact_type IN ('markdown', 'html', 'audio', 'image', 'video', '3d_model', 'pdf', 'pptx', 'json', 'stems_bundle')),
+                    mime_type        TEXT NOT NULL,
+                    file_path        TEXT NOT NULL,
+                    size_bytes       INTEGER NOT NULL DEFAULT 0,
+                    sha256           TEXT NOT NULL,
+                    pinned           INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+                    metadata_json    TEXT NOT NULL DEFAULT '{}',
+                    expires_at       TEXT,
+                    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO pipeline_artifacts (
+                    id, pipeline_run_id, project_id, artifact_type, mime_type,
+                    file_path, size_bytes, sha256, pinned, metadata_json, expires_at, created_at
+                )
+                SELECT
+                    id, pipeline_run_id, project_id, artifact_type, mime_type,
+                    file_path, size_bytes, sha256, pinned, metadata_json, expires_at, created_at
+                FROM _pipeline_artifacts_legacy;
+                """
+            )
+            await conn.execute("DROP TABLE _pipeline_artifacts_legacy;")
+            await conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_artifacts_run_pinned ON pipeline_artifacts(pipeline_run_id, pinned);"
+            )
+            await conn.commit()
+            logger.info(
+                "Migrated pipeline_artifacts CHECK constraint to support 'html' artifact_type.",
+                extra={"event": "db_migrate_pipeline_artifacts_html"},
+            )
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            await conn.execute("PRAGMA foreign_keys = ON;")
 
     async def open_connection(self) -> aiosqlite.Connection:
         """Open a configured SQLite connection; caller MUST close it cleanly."""

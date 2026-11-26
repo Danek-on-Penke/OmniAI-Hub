@@ -1,0 +1,54 @@
+schema_version: "1.0"
+pipeline_id: "music_audio_studio"
+display_name: "Музыка, вокал и аудио-ассеты (Suno Handoff / Synth)"
+description: "Подготовка Style Prompt и структурированной лирики, синтез WAV-аудио или Smart-Handoff в Suno."
+category_id: 16
+supports_local_only: true
+output_artifact_type: "audio"
+
+inputs_schema:
+  type: "object"
+  required: ["mood_idea"]
+  properties:
+    mood_idea:
+      type: "string"
+      title: "Идея, настроение или тема трека"
+      minLength: 3
+    genre:
+      type: "string"
+      title: "Жанр и аранжировка"
+      enum: ["synthwave", "lofi-ambient", "cinematic-orchestral", "indie-rock"]
+      default: "synthwave"
+    bpm:
+      type: "integer"
+      title: "Темп (BPM)"
+      minimum: 60
+      maximum: 180
+      default: 108
+    instrumental:
+      type: "boolean"
+      title: "Только инструментал (без вокала)"
+      default: false
+    use_suno_handoff:
+      type: "boolean"
+      title: "Отправить задачу в Suno (Контур D)"
+      default: false
+
+stages:
+  - stage_id: "suno_prompt_engineer"
+    title: "Формирование Style Prompt и Lyrics"
+    stage_type: "llm_call"
+    primary_target: "mock/mock-fast"
+    save_as_artifact: true
+
+  - stage_id: "audio_track_generate"
+    title: "Генерация музыкального трека (Suno / Offline WAV Synth)"
+    stage_type: "media_api"
+    primary_target: "suno_web/suno-v4-web"
+    fallback_targets: ["fal_ai/stable-audio-2", "mock_pipeline_runner/music-wav"]
+    quality_gate:
+      gate_type: "audio_integrity"
+      min_score: 0.85
+      max_retries: 1
+      on_fail: "warn_and_continue"
+    save_as_artifact: true

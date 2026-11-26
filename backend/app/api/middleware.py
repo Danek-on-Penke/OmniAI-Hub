@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from typing import Any
 from urllib.parse import parse_qs
@@ -11,6 +12,9 @@ from app.api.deps import AppContainer
 from app.core.models import AuditSeverity, ErrorResponse
 
 ALLOWED_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+_CHROME_EXT_ORIGIN_RE = re.compile(
+    r"^chrome-extension://([a-p]{32}|[a-z0-9][a-z0-9_-]{7,63})$"
+)
 
 BEARER_EXEMPT_HTTP_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -19,6 +23,43 @@ BEARER_EXEMPT_HTTP_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/v1/auth/handoff-token"),
     }
 )
+
+
+def extract_chrome_extension_id(origin: str | None) -> str | None:
+    """Return extension ID if Origin is a syntactically valid chrome-extension://<id>."""
+    if not origin:
+        return None
+    match = _CHROME_EXT_ORIGIN_RE.match(origin.strip())
+    return match.group(1) if match else None
+
+
+def _is_handoff_scoped_path(path: str) -> bool:
+    return path == "/api/v1/handoff/ws" or path.startswith("/api/v1/handoff/")
+
+
+def _is_origin_allowed(
+    *,
+    origin: str,
+    scope_type: str,
+    method: str,
+    path: str,
+    container: AppContainer,
+) -> bool:
+    if origin in container.settings.allowed_origins:
+        return True
+    ext_id = extract_chrome_extension_id(origin)
+    if ext_id is None:
+        return False
+    # Pre-pairing health probe & pairing exchange (protected by 60s 1-time pairing_code)
+    if scope_type == "http" and method in {"GET", "POST", "OPTIONS"} and path in {
+        "/api/v1/health",
+        "/api/v1/auth/pairing/exchange",
+    }:
+        return True
+    # Paired extension routes: /auth/handoff-token, /handoff/*, /handoff/ws
+    if path == "/api/v1/auth/handoff-token" or _is_handoff_scoped_path(path):
+        return container.handoff_service.is_extension_allowed(ext_id)
+    return False
 
 
 def _get_header(headers: list[tuple[bytes, bytes]], name: str) -> str | None:
@@ -117,9 +158,15 @@ class GatewaySecurityMiddleware:
                     await _reject_ws(send, scope, 403, 4403, "Forbidden Host")
                 return
 
-        # 2. Strict Origin Policy (when Origin header is present, e.g. browser / WebView2)
+        # 2. Strict Origin Policy (when Origin header is present, e.g. browser / WebView2 / MV3 ext)
         origin = _get_header(headers, "origin")
-        if origin is not None and origin not in container.settings.allowed_origins:
+        if origin is not None and not _is_origin_allowed(
+            origin=origin,
+            scope_type=scope_type,
+            method=method,
+            path=path,
+            container=container,
+        ):
             await container.audit.log_event(
                 event_type="ORIGIN_BLOCKED",
                 actor="gateway_middleware",
@@ -147,7 +194,7 @@ class GatewaySecurityMiddleware:
             await send({"type": "http.response.body", "body": b""})
             return
 
-        # 3. Per-Boot Bearer Auth Check (except documented exempt routes)
+        # 3. Per-Boot Bearer Auth Check + Scoped Handoff Token Enforcement
         is_exempt = scope_type == "http" and (method, path) in BEARER_EXEMPT_HTTP_ROUTES
         if not is_exempt:
             auth_header = _get_header(headers, "authorization")
@@ -162,23 +209,75 @@ class GatewaySecurityMiddleware:
                     presented_token = token_vals[0]
 
             expected_token = container.settings.boot_session_token
-            if not presented_token or not secrets.compare_digest(presented_token, expected_token):
-                await container.audit.log_event(
-                    event_type="AUTH_FAILURE",
-                    actor="gateway_middleware",
-                    severity=AuditSeverity.SECURITY_BLOCK,
-                    payload={"path": path, "method": method, "has_token": bool(presented_token)},
+            is_admin = bool(
+                presented_token and secrets.compare_digest(presented_token, expected_token)
+            )
+            if not is_admin:
+                handoff_rec = (
+                    container.handoff_service.validate_handoff_token(presented_token)
+                    if presented_token
+                    else None
                 )
-                if scope_type == "http":
-                    await _send_http_error(
-                        send,
-                        401,
-                        "UNAUTHORIZED",
-                        "Missing or invalid per-boot Bearer token.",
-                    )
+                if handoff_rec is not None:
+                    if not _is_handoff_scoped_path(path):
+                        await container.audit.log_event(
+                            event_type="AUTH_FAILURE",
+                            actor="gateway_middleware",
+                            severity=AuditSeverity.SECURITY_BLOCK,
+                            target_type="handoff_client",
+                            target_id=handoff_rec.client_id,
+                            payload={"reason": "handoff_scope_forbidden", "path": path, "method": method},
+                        )
+                        if scope_type == "http":
+                            await _send_http_error(
+                                send,
+                                403,
+                                "HANDOFF_SCOPE_FORBIDDEN",
+                                "Scoped handoff token is restricted to /api/v1/handoff/* endpoints.",
+                            )
+                        else:
+                            await _reject_ws(send, scope, 403, 4403, "Handoff scope forbidden")
+                        return
+
+                    ext_id = extract_chrome_extension_id(origin)
+                    if ext_id is not None and ext_id != handoff_rec.pinned_extension_id:
+                        await container.audit.log_event(
+                            event_type="ORIGIN_BLOCKED",
+                            actor="gateway_middleware",
+                            severity=AuditSeverity.SECURITY_BLOCK,
+                            target_type="handoff_client",
+                            target_id=handoff_rec.client_id,
+                            payload={"reason": "pinned_extension_mismatch", "origin_ext_id": ext_id},
+                        )
+                        if scope_type == "http":
+                            await _send_http_error(
+                                send,
+                                403,
+                                "ORIGIN_BLOCKED",
+                                "Extension Origin does not match token pinned_extension_id.",
+                            )
+                        else:
+                            await _reject_ws(send, scope, 403, 4403, "Origin mismatch")
+                        return
+
+                    scope["omniai_handoff_client"] = handoff_rec
                 else:
-                    await _reject_ws(send, scope, 401, 4401, "Unauthorized")
-                return
+                    await container.audit.log_event(
+                        event_type="AUTH_FAILURE",
+                        actor="gateway_middleware",
+                        severity=AuditSeverity.SECURITY_BLOCK,
+                        payload={"path": path, "method": method, "has_token": bool(presented_token)},
+                    )
+                    if scope_type == "http":
+                        await _send_http_error(
+                            send,
+                            401,
+                            "UNAUTHORIZED",
+                            "Missing or invalid per-boot Bearer token.",
+                        )
+                    else:
+                        await _reject_ws(send, scope, 401, 4401, "Unauthorized")
+                    return
 
         # Inject CORS allow-origin header onto valid HTTP responses when Origin is allowed.
         if scope_type == "http" and origin is not None:

@@ -28,7 +28,7 @@
     },
     "output_artifact_type": {
       "type": "string",
-      "enum": ["markdown", "audio", "image", "video", "3d_model", "pdf", "pptx", "json", "stems_bundle"]
+      "enum": ["markdown", "html", "audio", "image", "video", "3d_model", "pdf", "pptx", "json", "stems_bundle"]
     },
     "stages": {
       "type": "array",

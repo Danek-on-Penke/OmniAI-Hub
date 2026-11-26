@@ -210,6 +210,72 @@ class WorktreeStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class ArtifactType(StrEnum):
+    MARKDOWN = "markdown"
+    HTML = "html"
+    AUDIO = "audio"
+    IMAGE = "image"
+    VIDEO = "video"
+    MODEL_3D = "3d_model"
+    PDF = "pdf"
+    PPTX = "pptx"
+    JSON = "json"
+    STEMS_BUNDLE = "stems_bundle"
+
+
+class PipelineRunStatus(StrEnum):
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    AWAITING_HANDOFF = "AWAITING_HANDOFF"
+    QUALITY_GATE_FAILED = "QUALITY_GATE_FAILED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class PipelineStageType(StrEnum):
+    LLM_CALL = "llm_call"
+    OBSIDIAN_RAG = "obsidian_rag"
+    SKILL_APPLY = "skill_apply"
+    LOCAL_TOOL = "local_tool"
+    MEDIA_API = "media_api"
+    WEB_HANDOFF = "web_handoff"
+    TRANSFORM = "transform"
+    QUALITY_GATE = "quality_gate"
+
+
+class HandoffSessionStatus(StrEnum):
+    CREATED = "CREATED"
+    DISPATCHED = "DISPATCHED"
+    INJECTED = "INJECTED"
+    AWAITING_USER_ACTION = "AWAITING_USER_ACTION"
+    CAPTURED = "CAPTURED"
+    COMPLETED = "COMPLETED"
+    EXPIRED = "EXPIRED"
+    CANCELLED = "CANCELLED"
+    FAILED = "FAILED"
+
+
+class HandoffTargetSite(StrEnum):
+    CLAUDE_FREE = "claude_free"
+    GAMMA = "gamma"
+    ALICE_AI = "alice_ai"
+    SUNO = "suno"
+
+
+class HandoffReturnFormat(StrEnum):
+    MARKDOWN = "markdown"
+    AUDIO_URL = "audio_url"
+    PRESENTATION_URL = "presentation_url"
+    FILE_DOWNLOAD = "file_download"
+
+
+class HandoffClipAction(StrEnum):
+    SAVE_TO_OBSIDIAN = "save_to_obsidian"
+    SEND_TO_CHAT = "send_to_chat"
+    RUN_PIPELINE = "run_pipeline"
+
+
 # ---------------------------------------------------------------------------
 # YAML Config Models (providers.schema.json, routing-matrix.schema.json, guardrails.schema.json)
 # ---------------------------------------------------------------------------
@@ -1121,3 +1187,216 @@ class OrchestratorRun(BaseModel):
     completed_at: str | None = None
     tasks: list[DagTaskStatusItem] = Field(default_factory=list)
     worktrees: list[WorktreeInfo] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Stage 5 Contracts: Multimodal Pipelines, Artifact Store & Browser Handoff
+# ---------------------------------------------------------------------------
+
+
+class PipelineStageTransform(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engine: Literal["regex", "json_extract", "ffmpeg", "marp_cli", "slidev_cli", "demucs", "none"]
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class PipelineQualityGate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    gate_type: Literal[
+        "llm_critic",
+        "schema_check",
+        "audio_integrity",
+        "pdf_page_count",
+        "citation_verify",
+        "file_non_empty",
+    ]
+    min_score: float = Field(default=0.8, ge=0.0, le=1.0)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    on_fail: Literal["retry_stage", "fallback_target", "abort_pipeline", "warn_and_continue"] = (
+        "retry_stage"
+    )
+
+
+class PipelineStageSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stage_id: str = Field(pattern=r"^[a-z0-9_\-]+$")
+    title: str
+    stage_type: PipelineStageType
+    optional: bool = False
+    primary_target: str | None = None
+    fallback_targets: list[str] = Field(default_factory=list)
+    skill_name: str | None = None
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    transform: PipelineStageTransform | None = None
+    quality_gate: PipelineQualityGate | None = None
+    save_as_artifact: bool = False
+
+
+class PipelineManifest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.0", pattern=r"^1\.0$")
+    pipeline_id: str = Field(pattern=r"^[a-z0-9_\-]+$")
+    display_name: str
+    description: str
+    category_id: int = Field(ge=1, le=25)
+    supports_local_only: bool = False
+    aliases: list[str] = Field(default_factory=list)
+    inputs_schema: dict[str, Any] = Field(default_factory=dict)
+    output_artifact_type: ArtifactType
+    stages: list[PipelineStageSpec] = Field(min_length=1)
+
+
+class PipelineRunCreateRequest(BaseModel):
+    project_id: str | None = None
+    conversation_id: str | None = None
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class ArtifactItem(BaseModel):
+    id: str
+    pipeline_run_id: str | None = None
+    project_id: str | None = None
+    filename: str = ""
+    artifact_type: ArtifactType
+    mime_type: str
+    file_path: str
+    size_bytes: int = 0
+    sha256: str
+    pinned: bool = False
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    expires_at: str | None = None
+    created_at: str = ""
+
+
+class ArtifactPinRequest(BaseModel):
+    pinned: bool
+
+
+class ArtifactSaveToObsidianRequest(BaseModel):
+    rel_path: str | None = None
+    folder: str = "Inbox/Artifacts"
+    title: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class ArtifactSaveToObsidianResponse(BaseModel):
+    artifact_id: str
+    rel_path: str
+    indexed: bool
+
+
+class PipelineRunItem(BaseModel):
+    id: str
+    pipeline_id: str
+    resolved_pipeline_id: str = ""
+    project_id: str | None = None
+    conversation_id: str | None = None
+    status: PipelineRunStatus
+    current_stage: str | None = None
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    stage_outputs: dict[str, Any] = Field(default_factory=dict)
+    error_message: str | None = None
+    total_cost_usd: float = 0.0
+    created_at: str = ""
+    updated_at: str = ""
+    completed_at: str | None = None
+    artifacts: list[ArtifactItem] = Field(default_factory=list)
+
+
+class PairingStartResponse(BaseModel):
+    pairing_code: str = Field(min_length=8, max_length=16)
+    expires_at: str
+    ttl_seconds: int = 60
+
+
+class PairingExchangeRequest(BaseModel):
+    pairing_code: str = Field(min_length=4, max_length=32)
+    client_name: str = Field(min_length=1, max_length=120)
+    client_secret: str = Field(min_length=32)
+
+
+class PairingExchangeResponse(BaseModel):
+    client_id: str
+    pinned_extension_id: str
+    handoff_bearer_token: str
+    boot_id: str
+    expires_at: str
+
+
+class HandoffTokenRequest(BaseModel):
+    client_id: str = Field(min_length=1)
+    timestamp: int
+    nonce: str = Field(min_length=8, max_length=128)
+    signature_hmac: str = Field(min_length=32)
+
+
+class HandoffTokenResponse(BaseModel):
+    handoff_bearer_token: str
+    boot_id: str
+    expires_at: str
+
+
+class HandoffClientInfo(BaseModel):
+    id: str
+    name: str
+    pinned_extension_id: str
+    is_revoked: bool
+    last_seen_at: str | None = None
+    created_at: str = ""
+
+
+class HandoffSessionCreateRequest(BaseModel):
+    target_site: HandoffTargetSite
+    conversation_id: str | None = None
+    pipeline_run_id: str | None = None
+    target_url: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class HandoffSessionSubmitRequest(BaseModel):
+    result: dict[str, Any] = Field(default_factory=dict)
+    fallback_clipboard: bool = False
+
+
+class HandoffSessionItem(BaseModel):
+    id: str
+    client_id: str | None = None
+    conversation_id: str | None = None
+    pipeline_run_id: str | None = None
+    target_site: HandoffTargetSite
+    target_url: str
+    status: HandoffSessionStatus
+    payload: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    fallback_clipboard: bool = False
+    expires_at: str
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+
+
+class HandoffClipRequest(BaseModel):
+    action: HandoffClipAction
+    title: str | None = None
+    url: str | None = None
+    selected_text: str | None = None
+    page_excerpt: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    folder: str = "Clippings"
+    pipeline_id: str | None = None
+    cost_preference: CostPreference = CostPreference.BALANCED
+
+
+class HandoffClipResponse(BaseModel):
+    action: HandoffClipAction
+    status: str
+    detail: str
+    obsidian_rel_path: str | None = None
+    conversation_id: str | None = None
+    message_id: str | None = None
+    pipeline_run_id: str | None = None
