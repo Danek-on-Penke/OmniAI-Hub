@@ -104,11 +104,12 @@
 | `backend/app/router/` | Triage Engine, Rule Engine, Routing Receipt | Воркер маршрутизации |
 | `backend/app/memory/` | Obsidian `watchdog`, RRF (`sqlite-vec` + `FTS5`), MCP Client/Server, Skills loader | Воркер памяти и MCP |
 | `backend/app/orchestrator/` | DAG Planner, `git worktree` manager, ConPTY Runner, Verification Gate | Воркер оркестратора |
-| `backend/app/pipelines/` | Универсальный раннер пайплайнов, 5 эталонных пайплайнов, Artifact Store | Воркеры пайплайнов |
+| `backend/app/pipelines/` | Универсальный раннер пайплайнов, 7 шаблонов пайплайнов (и алиасы), `ArtifactStoreService`, офлайн `MockPipelineRunner` | Воркеры пайплайнов |
+| `backend/app/handoff/` | Smart-Handoff брокер Контура D (`pairing_code`, HMAC-SHA256 аутентификация, `HandoffScopedAuth`, клиппинг в Obsidian/Чат/Пайплайн) | Интеграционный воркер / воркер Контура D |
 | `backend/app/api/` | FastAPI роуты и WebSocket hub строго по `openapi.yaml` и `ws-events.schema.json` | Интеграционный воркер после заморозки контрактов |
-| `frontend/` | SPA-интерфейс (6 экранов, WebSocket store, React Flow, Monaco) | Frontend-воркеры с непересекающимися `pages/` или `features/` |
-| `desktop/` | Tauri v2 оболочка, трей, `Alt+Space`, IPC-передача per-boot токена | Desktop-воркер |
-| `extension/` | Manifest V3 расширение Chrome/Yandex для контура D | Extension-воркер |
+| `frontend/` | SPA-интерфейс (5 основных экранов: Чат, Память, Оркестратор, Пайплайны, Аналитика + SettingsModal с Pairing UI) | Frontend-воркеры с непересекающимися `pages/` или `features/` |
+| `desktop/` | Tauri v2 оболочка, трей, `Alt+Space` *(отложено: требует установки Rust/Cargo)* | Desktop-воркер |
+| `extension/` | Manifest V3 расширение Chrome/Yandex для контура D (`dist/` собирается через esbuild) | Extension-воркер |
 | `schemas/`, `configs/`, `AGENTS.md`, `pyproject.toml`, `package.json` | **Shared Contract & Root Files** | **ТОЛЬКО Оркестратор / Фаза планирования до старта worktree.** Воркерам запрещено менять эти файлы! |
 | `.hub/reports/` | Отчёты воркеров `task-<id>.md` | Каждый воркер пишет строго в свой `.hub/reports/task-<task_id>.md` |
 
@@ -136,18 +137,17 @@
 
 ---
 
-## 7. Целевые команды проверок и сборки (для этапов реализации 1–5)
+## 7. Команды проверок и сборки (Этапы 0–5, `v0.5.0`)
 
-> Внимание: на текущем этапе **Architecture-Only** исполняемый код ещё не создан; ниже зафиксированы эталонные команды, которые должны быть настроены и выполняться на этапе реализации.
+> Статус: **Этапы 0–5 реализованы и верифицированы** (FastAPI шлюз, Obsidian RAG + MCP, Аналитика и Аудит, Мультиагентный Оркестратор, Мультимодальные пайплайны + 7 шаблонов, MV3-расширение и SPA-интерфейс). Сборка нативной обёртки `desktop/` (Tauri v2 / Rust) остаётся отложенной на окружениях без установленного тулчейна Rust/Cargo.
 
 - **Backend (Python):**
-  - Линтинг и типы: `ruff check backend/` и `mypy backend/app`
-  - Тесты: `pytest backend/tests -q`
-- **Frontend (TypeScript/React):**
-  - Типы и линтинг: `npm --prefix frontend run typecheck && npm --prefix frontend run lint`
-  - Тесты и сборка: `npm --prefix frontend test && npm --prefix frontend run build`
-- **Desktop (Tauri v2 / Rust):**
-  - Проверка и тесты: `cargo check --manifest-path desktop/src-tauri/Cargo.toml` и `cargo test --manifest-path desktop/src-tauri/Cargo.toml`
+  - Линтинг и типы: `backend\.venv\Scripts\ruff.exe check backend/` и `backend\.venv\Scripts\mypy.exe backend/app --config-file backend/pyproject.toml`
+  - Тесты: `backend\.venv\Scripts\pytest.exe backend/tests -c backend/pyproject.toml -q`
 - **Browser Extension (MV3):**
-  - Сборка и типы: `npm --prefix extension run typecheck && npm --prefix extension run build`
+  - Типы и сборка (`extension/dist/`): `npm.cmd --prefix extension run typecheck` и `npm.cmd --prefix extension run build`
+- **Frontend (TypeScript/React):**
+  - Типы, линтинг и сборка: `npm.cmd --prefix frontend run typecheck`, `npm.cmd --prefix frontend run lint`, `npm.cmd --prefix frontend run build`
+- **Desktop (Tauri v2 / Rust — при наличии Cargo):**
+  - Проверка и тесты: `cargo check --manifest-path desktop/src-tauri/Cargo.toml` и `cargo test --manifest-path desktop/src-tauri/Cargo.toml`
 - **Сверка с дорожной картой:** порядок внедрения и критерии приёмки зафиксированы в [10_IMPLEMENTATION_ROADMAP.md](docs/architecture/10_IMPLEMENTATION_ROADMAP.md).

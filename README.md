@@ -2,8 +2,15 @@
 
 **OmniAI Hub** — локальный десктопный агрегатор, маршрутизатор и мультиагентный оркестратор ИИ-инструментов для личного использования под **Windows 11** (разработка ПО, исследования и учёба, работа с текстом, мультимедиа, автоматизация и локальный LLMOps).
 
-> **Статус репозитория:** `Этапы 0–1 (MVP) реализованы`.
-> Реализован фундамент (конфигурация, SQLite WAL + `sqlite-vec` + `FTS5`, `SecretVault`/`SecretRedactor`/`SafePathResolver`), локальный FastAPI/WebSocket шлюз (`127.0.0.1:18470`), per-provider изоляция прокси + Geo-Drift Protection, Контур A (`direct_api`) + Контур B (`local_runtime` / Ollama) + встроенный `mock` провайдер, учёт в `usage_ledger` / Circuit Breaker и тёмный React-интерфейс. Этапы 2–5 (Obsidian RAG, MCP, Оркестратор кода, Browser Handoff, Tauri оболочка, Пайплайны) запланированы далее согласно [Дорожной карте реализации](docs/architecture/10_IMPLEMENTATION_ROADMAP.md).
+> **Статус репозитория:** `Этапы 0–5 реализованы (v0.5.0)`.
+> Полностью реализованы и верифицированы:
+> - **Этапы 0–1 (MVP):** конфигурация, SQLite WAL + `sqlite-vec` + `FTS5`, `SecretVault` (`keyring`) / `SecretRedactor` / `SafePathResolver`, локальный FastAPI/WebSocket шлюз (`127.0.0.1:18470`), per-provider изоляция прокси + Geo-Drift Protection, Контур A (`direct_api`) + Контур B (`local_runtime` / Ollama) + встроенный офлайн `mock` провайдер, `usage_ledger`, Circuit Breaker и тёмный React-интерфейс.
+> - **Этап 2:** двухуровневый Triage Engine (6 блоков / 25 категорий) + Rule Engine + Routing Receipt с эскалацией, локальный Obsidian RAG (`watchdog` + `sqlite-vec` + `FTS5` + RRF), прогрессивные скиллы `.agents/skills/**/SKILL.md` и двусторонний MCP (Client + Local MCP Server с HITL).
+> - **Этап 3:** экран «Аналитика и Аудит», контроль квот и неизменяемая хэш-цепочка аудита (`/api/v1/audit/verify-chain`). *(Десктопная оболочка `desktop/` на Tauri v2 отложена до установки Rust/Cargo на рабочей машине; основной интерфейс работает как локальное веб-приложение + браузерное расширение).*
+> - **Этап 4:** мультиагентный Оркестратор кода (DAG-планировщик, Contract Freeze, HITL-подтверждение плана и мёржа, изоляция через `git worktree`, Windows ConPTY `pywinpty` с UTF-8 / `chcp 65001`, Verification Gate и самоисправление).
+> - **Этап 5:** движок мультимодальных пайплайнов (`backend/app/pipelines/`), `ArtifactStoreService`, 7 декларативных шаблонов в `pipelines/`, 100% офлайн-детерминированный `MockPipelineRunner` (плюс адаптерные интерфейсы для `Slidev/Marp`, `GigaAM/Faster-Whisper`, `F5-TTS/XTTS`, `ComfyUI`, `ElevenLabs/Suno`), браузерное расширение Manifest V3 (`extension/`) с Smart-Handoff брокером (`backend/app/handoff/`) и экран **«Пайплайны и Артефакты»**.
+>
+> Подробные критерии этапов описаны в [Дорожной карте реализации](docs/architecture/10_IMPLEMENTATION_ROADMAP.md).
 
 ---
 
@@ -28,7 +35,7 @@
 | :--- | :--- | :--- |
 | **Desktop Shell** | Tauri v2 (Rust + WebView2) | Лёгкое десктопное окно, системный трей, глобальный хоткей `Alt+Space`, запуск локального backend sidecar |
 | **Frontend UI** | React + TypeScript + Vite + Tailwind CSS + React Flow + Monaco | Единый чат, DAG-визуализатор, живые PTY-консоли, Diff-ревью, студия пайплайнов |
-| **Backend Core** | Python 3.12+ (FastAPI + asyncio + uvicorn) | Локальный HTTP/WebSocket-шлюз (`127.0.0.1:18470` по умолчанию), оркестратор, пайплайны, MCP |
+| **Backend Core** | Python 3.12+ (FastAPI + asyncio + uvicorn) | Локальный HTTP/WebSocket-шлюз (`127.0.0.1:18470` по умолчанию), оркестратор, пайплайны, Smart-Handoff, MCP |
 | **Storage & Search** | SQLite (WAL) + `sqlite-vec` (`vec0`) + `FTS5` (BM25 + RRF) | Состояние системы, биллинг, аудит и гибридный RAG-поиск по Obsidian |
 | **LLM & HTTP Gateway** | LiteLLM SDK + `httpx` (SOCKS5/HTTP proxy transport) | Унифицированный шлюз к API с per-provider изоляцией прокси |
 | **Secrets** | Windows Credential Manager (`keyring`) | Хранение API-ключей, proxy credentials, OAuth/handoff-секретов вне файлов конфига |
@@ -48,7 +55,7 @@
 - [02_ROUTING_AND_QUOTA_ENGINE.md](docs/architecture/02_ROUTING_AND_QUOTA_ENGINE.md) — Triage Engine, Rule Engine, Routing Receipt, квоты, биллинг, Circuit Breaker и Fallback.
 - [03_MEMORY_OBSIDIAN_MCP_SKILLS.md](docs/architecture/03_MEMORY_OBSIDIAN_MCP_SKILLS.md) — Двухуровневая память, Obsidian RAG, двусторонний MCP и Progressive Disclosure для `SKILL.md`.
 - [04_CODE_ORCHESTRATOR_SPEC.md](docs/architecture/04_CODE_ORCHESTRATOR_SPEC.md) — 4-фазный цикл оркестрации, DAG-планировщик, `git worktree`, ConPTY Runner (Windows 11) и Verification Gate.
-- [05_MULTIMODAL_PIPELINES.md](docs/architecture/05_MULTIMODAL_PIPELINES.md) — Универсальный движок пайплайнов и 5 эталонных мультимодальных пайплайнов.
+- [05_MULTIMODAL_PIPELINES.md](docs/architecture/05_MULTIMODAL_PIPELINES.md) — Универсальный движок пайплайнов и мультимодальные шаблоны (`pipelines/*/pipeline.yaml`).
 - [06_NETWORK_PROXY_SECURITY.md](docs/architecture/06_NETWORK_PROXY_SECURITY.md) — Per-provider прокси, Geo-Drift Protection, `keyring`, Secret Redaction, Guardrails, Path Traversal на Windows и Audit Log.
 - [07_BROWSER_HANDOFF_PROTOCOL.md](docs/architecture/07_BROWSER_HANDOFF_PROTOCOL.md) — Протокол первичного сопряжения и обмена `Backend <-> MV3 Extension`.
 - [08_UI_UX_ARCHITECTURE.md](docs/architecture/08_UI_UX_ARCHITECTURE.md) — 6 экранов интерфейса, WebSocket-UX, state management и Tauri v2 интеграция.
@@ -79,11 +86,11 @@
 /
 ├── README.md
 ├── AGENTS.md
-├── backend/                     # Python 3.12+ (FastAPI, Router, Orchestrator, Memory, Pipelines)
-├── frontend/                    # React + TypeScript + Vite + Tailwind + React Flow + Monaco
-├── desktop/                     # Tauri v2 (Rust shell, tray, Alt+Space global hotkey, sidecar)
+├── backend/                     # Python 3.12+ (FastAPI, Router, Memory, Orchestrator, Pipelines, Handoff)
+├── frontend/                    # React + TypeScript + Vite + Tailwind (Чат, Память, Оркестратор, Пайплайны, Аналитика)
+├── desktop/                     # Tauri v2 (отложено: требует установки Rust / Cargo)
 ├── extension/                   # Chrome / Yandex Browser Extension (Manifest V3 для контура D)
-├── pipelines/                   # Декларативные плагины-пайплайны и их шаблоны
+├── pipelines/                   # 7 декларативных YAML-пайплайнов (и алиасы)
 ├── configs/                     # Эталонные конфигурации провайдеров, маршрутизации и guardrails
 ├── schemas/                     # SQLite DDL, OpenAPI 3.1 и JSON Schema (Draft 2020-12)
 ├── docs/
@@ -124,12 +131,44 @@ npm.cmd --prefix frontend install
    Скрипт поднимет Backend (`http://127.0.0.1:18470`, `OMNIAI_MODE=dev`, встроенный `mock` провайдер включён) и Frontend (`http://localhost:5173`), автоматически передаст `per-boot` токен через dev-bridge Vite и корректно остановит оба дерева процессов по `Ctrl+C`.
 3. Для добавления реальных API-ключей откройте в интерфейсе **Настройки -> Провайдеры и ключи**, вставьте ключ и нажмите **«Сохранить в Keyring»** (ключ сохраняется в Windows Credential Manager, не возвращается в UI и не попадает в SQLite/логи), затем нажмите **«Проверить соединение / Прокси»**.
 
-### 3. Проверки качества и тесты
+### 3. Реализованные мультимодальные пайплайны (`pipelines/`)
+Все 7 шаблонов работают 100% офлайн и без облачных ключей через встроенный детерминированный `MockPipelineRunner` (при наличии локальных рендереров или API-ключей адаптерный слой переключается на целевые движки):
+
+| `pipeline_id` | Категория | Локальный режим | Выходной артефакт | Примечание |
+| :--- | :---: | :---: | :---: | :--- |
+| `slides_deck` | 14 | `true` | `html` / `markdown` / `pdf` | Алиас: `presentations_builder` (Marp/Slidev или Gamma Handoff) |
+| `tts_voiceover` | 15 | `true` | `audio` (`.wav`) | Алиас: `voice_clone_tts` (F5-TTS / Fish Audio / офлайн WAV) |
+| `audio_transcribe_to_md` | 17 | `true` | `markdown` | Принимает `source_artifact_id` (`.wav`) или синтезирует демо-запись |
+| `media_storyboard` | 11 | `false` | `image` (`.svg`) / `json` | Сценарий и SVG-кадры раскадровки |
+| `author_style_text` | 3 | `true` | `markdown` | Извлечение стиля из Obsidian + Anti-Cliché Critic |
+| `music_audio_studio` | 16 | `false` | `audio` (`.wav`) | Генерация аудиодорожки / стем-описания или Suno Handoff |
+| `deep_research_obsidian` | 2 | `true` | `markdown` | Многошаговый обзор и сохранение результата в Obsidian Vault |
+
+### 4. Сборка и подключение браузерного расширения MV3 (`extension/`)
+Расширение использует уже установленные инструменты из `frontend/node_modules` (TypeScript + esbuild) и **не требует** отдельного `npm install` в `extension/`:
+
+```powershell
+# Проверка типов и сборка бандлов в extension/dist/
+npm.cmd --prefix extension run typecheck
+npm.cmd --prefix extension run build
+```
+
+Загрузка в **Google Chrome** или **Яндекс Браузер**:
+1. Откройте `chrome://extensions` (или `browser://extensions`) и включите **Режим разработчика**.
+2. Нажмите **«Загрузить распакованное расширение»** и выберите папку `extension/` в корне репозитория.
+3. Откройте веб-интерфейс OmniAI Hub -> **Настройки -> Расширение (Контур D)** и нажмите **«Сгенерировать pairing code»** (код действует 60 секунд).
+4. Откройте popup-окно расширения, убедитесь что порт равен `18470`, вставьте `pairing_code` и нажмите **«Сопрячь расширение»**. После перезапуска браузера или бэкенда расширение автоматически обновляет `handoff_bearer_token` по HMAC-SHA256.
+
+### 5. Проверки качества и тесты
 ```powershell
 # Backend (ruff, mypy, pytest)
 backend\.venv\Scripts\ruff.exe check backend/
 backend\.venv\Scripts\mypy.exe backend/app --config-file backend/pyproject.toml
 backend\.venv\Scripts\pytest.exe backend/tests -c backend/pyproject.toml -q
+
+# Browser Extension MV3 (typecheck, bundle build)
+npm.cmd --prefix extension run typecheck
+npm.cmd --prefix extension run build
 
 # Frontend (typecheck, lint, production build)
 npm.cmd --prefix frontend run typecheck

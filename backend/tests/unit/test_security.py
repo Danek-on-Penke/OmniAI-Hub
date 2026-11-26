@@ -221,3 +221,34 @@ def test_secret_redacting_filter_scrubs_uvicorn_access_args() -> None:
     rendered = rec.getMessage()
     assert "super-boot-token-999999" not in rendered
     assert "[REDACTED:" in rendered
+
+
+def test_secret_vault_winerror5_volatile_fallback() -> None:
+    class DeniedKeyring:
+        def get_password(self, service_name: str, username: str) -> str | None:
+            err = PermissionError(5, "Access is denied")
+            raise err
+
+        def set_password(self, service_name: str, username: str, password: str) -> None:
+            err = PermissionError(5, "Access is denied")
+            raise err
+
+        def delete_password(self, service_name: str, username: str) -> None:
+            err = PermissionError(5, "Access is denied")
+            raise err
+
+    redactor = SecretRedactor()
+    vault = SecretVault(redactor=redactor, backend=DeniedKeyring())
+
+    assert vault.get_secret("handoff:client1") is None
+    assert vault.has_secret("handoff:client1") is False
+
+    ref = vault.set_secret("handoff:client1", "ephemeral-handoff-secret-1234567890")
+    assert ref == "keyring://OmniAIHub/handoff:client1"
+    assert vault.has_secret("handoff:client1") is True
+    assert vault.get_secret("handoff:client1") == "ephemeral-handoff-secret-1234567890"
+    assert "[REDACTED:" in redactor.redact("ephemeral-handoff-secret-1234567890")
+
+    assert vault.delete_secret("handoff:client1") is True
+    assert vault.has_secret("handoff:client1") is False
+    assert vault.get_secret("handoff:client1") is None

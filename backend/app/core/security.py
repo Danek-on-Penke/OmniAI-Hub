@@ -145,6 +145,7 @@ class SecretVault:
         self._backend: KeyringBackendProtocol = backend or keyring
         self._default_service = default_service
         self._presence_cache: dict[tuple[str, str], bool] = {}
+        self._ephemeral_store: dict[tuple[str, str], str] = {}
         self._access_denied: bool = False
 
     @staticmethod
@@ -178,27 +179,48 @@ class SecretVault:
         if not secret_value:
             raise ValueError("Secret value cannot be empty.")
         service, account = self.parse_ref(ref_or_account)
-        self._backend.set_password(service, account, secret_value)
-        self._access_denied = False
+        if self._access_denied:
+            self._ephemeral_store[(service, account)] = secret_value
+        else:
+            try:
+                self._backend.set_password(service, account, secret_value)
+                self._access_denied = False
+                self._ephemeral_store.pop((service, account), None)
+            except Exception as exc:
+                if self._is_access_denied(exc):
+                    self._access_denied = True
+                    self._ephemeral_store[(service, account)] = secret_value
+                    logger.warning(
+                        "Credential Manager access denied (WinError 5); using volatile in-memory secret store for this session.",
+                        extra={"event": "keyring_access_denied"},
+                    )
+                else:
+                    raise
         self._presence_cache[(service, account)] = True
         if self._redactor is not None:
             self._redactor.register_secret(secret_value, hint=account)
         return self.build_ref(account, service)
 
     def get_secret(self, ref_or_account: str) -> str | None:
+        service, account = self.parse_ref(ref_or_account)
+        if (service, account) in self._ephemeral_store:
+            ephemeral_val = self._ephemeral_store[(service, account)]
+            self._presence_cache[(service, account)] = True
+            if self._redactor is not None:
+                self._redactor.register_secret(ephemeral_val, hint=account)
+            return ephemeral_val
         if self._access_denied:
             return None
-        service, account = self.parse_ref(ref_or_account)
         try:
             secret_value = self._backend.get_password(service, account)
         except Exception as exc:
             if self._is_access_denied(exc):
                 self._access_denied = True
                 logger.warning(
-                    "Credential Manager access denied (WinError 5); disabling keyring reads for this session.",
+                    "Credential Manager access denied (WinError 5); falling back to volatile session secret store.",
                     extra={"event": "keyring_access_denied"},
                 )
-                return None
+                return self._ephemeral_store.get((service, account))
             raise
         self._presence_cache[(service, account)] = bool(secret_value)
         if secret_value and self._redactor is not None:
@@ -206,9 +228,11 @@ class SecretVault:
         return secret_value
 
     def has_secret(self, ref_or_account: str) -> bool:
+        service, account = self.parse_ref(ref_or_account)
+        if (service, account) in self._ephemeral_store:
+            return True
         if self._access_denied:
             return False
-        service, account = self.parse_ref(ref_or_account)
         if (service, account) in self._presence_cache:
             return self._presence_cache[(service, account)]
         value = self.get_secret(ref_or_account)
@@ -216,19 +240,27 @@ class SecretVault:
 
     def delete_secret(self, ref_or_account: str) -> bool:
         service, account = self.parse_ref(ref_or_account)
-        existing = self.get_secret(ref_or_account)
+        ephemeral_existing = self._ephemeral_store.pop((service, account), None)
+        existing = ephemeral_existing or self.get_secret(ref_or_account)
         if existing is None:
             self._presence_cache[(service, account)] = False
             return False
-        try:
-            self._backend.delete_password(service, account)
-        except keyring.errors.PasswordDeleteError:
-            self._presence_cache[(service, account)] = False
-            return False
+        deleted_backend = False
+        if not self._access_denied:
+            try:
+                self._backend.delete_password(service, account)
+                deleted_backend = True
+            except keyring.errors.PasswordDeleteError:
+                deleted_backend = False
+            except Exception as exc:
+                if self._is_access_denied(exc):
+                    self._access_denied = True
+                else:
+                    raise
         self._presence_cache[(service, account)] = False
         if self._redactor is not None:
             self._redactor.unregister_secret(existing)
-        return True
+        return bool(ephemeral_existing is not None or deleted_backend)
 
 
 def _is_reparse_point_or_symlink(path: Path) -> bool:
