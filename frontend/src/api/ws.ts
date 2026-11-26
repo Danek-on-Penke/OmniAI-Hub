@@ -1,6 +1,10 @@
 /** Resilient WebSocket client for /api/v1/ws with seq tracking and exponential backoff. */
 
-import type { WsEventEnvelope } from "../types/ws";
+import type {
+  PtyInputPayload,
+  PtyResizePayload,
+  WsEventEnvelope,
+} from "../types/ws";
 
 export type WsConnectionStatus =
   | "disconnected"
@@ -98,6 +102,41 @@ export class HubWebSocketClient {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+  }
+
+  sendEvent(eventType: "pty.input" | "pty.resize", payload: PtyInputPayload | PtyResizePayload): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.socket.send(
+      JSON.stringify({
+        event_type: eventType,
+        payload,
+      }),
+    );
+    return true;
+  }
+
+  sendPtyInput(runId: string, dagTaskId: string, data: string): boolean {
+    return this.sendEvent("pty.input", {
+      run_id: runId,
+      dag_task_id: dagTaskId,
+      data,
+    });
+  }
+
+  sendPtyResize(
+    runId: string,
+    dagTaskId: string,
+    cols: number,
+    rows: number,
+  ): boolean {
+    return this.sendEvent("pty.resize", {
+      run_id: runId,
+      dag_task_id: dagTaskId,
+      cols,
+      rows,
+    });
   }
 
   disconnect(): void {

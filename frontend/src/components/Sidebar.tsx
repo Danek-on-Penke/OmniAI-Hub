@@ -9,6 +9,7 @@ import {
   RotateCcw,
   ShieldAlert,
   Trash2,
+  Workflow,
 } from "lucide-react";
 import type {
   ConversationSummary,
@@ -17,6 +18,8 @@ import type {
 } from "../types/api";
 import type { MainView } from "../store/useHubStore";
 
+export type OrchestratorNavIndicator = "idle" | "running" | "approval";
+
 interface SidebarProps {
   conversations: ConversationSummary[];
   activeConversationId: string | null;
@@ -24,6 +27,7 @@ interface SidebarProps {
   analytics: LlmOpsAnalytics | undefined;
   activeView: MainView;
   pendingApprovalsCount: number;
+  orchestratorIndicator?: OrchestratorNavIndicator;
   onChangeView: (view: MainView) => void;
   onSelectConversation: (id: string) => void;
   onCreateConversation: () => void;
@@ -84,6 +88,7 @@ export function Sidebar({
   analytics,
   activeView,
   pendingApprovalsCount,
+  orchestratorIndicator = "idle",
   onChangeView,
   onSelectConversation,
   onCreateConversation,
@@ -142,7 +147,7 @@ export function Sidebar({
       </div>
 
       {/* Primary Navigation Switcher */}
-      <div className="grid grid-cols-3 gap-1 border-b border-hub-border px-2.5 py-2">
+      <div className="grid grid-cols-2 gap-1 border-b border-hub-border px-2.5 py-2">
         <button
           type="button"
           onClick={() => onChangeView("chat")}
@@ -170,6 +175,30 @@ export function Sidebar({
             <span className="rounded-full bg-amber-500 px-1 py-0.2 text-[9px] font-bold text-slate-950">
               {pendingApprovalsCount}
             </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView("orchestrator")}
+          className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+            activeView === "orchestrator"
+              ? "bg-hub-accent text-white"
+              : "bg-hub-bg text-slate-300 hover:bg-hub-elevated hover:text-white"
+          }`}
+        >
+          <Workflow className="h-3.5 w-3.5 shrink-0" />
+          <span>Оркестратор</span>
+          {orchestratorIndicator === "approval" && (
+            <span
+              title="Ожидает HITL-подтверждения"
+              className="h-2 w-2 rounded-full bg-amber-400 animate-pulse"
+            />
+          )}
+          {orchestratorIndicator === "running" && (
+            <span
+              title="Выполняется DAG-оркестрация"
+              className="h-2 w-2 rounded-full bg-sky-400 animate-pulse"
+            />
           )}
         </button>
         <button

@@ -6,9 +6,11 @@ import type {
   CircuitState,
   Contour,
   CostTier,
+  DagTaskStatus,
   ExecutionMode,
   ObsidianRefItem,
   ObsidianSyncStatus,
+  OrchestratorRunStatus,
   ProxyPolicy,
   QuotaMode,
   TriageSource,
@@ -135,6 +137,54 @@ export interface SystemErrorPayload {
   recoverable?: boolean;
 }
 
+export interface DagStatusPayload {
+  run_id: string;
+  status: OrchestratorRunStatus;
+  message?: string;
+}
+
+export interface DagTaskUpdatePayload {
+  run_id: string;
+  dag_task_id: string;
+  task_key: string;
+  status: DagTaskStatus;
+  attempt_count: number;
+  verification_summary?: string;
+  worktree_path?: string | null;
+  branch_name?: string | null;
+  boundary_ok?: boolean;
+  boundary_violations?: string[];
+  error_summary?: string | null;
+}
+
+export interface PtyOutputPayload {
+  run_id: string;
+  dag_task_id: string;
+  chunk_utf8: string;
+  stream?: "stdout" | "stderr" | "system";
+  redacted?: boolean;
+}
+
+export interface PtyExitPayload {
+  run_id: string;
+  dag_task_id: string;
+  exit_code: number;
+  killed_by_timeout?: boolean;
+}
+
+export interface PtyInputPayload {
+  run_id: string;
+  dag_task_id: string;
+  data: string;
+}
+
+export interface PtyResizePayload {
+  run_id: string;
+  dag_task_id: string;
+  cols: number;
+  rows: number;
+}
+
 interface WsEnvelopeBase<TType extends WsEventType, TPayload> {
   event_id: string;
   seq: number;
@@ -148,6 +198,12 @@ export type WsEventEnvelope =
   | WsEnvelopeBase<"chat.delta", ChatDeltaPayload>
   | WsEnvelopeBase<"chat.receipt", ChatReceiptPayload>
   | WsEnvelopeBase<"chat.completed", ChatCompletedPayload>
+  | WsEnvelopeBase<"dag.status", DagStatusPayload>
+  | WsEnvelopeBase<"dag.task_update", DagTaskUpdatePayload>
+  | WsEnvelopeBase<"pty.output", PtyOutputPayload>
+  | WsEnvelopeBase<"pty.exit", PtyExitPayload>
+  | WsEnvelopeBase<"pty.input", PtyInputPayload>
+  | WsEnvelopeBase<"pty.resize", PtyResizePayload>
   | WsEnvelopeBase<"quota.updated", QuotaUpdatedPayload>
   | WsEnvelopeBase<"circuit.changed", CircuitChangedPayload>
   | WsEnvelopeBase<"obsidian.index_progress", ObsidianIndexProgressPayload>
@@ -160,6 +216,12 @@ export type WsEventEnvelope =
         | "chat.delta"
         | "chat.receipt"
         | "chat.completed"
+        | "dag.status"
+        | "dag.task_update"
+        | "pty.output"
+        | "pty.exit"
+        | "pty.input"
+        | "pty.resize"
         | "quota.updated"
         | "circuit.changed"
         | "obsidian.index_progress"

@@ -633,3 +633,196 @@ export interface ApprovalResolveRequest {
   decision: "APPROVED" | "REJECTED";
   decision_note?: string;
 }
+
+export type OrchestratorRunStatus =
+  | "PLANNING"
+  | "AWAITING_PLAN_APPROVAL"
+  | "CONTRACT_FREEZING"
+  | "EXECUTING"
+  | "VERIFYING"
+  | "AWAITING_MERGE_APPROVAL"
+  | "MERGING"
+  | "COMPLETED"
+  | "FAILED"
+  | "ROLLED_BACK"
+  | "CANCELLED";
+
+export type DagTaskStatus =
+  | "PENDING"
+  | "BLOCKED"
+  | "WORKTREE_READY"
+  | "RUNNING"
+  | "VERIFYING"
+  | "SELF_HEALING"
+  | "COMPLETED"
+  | "FAILED"
+  | "ESCALATED"
+  | "SKIPPED";
+
+export type WorktreeStatus =
+  | "ACTIVE"
+  | "MERGED"
+  | "PRUNED"
+  | "PENDING_CLEANUP"
+  | "FAILED";
+
+export interface ContractFreezeStep {
+  step_id: string;
+  description: string;
+  target_paths: string[];
+}
+
+export interface DagTaskSpec {
+  task_id: string;
+  title: string;
+  description: string;
+  depends_on: string[];
+  assigned_provider_id: string;
+  assigned_model_id?: string | null;
+  allowed_paths: string[];
+  forbidden_paths: string[];
+  verification_commands: string[];
+  acceptance_criteria: string[];
+  max_attempts: number;
+  timeout_sec: number;
+}
+
+export interface DagPlan {
+  plan_id: string;
+  project_id: string;
+  goal_summary: string;
+  complexity_score: number;
+  base_branch: string;
+  contract_freeze_steps: ContractFreezeStep[];
+  tasks: DagTaskSpec[];
+  post_merge_verification_commands: string[];
+}
+
+export interface OrchestratorRunCreateRequest {
+  project_id: string;
+  conversation_id?: string | null;
+  prompt: string;
+  planner_model_id?: string | null;
+  execution_mode_hint?: "single_cli_agent" | "multi_agent_orchestrator" | null;
+}
+
+export interface OrchestratorPlanUpdateRequest {
+  goal_summary?: string | null;
+  contract_freeze_steps?: ContractFreezeStep[] | null;
+  tasks: DagTaskSpec[];
+  post_merge_verification_commands?: string[] | null;
+}
+
+export interface OrchestratorApproveRequest {
+  decision_note?: string | null;
+}
+
+export interface OrchestratorMergeRequest {
+  approval_id?: string | null;
+  decision_note?: string | null;
+  update_agents_md?: boolean;
+}
+
+export interface OrchestratorRollbackRequest {
+  reason?: string | null;
+  cleanup_worktrees?: boolean;
+}
+
+export interface OrchestratorDiffFile {
+  path: string;
+  change_type: "A" | "M" | "D" | "R" | "U";
+  insertions: number;
+  deletions: number;
+  within_allowed_paths: boolean;
+  violation_reason?: string | null;
+}
+
+export interface WorktreeInfo {
+  id: string;
+  run_id: string;
+  dag_task_id: string;
+  branch_name: string;
+  worktree_path: string;
+  base_commit: string;
+  head_commit?: string | null;
+  status: WorktreeStatus;
+  pending_cleanup: boolean;
+  boundary_ok: boolean;
+  boundary_violations: string[];
+  changed_files: OrchestratorDiffFile[];
+  diff_patch: string;
+  created_at: string;
+  removed_at?: string | null;
+}
+
+export interface DagTaskStatusItem {
+  id: string;
+  run_id: string;
+  task_key: string;
+  title: string;
+  description: string;
+  depends_on: string[];
+  assigned_provider_id: string;
+  assigned_model_id?: string | null;
+  allowed_paths: string[];
+  forbidden_paths: string[];
+  verification_commands: string[];
+  acceptance_criteria: string[];
+  status: DagTaskStatus;
+  attempt_count: number;
+  max_attempts: number;
+  last_stderr?: string | null;
+  report_path?: string | null;
+  report_content?: string | null;
+  exit_code?: number | null;
+  worktree_path?: string | null;
+  branch_name?: string | null;
+  boundary_ok: boolean;
+  boundary_violations: string[];
+  changed_files: OrchestratorDiffFile[];
+  diff_patch: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface OrchestratorTaskLogEntry {
+  line_no: number;
+  timestamp: string;
+  stream: "stdout" | "stderr" | "system";
+  chunk_utf8: string;
+  redacted: boolean;
+}
+
+export interface OrchestratorTaskLogsResponse {
+  run_id: string;
+  dag_task_id: string;
+  total_lines: number;
+  offset: number;
+  items: OrchestratorTaskLogEntry[];
+}
+
+export interface OrchestratorRun {
+  id: string;
+  project_id: string;
+  conversation_id?: string | null;
+  goal_summary: string;
+  planner_model_id: string;
+  status: OrchestratorRunStatus;
+  base_branch: string;
+  base_commit: string;
+  rollback_tag: string;
+  dag_plan?: DagPlan | null;
+  execution_levels: string[][];
+  approval_id?: string | null;
+  merge_approval_id?: string | null;
+  summary_report_md?: string | null;
+  boundary_ok: boolean;
+  boundary_violations: string[];
+  total_cost_usd: number;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  tasks: DagTaskStatusItem[];
+  worktrees: WorktreeInfo[];
+}
+

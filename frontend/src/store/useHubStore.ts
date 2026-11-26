@@ -6,13 +6,19 @@ import type { WsConnectionStatus } from "../api/ws";
 import type {
   CostPreference,
   MessageUsage,
+  OrchestratorRunStatus,
+  OrchestratorTaskLogEntry,
   RoutingReceipt,
 } from "../types/api";
 import type {
   ChatCompletedPayload,
   ChatDeltaPayload,
   ChatReceiptPayload,
+  DagStatusPayload,
+  DagTaskUpdatePayload,
   ObsidianIndexProgressPayload,
+  PtyExitPayload,
+  PtyOutputPayload,
   SystemErrorPayload,
 } from "../types/ws";
 
@@ -23,8 +29,10 @@ export type AuthStatus =
   | "auth_error";
 
 export type SettingsTab = "providers" | "proxies";
-export type MainView = "chat" | "memory" | "analytics";
+export type MainView = "chat" | "memory" | "analytics" | "orchestrator";
 export type MemoryTab = "obsidian" | "skills" | "projects" | "mcp";
+
+const MAX_PTY_LOG_ENTRIES = 5000;
 
 export interface ActiveStreamState {
   messageId: string;
@@ -62,6 +70,18 @@ interface HubStoreState {
   obsidianProgress: ObsidianIndexProgressPayload | null;
   pendingApprovalsCount: number;
 
+  activeOrchestratorRunId: string | null;
+  orchestratorRunEvents: Record<
+    string,
+    { status: OrchestratorRunStatus; message?: string }
+  >;
+  orchestratorTaskUpdates: Record<string, DagTaskUpdatePayload>;
+  orchestratorLogs: Record<string, OrchestratorTaskLogEntry[]>;
+  orchestratorExitCodes: Record<
+    string,
+    { exitCode: number; killedByTimeout?: boolean }
+  >;
+
   setSession: (
     session: SessionCredentials | null,
     status: AuthStatus,
@@ -92,6 +112,16 @@ interface HubStoreState {
   setMemoryTab: (tab: MemoryTab) => void;
   setObsidianProgress: (progress: ObsidianIndexProgressPayload | null) => void;
   setPendingApprovalsCount: (count: number) => void;
+
+  setActiveOrchestratorRunId: (runId: string | null) => void;
+  applyDagStatus: (payload: DagStatusPayload) => void;
+  applyDagTaskUpdate: (payload: DagTaskUpdatePayload) => void;
+  appendPtyOutput: (payload: PtyOutputPayload, timestamp?: string) => void;
+  applyPtyExit: (payload: PtyExitPayload) => void;
+  hydrateTaskLogs: (
+    dagTaskId: string,
+    entries: OrchestratorTaskLogEntry[],
+  ) => void;
 }
 
 function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
@@ -147,6 +177,12 @@ export const useHubStore = create<HubStoreState>((set) => ({
   memoryTab: "obsidian",
   obsidianProgress: null,
   pendingApprovalsCount: 0,
+
+  activeOrchestratorRunId: null,
+  orchestratorRunEvents: {},
+  orchestratorTaskUpdates: {},
+  orchestratorLogs: {},
+  orchestratorExitCodes: {},
 
   setSession: (session, authStatus, authErrorMessage = null) =>
     set({ session, authStatus, authErrorMessage }),
@@ -324,4 +360,80 @@ export const useHubStore = create<HubStoreState>((set) => ({
   setObsidianProgress: (obsidianProgress) => set({ obsidianProgress }),
   setPendingApprovalsCount: (pendingApprovalsCount) =>
     set({ pendingApprovalsCount }),
+
+  setActiveOrchestratorRunId: (activeOrchestratorRunId) =>
+    set({ activeOrchestratorRunId }),
+
+  applyDagStatus: (payload) =>
+    set((state) => ({
+      orchestratorRunEvents: {
+        ...state.orchestratorRunEvents,
+        [payload.run_id]: {
+          status: payload.status,
+          message: payload.message,
+        },
+      },
+    })),
+
+  applyDagTaskUpdate: (payload) =>
+    set((state) => ({
+      orchestratorTaskUpdates: {
+        ...state.orchestratorTaskUpdates,
+        [payload.dag_task_id]: payload,
+      },
+    })),
+
+  appendPtyOutput: (payload, timestamp) =>
+    set((state) => {
+      const existing = state.orchestratorLogs[payload.dag_task_id] ?? [];
+      const nextLineNo =
+        existing.length > 0 ? existing[existing.length - 1].line_no + 1 : 1;
+      const nextEntry: OrchestratorTaskLogEntry = {
+        line_no: nextLineNo,
+        timestamp: timestamp ?? new Date().toISOString(),
+        stream: payload.stream ?? "stdout",
+        chunk_utf8: payload.chunk_utf8,
+        redacted: payload.redacted ?? false,
+      };
+      const combined = [...existing, nextEntry];
+      const trimmed =
+        combined.length > MAX_PTY_LOG_ENTRIES
+          ? combined.slice(combined.length - MAX_PTY_LOG_ENTRIES)
+          : combined;
+      return {
+        orchestratorLogs: {
+          ...state.orchestratorLogs,
+          [payload.dag_task_id]: trimmed,
+        },
+      };
+    }),
+
+  applyPtyExit: (payload) =>
+    set((state) => ({
+      orchestratorExitCodes: {
+        ...state.orchestratorExitCodes,
+        [payload.dag_task_id]: {
+          exitCode: payload.exit_code,
+          killedByTimeout: payload.killed_by_timeout,
+        },
+      },
+    })),
+
+  hydrateTaskLogs: (dagTaskId, entries) =>
+    set((state) => {
+      const existing = state.orchestratorLogs[dagTaskId] ?? [];
+      if (existing.length > 0 && entries.length <= existing.length) {
+        return state;
+      }
+      const trimmed =
+        entries.length > MAX_PTY_LOG_ENTRIES
+          ? entries.slice(entries.length - MAX_PTY_LOG_ENTRIES)
+          : entries;
+      return {
+        orchestratorLogs: {
+          ...state.orchestratorLogs,
+          [dagTaskId]: trimmed,
+        },
+      };
+    }),
 }));

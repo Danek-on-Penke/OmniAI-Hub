@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   clearManualSession,
@@ -14,9 +14,13 @@ import { AnalyticsAuditView } from "./components/AnalyticsAuditView";
 import { AuthGateModal } from "./components/AuthGateModal";
 import { ChatView, type SendChatPayload } from "./components/ChatView";
 import { MemorySkillsView } from "./components/MemorySkillsView";
+import { OrchestratorView } from "./components/OrchestratorView";
 import type { MemoryTab } from "./store/useHubStore";
 import { SettingsModal } from "./components/SettingsModal";
-import { Sidebar } from "./components/Sidebar";
+import {
+  Sidebar,
+  type OrchestratorNavIndicator,
+} from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { useHubStore } from "./store/useHubStore";
 import type { ChatPromptRequest, CostPreference } from "./types/api";
@@ -62,6 +66,10 @@ export function App() {
     applyChatDelta,
     applyChatCompleted,
     clearStream,
+    applyDagStatus,
+    applyDagTaskUpdate,
+    appendPtyOutput,
+    applyPtyExit,
     setSystemError,
     openSettings,
     closeSettings,
@@ -69,6 +77,13 @@ export function App() {
 
   const [memoryContextTarget, setMemoryContextTarget] = useState<string | null>(
     null,
+  );
+  const wsClientRef = useRef<HubWebSocketClient | null>(null);
+
+  const handleSendPtyInput = useCallback(
+    (runId: string, dagTaskId: string, data: string) =>
+      wsClientRef.current?.sendPtyInput(runId, dagTaskId, data) ?? false,
+    [],
   );
 
   const bootstrapAuth = useCallback(async () => {
@@ -161,6 +176,35 @@ export function App() {
             void queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
             void queryClient.invalidateQueries({ queryKey: ["audit"] });
             break;
+          case "dag.status":
+            applyDagStatus(event.payload);
+            void queryClient.invalidateQueries({
+              queryKey: ["orchestrator-runs"],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["orchestrator-run", event.payload.run_id],
+            });
+            void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+            void queryClient.invalidateQueries({ queryKey: ["audit"] });
+            break;
+          case "dag.task_update":
+            applyDagTaskUpdate(event.payload);
+            void queryClient.invalidateQueries({
+              queryKey: ["orchestrator-run", event.payload.run_id],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["orchestrator-runs"],
+            });
+            break;
+          case "pty.output":
+            appendPtyOutput(event.payload, event.timestamp);
+            break;
+          case "pty.exit":
+            applyPtyExit(event.payload);
+            void queryClient.invalidateQueries({
+              queryKey: ["orchestrator-run", event.payload.run_id],
+            });
+            break;
           case "system.error":
             setSystemError(event.payload);
             void queryClient.invalidateQueries({ queryKey: ["audit"] });
@@ -171,8 +215,12 @@ export function App() {
       },
     });
 
+    wsClientRef.current = wsClient;
     wsClient.connect();
     return () => {
+      if (wsClientRef.current === wsClient) {
+        wsClientRef.current = null;
+      }
       wsClient.disconnect();
     };
   }, [
@@ -186,6 +234,10 @@ export function App() {
     applyChatDelta,
     applyChatCompleted,
     clearStream,
+    applyDagStatus,
+    applyDagTaskUpdate,
+    appendPtyOutput,
+    applyPtyExit,
     setSystemError,
   ]);
 
@@ -246,6 +298,12 @@ export function App() {
   const pendingApprovalsQuery = useQuery({
     queryKey: ["approvals", "PENDING"],
     queryFn: () => apiClient!.listApprovals("PENDING"),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const orchestratorRunsQuery = useQuery({
+    queryKey: ["orchestrator-runs"],
+    queryFn: () => apiClient!.listOrchestratorRuns(),
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
@@ -451,6 +509,25 @@ export function App() {
   const activeProject = projects.find((p) => p.is_active) ?? null;
   const skills = skillsQuery.data ?? [];
   const obsidianNotes = obsidianNotesQuery.data ?? [];
+  const orchestratorRuns = orchestratorRunsQuery.data ?? [];
+
+  const orchestratorIndicator: OrchestratorNavIndicator = orchestratorRuns.some(
+    (r) =>
+      r.status === "AWAITING_PLAN_APPROVAL" ||
+      r.status === "AWAITING_MERGE_APPROVAL",
+  )
+    ? "approval"
+    : orchestratorRuns.some((r) =>
+          [
+            "PLANNING",
+            "CONTRACT_FREEZING",
+            "EXECUTING",
+            "VERIFYING",
+            "MERGING",
+          ].includes(r.status),
+        )
+      ? "running"
+      : "idle";
 
   const handleSelectMockAndSend = (payload: SendChatPayload) => {
     const mockProvider = providers.find((p) => p.id === "mock");
@@ -483,6 +560,7 @@ export function App() {
       <Sidebar
         activeView={activeView}
         pendingApprovalsCount={pendingApprovalsCount}
+        orchestratorIndicator={orchestratorIndicator}
         onChangeView={setActiveView}
         conversations={conversations}
         activeConversationId={activeConversationId}
@@ -503,6 +581,7 @@ export function App() {
           activeView={activeView}
           activeProject={activeProject}
           pendingApprovalsCount={pendingApprovalsCount}
+          orchestratorIndicator={orchestratorIndicator}
           onChangeView={setActiveView}
           onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
           providers={providers}
@@ -565,6 +644,16 @@ export function App() {
             pendingApprovalsCount={pendingApprovalsCount}
             initialContextTarget={memoryContextTarget}
             onClearContextTarget={() => setMemoryContextTarget(null)}
+          />
+        ) : activeView === "orchestrator" ? (
+          <OrchestratorView
+            apiClient={apiClient}
+            projects={projects}
+            activeProject={activeProject}
+            providers={providers}
+            runs={orchestratorRuns}
+            onSendPtyInput={handleSendPtyInput}
+            onNavigateToProjects={() => handleOpenMemoryTab("projects")}
           />
         ) : (
           <AnalyticsAuditView

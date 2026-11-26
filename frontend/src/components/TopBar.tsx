@@ -8,9 +8,11 @@ import {
   ShieldAlert,
   Wifi,
   WifiOff,
+  Workflow,
 } from "lucide-react";
 import type { WsConnectionStatus } from "../api/ws";
 import type { MainView, MemoryTab } from "../store/useHubStore";
+import type { OrchestratorNavIndicator } from "./Sidebar";
 import type {
   Contour,
   CostPreference,
@@ -29,6 +31,7 @@ interface TopBarProps {
   activeView: MainView;
   activeProject: Project | null;
   pendingApprovalsCount: number;
+  orchestratorIndicator?: OrchestratorNavIndicator;
   onChangeView: (view: MainView) => void;
   onSelectAuto: () => void;
   onSelectModel: (providerId: string, modelId: string) => void;
@@ -40,7 +43,7 @@ interface TopBarProps {
 const CONTOUR_LABELS: Record<Contour, string> = {
   direct_api: "Контур A · Direct API",
   local_runtime: "Контур B · Local Runtime",
-  cli_agent_bridge: "Контур C · CLI Agents (Этап 4)",
+  cli_agent_bridge: "Контур C · CLI Agents",
   web_handoff: "Контур D · Web Handoff (Этап 5)",
 };
 
@@ -69,6 +72,7 @@ export function TopBar({
   activeView,
   activeProject,
   pendingApprovalsCount,
+  orchestratorIndicator = "idle",
   onChangeView,
   onSelectAuto,
   onSelectModel,
@@ -208,6 +212,36 @@ export function TopBar({
 
       {/* Right side: Project / HITL / WebSocket Status + Settings */}
       <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            onChangeView(
+              activeView === "orchestrator" ? "chat" : "orchestrator",
+            )
+          }
+          title="Переключить экран «Оркестратор»"
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            activeView === "orchestrator"
+              ? "border-hub-accent bg-hub-accent/20 text-white"
+              : "border-hub-border bg-hub-bg text-slate-300 hover:border-slate-500 hover:text-white"
+          }`}
+        >
+          <Workflow className="h-3.5 w-3.5 text-hub-accent" />
+          <span className="hidden lg:inline">Оркестратор</span>
+          {orchestratorIndicator === "approval" && (
+            <span
+              title="Ожидает HITL-подтверждения"
+              className="h-2 w-2 rounded-full bg-amber-400 animate-pulse"
+            />
+          )}
+          {orchestratorIndicator === "running" && (
+            <span
+              title="Выполняется DAG-прогон"
+              className="h-2 w-2 rounded-full bg-sky-400 animate-pulse"
+            />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() =>

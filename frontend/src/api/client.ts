@@ -31,6 +31,13 @@ import type {
   ObsidianSearchRequest,
   ObsidianSearchResponse,
   ObsidianStatus,
+  OrchestratorApproveRequest,
+  OrchestratorMergeRequest,
+  OrchestratorPlanUpdateRequest,
+  OrchestratorRollbackRequest,
+  OrchestratorRun,
+  OrchestratorRunCreateRequest,
+  OrchestratorTaskLogsResponse,
   PingResult,
   Project,
   ProjectAgentsMdResponse,
@@ -563,6 +570,105 @@ export class HubApiClient {
       {
         method: "POST",
         body: JSON.stringify(body),
+      },
+    );
+  }
+
+  // Stage 4: Multi-agent Orchestrator
+  listOrchestratorRuns(projectId?: string): Promise<OrchestratorRun[]> {
+    const query = projectId
+      ? `?project_id=${encodeURIComponent(projectId)}`
+      : "";
+    return this.request<OrchestratorRun[]>(`/orchestrator/runs${query}`);
+  }
+
+  createOrchestratorRun(
+    body: OrchestratorRunCreateRequest,
+  ): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>("/orchestrator/runs", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getOrchestratorRun(runId: string): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}`,
+    );
+  }
+
+  updateOrchestratorPlan(
+    runId: string,
+    body: OrchestratorPlanUpdateRequest,
+  ): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/plan`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  approveOrchestratorRun(
+    runId: string,
+    body: OrchestratorApproveRequest = {},
+  ): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  getOrchestratorTaskLogs(
+    runId: string,
+    taskId: string,
+    offset = 0,
+    limit = 500,
+  ): Promise<OrchestratorTaskLogsResponse> {
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(limit),
+    });
+    return this.request<OrchestratorTaskLogsResponse>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/tasks/${encodeURIComponent(taskId)}/logs?${params.toString()}`,
+    );
+  }
+
+  mergeOrchestratorRun(
+    runId: string,
+    body: OrchestratorMergeRequest = {},
+  ): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/merge`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  rollbackOrchestratorRun(
+    runId: string,
+    body: OrchestratorRollbackRequest = {},
+  ): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/rollback`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  cleanupOrchestratorRun(runId: string): Promise<OrchestratorRun> {
+    return this.request<OrchestratorRun>(
+      `/orchestrator/runs/${encodeURIComponent(runId)}/cleanup`,
+      {
+        method: "POST",
       },
     );
   }
