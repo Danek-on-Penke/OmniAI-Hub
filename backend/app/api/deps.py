@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from app.memory.obsidian_search import ObsidianSearchService
     from app.network.geo_drift import GeoDriftChecker
     from app.network.proxy_router import ProxyRouter
+    from app.orchestrator.cli_runner import CliRunnerService
+    from app.orchestrator.dag_planner import DagPlannerService
+    from app.orchestrator.engine import OrchestratorEngine
+    from app.orchestrator.worktree_manager import WorktreeManager
     from app.projects.project_service import ProjectService
     from app.providers.circuit_breaker import CircuitBreakerService
     from app.providers.quota_ledger import QuotaLedgerService
@@ -54,6 +58,10 @@ class AppContainer:
     approval_service: ApprovalService
     local_mcp_bundle: LocalMcpBundle
     mcp_client_manager: McpClientManager
+    dag_planner: DagPlannerService
+    worktree_manager: WorktreeManager
+    cli_runner: CliRunnerService
+    orchestrator_engine: OrchestratorEngine
     providers_cfg: ProvidersRegistryConfig
     routing_matrix_cfg: RoutingMatrixConfig
     guardrails_cfg: GuardrailsConfig

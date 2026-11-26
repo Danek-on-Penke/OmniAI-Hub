@@ -27,6 +27,7 @@ from app.api.routes_conversations import router as conversations_router
 from app.api.routes_future import router as future_router
 from app.api.routes_mcp import router as mcp_router
 from app.api.routes_memory import router as memory_router
+from app.api.routes_orchestrator import router as orchestrator_router
 from app.api.routes_projects import router as projects_router
 from app.api.routes_providers import router as providers_router
 from app.api.routes_skills import router as skills_router
@@ -51,6 +52,10 @@ from app.memory.obsidian_indexer import ObsidianIndexerService
 from app.memory.obsidian_search import ObsidianSearchService
 from app.network.geo_drift import GeoDriftChecker
 from app.network.proxy_router import ProxyRouter
+from app.orchestrator.cli_runner import CliRunnerService
+from app.orchestrator.dag_planner import DagPlannerService
+from app.orchestrator.engine import OrchestratorEngine
+from app.orchestrator.worktree_manager import WorktreeManager
 from app.projects.project_service import ProjectService
 from app.providers.base import ProviderAdapter
 from app.providers.circuit_breaker import CircuitBreakerService
@@ -243,6 +248,39 @@ def create_app(
         )
         await mcp_client_manager.ensure_local_server_registered()
 
+        dag_planner = DagPlannerService(
+            repo_root=resolved_settings.repo_root,
+            shared_forbidden_paths=guardrails_cfg.worker_forbidden_shared_paths,
+        )
+        worktree_manager = WorktreeManager(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+            worktree_base_dir=resolved_settings.effective_worktree_dir,
+            shared_forbidden_paths=guardrails_cfg.worker_forbidden_shared_paths,
+        )
+        with suppress(Exception):
+            await worktree_manager.prune_orphaned_worktrees()
+        cli_runner = CliRunnerService(
+            redactor=redactor,
+            vault=vault,
+            proxy_router=proxy_router,
+            guardrails=guardrails_engine,
+            ws_emit=ws_hub.broadcast,
+        )
+        orchestrator_engine = OrchestratorEngine(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+            project_service=project_service,
+            registry=registry,
+            approval_service=approval_service,
+            dag_planner=dag_planner,
+            worktree_manager=worktree_manager,
+            cli_runner=cli_runner,
+            ws_emit=ws_hub.broadcast,
+        )
+
         obsidian_boot_task: asyncio.Task[Any] | None = None
         if obsidian_indexer.vault_path is not None:
             await obsidian_indexer.start_watcher()
@@ -275,6 +313,10 @@ def create_app(
             approval_service=approval_service,
             local_mcp_bundle=local_mcp_bundle,
             mcp_client_manager=mcp_client_manager,
+            dag_planner=dag_planner,
+            worktree_manager=worktree_manager,
+            cli_runner=cli_runner,
+            orchestrator_engine=orchestrator_engine,
             providers_cfg=providers_cfg,
             routing_matrix_cfg=routing_matrix_cfg,
             guardrails_cfg=guardrails_cfg,
@@ -311,6 +353,7 @@ def create_app(
                 obsidian_boot_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):
                     await obsidian_boot_task
+            await orchestrator_engine.shutdown()
             await obsidian_indexer.stop_watcher()
             await ws_hub.shutdown()
             await proxy_router.aclose()
@@ -352,6 +395,7 @@ def create_app(
     app.include_router(conversations_router)
     app.include_router(providers_router)
     app.include_router(chat_router)
+    app.include_router(orchestrator_router)
     app.include_router(future_router)
     app.include_router(ws_router)
     app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))

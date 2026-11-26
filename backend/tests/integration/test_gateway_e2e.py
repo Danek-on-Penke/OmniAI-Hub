@@ -115,7 +115,7 @@ def test_gateway_auth_origin_and_dev_session_lifecycle(tmp_path: Path) -> None:
             pass
 
         # 7. Future-stage endpoints return 501 Not Implemented in ErrorResponse format
-        r_future = client.get("/api/v1/orchestrator/runs", headers={"Authorization": f"Bearer {token}"})
+        r_future = client.get("/api/v1/pipelines", headers={"Authorization": f"Bearer {token}"})
         assert r_future.status_code == 501
         assert r_future.json()["error_code"] == "NOT_IMPLEMENTED"
 

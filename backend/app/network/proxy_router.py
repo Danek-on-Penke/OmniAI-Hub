@@ -335,6 +335,54 @@ class ProxyRouter:
             result.append(built)
         return result
 
+    async def resolve_proxy_env_for_provider(self, provider_id: str) -> dict[str, str]:
+        """Build isolated HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY env vars for CLI subprocesses."""
+        try:
+            provider_data, profile = await self._fetch_provider_and_profile(provider_id)
+        except ProxyConfigError:
+            return {"NO_PROXY": "127.0.0.1,localhost"}
+
+        policy = ProxyPolicy(str(provider_data["proxy_policy"]))
+        if policy == ProxyPolicy.DIRECT or profile is None:
+            return {
+                "HTTP_PROXY": "",
+                "HTTPS_PROXY": "",
+                "ALL_PROXY": "",
+                "NO_PROXY": "127.0.0.1,localhost",
+            }
+
+        proxy_url: str | None = None
+        if policy == ProxyPolicy.STATIC_PINNED_PROXY:
+            proxy_url = build_proxy_url(
+                scheme=profile.get("scheme"),
+                host=profile.get("host"),
+                port=profile.get("port"),
+                credential_ref=profile.get("credential_ref"),
+                vault=self._vault,
+                redactor=self._redactor,
+            )
+        else:
+            nodes = json.loads(str(profile.get("pool_nodes_json") or "[]"))
+            if nodes:
+                node = nodes[0]
+                proxy_url = build_proxy_url(
+                    scheme=node.get("scheme"),
+                    host=node.get("host"),
+                    port=node.get("port"),
+                    credential_ref=node.get("credential_ref"),
+                    vault=self._vault,
+                    redactor=self._redactor,
+                )
+
+        if not proxy_url:
+            return {"NO_PROXY": "127.0.0.1,localhost"}
+        return {
+            "HTTP_PROXY": proxy_url,
+            "HTTPS_PROXY": proxy_url,
+            "ALL_PROXY": proxy_url,
+            "NO_PROXY": "127.0.0.1,localhost",
+        }
+
     async def invalidate_provider(self, provider_id: str) -> None:
         keys = [k for k in self._clients if k[0] == provider_id]
         for key in keys:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
 from contextlib import suppress
 from typing import Any
@@ -107,8 +108,42 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     await hub.connect(websocket)
     try:
         while True:
-            _raw = await websocket.receive_text()
-            # Stage 1 client-to-server keepalive/ack messages accepted cleanly.
+            raw = await websocket.receive_text()
+            with suppress(Exception):
+                msg = json.loads(raw)
+                if not isinstance(msg, dict):
+                    continue
+                evt_type = msg.get("event_type")
+                payload = msg.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                if evt_type == WsEventType.PTY_INPUT.value:
+                    run_id = payload.get("run_id")
+                    task_id = payload.get("dag_task_id")
+                    data = payload.get("data")
+                    if isinstance(run_id, str) and isinstance(task_id, str) and isinstance(data, str):
+                        await container.cli_runner.send_pty_input(
+                            run_id=run_id,
+                            dag_task_id=task_id,
+                            data=data,
+                        )
+                elif evt_type == WsEventType.PTY_RESIZE.value:
+                    run_id = payload.get("run_id")
+                    task_id = payload.get("dag_task_id")
+                    cols = payload.get("cols")
+                    rows = payload.get("rows")
+                    if (
+                        isinstance(run_id, str)
+                        and isinstance(task_id, str)
+                        and isinstance(cols, int)
+                        and isinstance(rows, int)
+                    ):
+                        await container.cli_runner.resize_pty(
+                            run_id=run_id,
+                            dag_task_id=task_id,
+                            cols=cols,
+                            rows=rows,
+                        )
     except WebSocketDisconnect:
         await hub.disconnect(websocket)
     except Exception:

@@ -59,40 +59,6 @@ async def handoff_sessions_submit(session_id: str) -> None:
     _not_implemented("Browser Handoff")
 
 
-@router.get("/orchestrator/runs", tags=["Code Orchestrator"])
-async def orchestrator_runs_list() -> None:
-    _not_implemented("Code Orchestrator")
-
-
-@router.post("/orchestrator/runs", tags=["Code Orchestrator"])
-async def orchestrator_runs_create() -> None:
-    _not_implemented("Code Orchestrator")
-
-
-@router.get("/orchestrator/runs/{run_id}", tags=["Code Orchestrator"])
-async def orchestrator_run_get(run_id: str) -> None:
-    del run_id
-    _not_implemented("Code Orchestrator")
-
-
-@router.post("/orchestrator/runs/{run_id}/approve", tags=["Code Orchestrator"])
-async def orchestrator_run_approve(run_id: str) -> None:
-    del run_id
-    _not_implemented("Code Orchestrator")
-
-
-@router.post("/orchestrator/runs/{run_id}/merge", tags=["Code Orchestrator"])
-async def orchestrator_run_merge(run_id: str) -> None:
-    del run_id
-    _not_implemented("Code Orchestrator")
-
-
-@router.post("/orchestrator/runs/{run_id}/rollback", tags=["Code Orchestrator"])
-async def orchestrator_run_rollback(run_id: str) -> None:
-    del run_id
-    _not_implemented("Code Orchestrator")
-
-
 @router.get("/pipelines", tags=["Pipelines & Artifacts"])
 async def pipelines_list() -> None:
     _not_implemented("Multimodal Pipelines")
