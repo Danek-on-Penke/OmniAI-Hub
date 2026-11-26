@@ -171,6 +171,7 @@
               "run_id": { "type": "string" },
               "dag_task_id": { "type": "string" },
               "chunk_utf8": { "type": "string" },
+              "stream": { "type": "string", "enum": ["stdout", "stderr", "system"] },
               "redacted": { "type": "boolean", "default": true }
             }
           }
@@ -285,7 +286,12 @@
                 ]
               },
               "attempt_count": { "type": "integer", "minimum": 0 },
-              "verification_summary": { "type": "string" }
+              "verification_summary": { "type": "string" },
+              "worktree_path": { "type": ["string", "null"] },
+              "branch_name": { "type": ["string", "null"] },
+              "boundary_ok": { "type": "boolean" },
+              "boundary_violations": { "type": "array", "items": { "type": "string" } },
+              "error_summary": { "type": ["string", "null"] }
             }
           }
         }

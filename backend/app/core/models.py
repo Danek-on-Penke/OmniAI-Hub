@@ -175,6 +175,41 @@ class ApprovalStatus(StrEnum):
     EXPIRED = "EXPIRED"
 
 
+class OrchestratorRunStatus(StrEnum):
+    PLANNING = "PLANNING"
+    AWAITING_PLAN_APPROVAL = "AWAITING_PLAN_APPROVAL"
+    CONTRACT_FREEZING = "CONTRACT_FREEZING"
+    EXECUTING = "EXECUTING"
+    VERIFYING = "VERIFYING"
+    AWAITING_MERGE_APPROVAL = "AWAITING_MERGE_APPROVAL"
+    MERGING = "MERGING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    ROLLED_BACK = "ROLLED_BACK"
+    CANCELLED = "CANCELLED"
+
+
+class DagTaskStatus(StrEnum):
+    PENDING = "PENDING"
+    BLOCKED = "BLOCKED"
+    WORKTREE_READY = "WORKTREE_READY"
+    RUNNING = "RUNNING"
+    VERIFYING = "VERIFYING"
+    SELF_HEALING = "SELF_HEALING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    ESCALATED = "ESCALATED"
+    SKIPPED = "SKIPPED"
+
+
+class WorktreeStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    MERGED = "MERGED"
+    PRUNED = "PRUNED"
+    PENDING_CLEANUP = "PENDING_CLEANUP"
+    FAILED = "FAILED"
+
+
 # ---------------------------------------------------------------------------
 # YAML Config Models (providers.schema.json, routing-matrix.schema.json, guardrails.schema.json)
 # ---------------------------------------------------------------------------
@@ -910,3 +945,179 @@ class LlmOpsAnalytics(BaseModel):
     by_provider: list[LlmOpsProviderBreakdown] = Field(default_factory=list)
     by_category: list[LlmOpsCategoryBreakdown] = Field(default_factory=list)
     by_day: list[LlmOpsDayBreakdown] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Stage 4 Contracts: Multi-Agent Code Orchestrator, DAG & Git Worktrees
+# ---------------------------------------------------------------------------
+
+
+class ContractFreezeStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: str
+    description: str
+    target_files: list[str] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+
+
+class DagTaskSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_key: str = Field(pattern=r"^[a-z0-9_\-]+$")
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    depends_on: list[str] = Field(default_factory=list)
+    assigned_provider_id: str = Field(min_length=1)
+    assigned_model_id: str | None = None
+    allowed_paths: list[str] = Field(min_length=1)
+    forbidden_paths: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    verification_commands: list[str] = Field(min_length=1)
+    acceptance_criteria: list[str] = Field(min_length=1)
+    max_attempts: int = Field(default=3, ge=1, le=3)
+    timeout_sec: int = Field(default=900, ge=60, le=3600)
+
+
+class DagPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.0", pattern=r"^1\.0$")
+    run_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    goal_summary: str = Field(min_length=10)
+    planner_model_id: str = Field(min_length=1)
+    base_branch: str = Field(min_length=1)
+    contract_freeze_steps: list[ContractFreezeStep] = Field(default_factory=list)
+    tasks: list[DagTaskSpec] = Field(min_length=1)
+    post_merge_verification_commands: list[str] = Field(min_length=1)
+    agents_md_update_policy: Literal["orchestrator_only_after_merge"] = (
+        "orchestrator_only_after_merge"
+    )
+
+
+class OrchestratorRunCreateRequest(BaseModel):
+    project_id: str = Field(min_length=1)
+    conversation_id: str | None = None
+    prompt: str = Field(min_length=5)
+    planner_model_id: str | None = None
+    execution_mode_hint: Literal["single_cli_agent", "multi_agent_orchestrator"] | None = None
+
+
+class OrchestratorPlanUpdateRequest(BaseModel):
+    goal_summary: str | None = Field(default=None, min_length=10)
+    contract_freeze_steps: list[ContractFreezeStep] | None = None
+    tasks: list[DagTaskSpec] = Field(min_length=1)
+    post_merge_verification_commands: list[str] | None = Field(default=None, min_length=1)
+
+
+class OrchestratorApproveRequest(BaseModel):
+    decision_note: str | None = None
+
+
+class OrchestratorMergeRequest(BaseModel):
+    approval_id: str | None = None
+    decision_note: str | None = None
+    update_agents_md: bool = False
+
+
+class OrchestratorRollbackRequest(BaseModel):
+    reason: str | None = None
+    cleanup_worktrees: bool = True
+
+
+class OrchestratorDiffFile(BaseModel):
+    path: str
+    change_type: Literal["A", "M", "D", "R", "U"]
+    insertions: int = 0
+    deletions: int = 0
+    within_allowed_paths: bool
+    violation_reason: str | None = None
+
+
+class WorktreeInfo(BaseModel):
+    id: str
+    run_id: str
+    dag_task_id: str
+    branch_name: str
+    worktree_path: str
+    base_commit: str
+    head_commit: str | None = None
+    status: WorktreeStatus
+    pending_cleanup: bool = False
+    boundary_ok: bool = True
+    boundary_violations: list[str] = Field(default_factory=list)
+    changed_files: list[OrchestratorDiffFile] = Field(default_factory=list)
+    diff_patch: str = ""
+    created_at: str = ""
+    removed_at: str | None = None
+
+
+class DagTaskStatusItem(BaseModel):
+    id: str
+    run_id: str
+    task_key: str
+    title: str
+    description: str
+    depends_on: list[str] = Field(default_factory=list)
+    assigned_provider_id: str
+    assigned_model_id: str | None = None
+    allowed_paths: list[str] = Field(default_factory=list)
+    forbidden_paths: list[str] = Field(default_factory=list)
+    verification_commands: list[str] = Field(default_factory=list)
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    status: DagTaskStatus
+    attempt_count: int = 0
+    max_attempts: int = 3
+    last_stderr: str | None = None
+    report_path: str | None = None
+    report_content: str | None = None
+    exit_code: int | None = None
+    worktree_path: str | None = None
+    branch_name: str | None = None
+    boundary_ok: bool = True
+    boundary_violations: list[str] = Field(default_factory=list)
+    changed_files: list[OrchestratorDiffFile] = Field(default_factory=list)
+    diff_patch: str = ""
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+class OrchestratorTaskLogEntry(BaseModel):
+    seq: int
+    stream: Literal["stdout", "stderr", "system"]
+    timestamp: str
+    chunk_utf8: str
+
+
+class OrchestratorTaskLogsResponse(BaseModel):
+    run_id: str
+    dag_task_id: str
+    total_lines: int
+    offset: int
+    items: list[OrchestratorTaskLogEntry] = Field(default_factory=list)
+
+
+class OrchestratorRun(BaseModel):
+    id: str
+    project_id: str
+    conversation_id: str | None = None
+    goal_summary: str = ""
+    planner_model_id: str
+    status: OrchestratorRunStatus
+    base_branch: str
+    base_commit: str
+    rollback_tag: str
+    dag_plan: DagPlan | None = None
+    execution_levels: list[list[str]] = Field(default_factory=list)
+    approval_id: str | None = None
+    merge_approval_id: str | None = None
+    summary_report_md: str | None = None
+    boundary_ok: bool = True
+    boundary_violations: list[str] = Field(default_factory=list)
+    total_cost_usd: float = 0.0
+    created_at: str = ""
+    updated_at: str = ""
+    completed_at: str | None = None
+    tasks: list[DagTaskStatusItem] = Field(default_factory=list)
+    worktrees: list[WorktreeInfo] = Field(default_factory=list)

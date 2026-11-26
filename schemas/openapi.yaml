@@ -642,6 +642,11 @@ paths:
     get:
       tags: [Code Orchestrator]
       summary: Список прогонов мультиагентного оркестратора
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         "200":
           description: Прогоны оркестратора
@@ -665,6 +670,9 @@ paths:
                 conversation_id: { type: string }
                 prompt: { type: string }
                 planner_model_id: { type: string }
+                execution_mode_hint:
+                  type: string
+                  enum: [single_cli_agent, multi_agent_orchestrator]
       responses:
         "201":
           description: Прогон создан и ожидает утверждения плана
@@ -688,6 +696,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OrchestratorRun" }
 
+  /orchestrator/runs/{run_id}/plan:
+    put:
+      tags: [Code Orchestrator]
+      summary: Редактирование DAG-плана до утверждения (перевалидация циклов и allowed_paths)
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrchestratorPlanUpdateRequest" }
+      responses:
+        "200":
+          description: Обновлённый и провалидированный DAG-план
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
+
   /orchestrator/runs/{run_id}/approve:
     post:
       tags: [Code Orchestrator]
@@ -697,9 +726,43 @@ paths:
           in: path
           required: true
           schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrchestratorApproveRequest" }
       responses:
         "202":
           description: Исполнение запущено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
+
+  /orchestrator/runs/{run_id}/tasks/{task_id}/logs:
+    get:
+      tags: [Code Orchestrator]
+      summary: Пагинация кольцевого буфера терминальных логов узла DAG
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+      responses:
+        "200":
+          description: Чанки логов задачи
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorTaskLogsResponse" }
 
   /orchestrator/runs/{run_id}/merge:
     post:
@@ -710,14 +773,43 @@ paths:
           in: path
           required: true
           schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrchestratorMergeRequest" }
       responses:
         "200":
           description: Ветки объединены и очищены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
 
   /orchestrator/runs/{run_id}/rollback:
     post:
       tags: [Code Orchestrator]
-      summary: Аварийный откат прогона к snapshot-тегу и очистка worktree
+      summary: Прерывание активного прогона (Abort), аварийный откат к snapshot-тегу и очистка worktrees
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrchestratorRollbackRequest" }
+      responses:
+        "200":
+          description: Прогон остановлен / откатан, worktrees очищены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
+
+  /orchestrator/runs/{run_id}/cleanup:
+    post:
+      tags: [Code Orchestrator]
+      summary: Принудительная очистка и prune временных worktree/веток прогона
       parameters:
         - name: run_id
           in: path
@@ -725,7 +817,10 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: Откат выполнен
+          description: Состояние прогона после очистки worktrees
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrchestratorRun" }
 
   /pipelines:
     get:
@@ -1611,19 +1706,273 @@ components:
         updated_at: { type: string, format: date-time }
         messages: { type: array, items: { $ref: "#/components/schemas/ChatMessage" } }
 
+    OrchestratorRunStatus:
+      type: string
+      enum:
+        [
+          PLANNING,
+          AWAITING_PLAN_APPROVAL,
+          CONTRACT_FREEZING,
+          EXECUTING,
+          VERIFYING,
+          AWAITING_MERGE_APPROVAL,
+          MERGING,
+          COMPLETED,
+          FAILED,
+          ROLLED_BACK,
+          CANCELLED,
+        ]
+
+    DagTaskStatus:
+      type: string
+      enum:
+        [
+          PENDING,
+          BLOCKED,
+          WORKTREE_READY,
+          RUNNING,
+          VERIFYING,
+          SELF_HEALING,
+          COMPLETED,
+          FAILED,
+          ESCALATED,
+          SKIPPED,
+        ]
+
+    WorktreeStatus:
+      type: string
+      enum: [ACTIVE, MERGED, PRUNED, PENDING_CLEANUP, FAILED]
+
+    ContractFreezeStep:
+      type: object
+      required: [step_id, description, target_files]
+      properties:
+        step_id: { type: string }
+        description: { type: string }
+        target_files: { type: array, items: { type: string } }
+        commands: { type: array, items: { type: string } }
+
+    DagTaskSpec:
+      type: object
+      required:
+        - task_key
+        - title
+        - description
+        - depends_on
+        - assigned_provider_id
+        - allowed_paths
+        - forbidden_paths
+        - verification_commands
+        - acceptance_criteria
+      properties:
+        task_key: { type: string }
+        title: { type: string }
+        description: { type: string }
+        depends_on: { type: array, items: { type: string } }
+        assigned_provider_id: { type: string }
+        assigned_model_id: { type: [string, "null"] }
+        allowed_paths: { type: array, items: { type: string } }
+        forbidden_paths: { type: array, items: { type: string } }
+        required_skills: { type: array, items: { type: string } }
+        verification_commands: { type: array, items: { type: string } }
+        acceptance_criteria: { type: array, items: { type: string } }
+        max_attempts: { type: integer, minimum: 1, maximum: 3, default: 3 }
+        timeout_sec: { type: integer, minimum: 60, maximum: 3600, default: 900 }
+
+    DagPlan:
+      type: object
+      required:
+        - schema_version
+        - run_id
+        - project_id
+        - goal_summary
+        - planner_model_id
+        - base_branch
+        - contract_freeze_steps
+        - tasks
+        - post_merge_verification_commands
+      properties:
+        schema_version: { type: string }
+        run_id: { type: string }
+        project_id: { type: string }
+        goal_summary: { type: string }
+        planner_model_id: { type: string }
+        base_branch: { type: string }
+        contract_freeze_steps:
+          type: array
+          items: { $ref: "#/components/schemas/ContractFreezeStep" }
+        tasks:
+          type: array
+          items: { $ref: "#/components/schemas/DagTaskSpec" }
+        post_merge_verification_commands: { type: array, items: { type: string } }
+        agents_md_update_policy: { type: string, default: orchestrator_only_after_merge }
+
+    OrchestratorPlanUpdateRequest:
+      type: object
+      required: [tasks]
+      properties:
+        goal_summary: { type: string }
+        contract_freeze_steps:
+          type: array
+          items: { $ref: "#/components/schemas/ContractFreezeStep" }
+        tasks:
+          type: array
+          items: { $ref: "#/components/schemas/DagTaskSpec" }
+        post_merge_verification_commands: { type: array, items: { type: string } }
+
+    OrchestratorApproveRequest:
+      type: object
+      properties:
+        decision_note: { type: [string, "null"] }
+
+    OrchestratorMergeRequest:
+      type: object
+      properties:
+        approval_id: { type: [string, "null"] }
+        decision_note: { type: [string, "null"] }
+        update_agents_md: { type: boolean, default: false }
+
+    OrchestratorRollbackRequest:
+      type: object
+      properties:
+        reason: { type: [string, "null"] }
+        cleanup_worktrees: { type: boolean, default: true }
+
+    OrchestratorDiffFile:
+      type: object
+      required: [path, change_type, within_allowed_paths]
+      properties:
+        path: { type: string }
+        change_type: { type: string, enum: [A, M, D, R, U] }
+        insertions: { type: integer, minimum: 0 }
+        deletions: { type: integer, minimum: 0 }
+        within_allowed_paths: { type: boolean }
+        violation_reason: { type: [string, "null"] }
+
+    WorktreeInfo:
+      type: object
+      required: [id, run_id, dag_task_id, branch_name, worktree_path, base_commit, status, pending_cleanup]
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        dag_task_id: { type: string }
+        branch_name: { type: string }
+        worktree_path: { type: string }
+        base_commit: { type: string }
+        head_commit: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/WorktreeStatus" }
+        pending_cleanup: { type: boolean }
+        boundary_ok: { type: boolean, default: true }
+        boundary_violations: { type: array, items: { type: string } }
+        changed_files:
+          type: array
+          items: { $ref: "#/components/schemas/OrchestratorDiffFile" }
+        diff_patch: { type: string }
+        created_at: { type: string, format: date-time }
+        removed_at: { type: [string, "null"], format: date-time }
+
+    DagTaskStatusItem:
+      type: object
+      required:
+        - id
+        - run_id
+        - task_key
+        - title
+        - description
+        - depends_on
+        - assigned_provider_id
+        - allowed_paths
+        - forbidden_paths
+        - verification_commands
+        - status
+        - attempt_count
+        - max_attempts
+      properties:
+        id: { type: string }
+        run_id: { type: string }
+        task_key: { type: string }
+        title: { type: string }
+        description: { type: string }
+        depends_on: { type: array, items: { type: string } }
+        assigned_provider_id: { type: string }
+        assigned_model_id: { type: [string, "null"] }
+        allowed_paths: { type: array, items: { type: string } }
+        forbidden_paths: { type: array, items: { type: string } }
+        verification_commands: { type: array, items: { type: string } }
+        acceptance_criteria: { type: array, items: { type: string } }
+        status: { $ref: "#/components/schemas/DagTaskStatus" }
+        attempt_count: { type: integer }
+        max_attempts: { type: integer }
+        last_stderr: { type: [string, "null"] }
+        report_path: { type: [string, "null"] }
+        report_content: { type: [string, "null"] }
+        exit_code: { type: [integer, "null"] }
+        worktree_path: { type: [string, "null"] }
+        branch_name: { type: [string, "null"] }
+        boundary_ok: { type: boolean, default: true }
+        boundary_violations: { type: array, items: { type: string } }
+        changed_files:
+          type: array
+          items: { $ref: "#/components/schemas/OrchestratorDiffFile" }
+        diff_patch: { type: string }
+        started_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+
+    OrchestratorTaskLogEntry:
+      type: object
+      required: [seq, stream, timestamp, chunk_utf8]
+      properties:
+        seq: { type: integer }
+        stream: { type: string, enum: [stdout, stderr, system] }
+        timestamp: { type: string, format: date-time }
+        chunk_utf8: { type: string }
+
+    OrchestratorTaskLogsResponse:
+      type: object
+      required: [run_id, dag_task_id, total_lines, offset, items]
+      properties:
+        run_id: { type: string }
+        dag_task_id: { type: string }
+        total_lines: { type: integer }
+        offset: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OrchestratorTaskLogEntry" }
+
     OrchestratorRun:
       type: object
-      required: [id, project_id, status, base_branch, base_commit, rollback_tag]
+      required: [id, project_id, planner_model_id, status, base_branch, base_commit, rollback_tag, tasks]
       properties:
         id: { type: string }
         project_id: { type: string }
-        status:
-          type: string
-          enum: [PLANNING, AWAITING_PLAN_APPROVAL, CONTRACT_FREEZING, EXECUTING, VERIFYING, AWAITING_MERGE_APPROVAL, MERGING, COMPLETED, FAILED, ROLLED_BACK, CANCELLED]
+        conversation_id: { type: [string, "null"] }
+        goal_summary: { type: string }
+        planner_model_id: { type: string }
+        status: { $ref: "#/components/schemas/OrchestratorRunStatus" }
         base_branch: { type: string }
         base_commit: { type: string }
         rollback_tag: { type: string }
-        tasks: { type: array, items: { type: object } }
+        dag_plan: { $ref: "#/components/schemas/DagPlan" }
+        execution_levels:
+          type: array
+          items:
+            type: array
+            items: { type: string }
+        approval_id: { type: [string, "null"] }
+        merge_approval_id: { type: [string, "null"] }
+        summary_report_md: { type: [string, "null"] }
+        boundary_ok: { type: boolean, default: true }
+        boundary_violations: { type: array, items: { type: string } }
+        total_cost_usd: { type: number }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        tasks:
+          type: array
+          items: { $ref: "#/components/schemas/DagTaskStatusItem" }
+        worktrees:
+          type: array
+          items: { $ref: "#/components/schemas/WorktreeInfo" }
 
     Artifact:
       type: object

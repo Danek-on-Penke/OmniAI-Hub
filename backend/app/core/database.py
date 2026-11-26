@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -17,6 +18,7 @@ from app.core.models import (
     AuditLogEntry,
     AuditSeverity,
     CircuitState,
+    CliConfig,
     Contour,
     CostTier,
     ModelConfig,
@@ -87,6 +89,55 @@ def build_builtin_mock_provider() -> ProviderConfig:
                 role_tags=["flagship_reasoning", "code_planner"],
                 supported_categories=list(range(1, 26)),
                 latency_class="balanced",
+            ),
+        ],
+    )
+
+
+def build_builtin_mock_cli_provider() -> ProviderConfig:
+    """Return built-in offline Contour C mock CLI worker provider for Stage 4 dev/E2E runs."""
+    return ProviderConfig(
+        id="mock_cli",
+        display_name="Mock CLI Worker (Offline Contour C)",
+        contour=Contour.CLI_AGENT_BRIDGE,
+        enabled=True,
+        proxy_policy=ProxyPolicy.DIRECT,
+        proxy_profile_id="direct",
+        timeout_sec=120.0,
+        cli_config=CliConfig(
+            binary=sys.executable,
+            args_template=[
+                "-m",
+                "app.orchestrator.mock_cli_worker",
+                "--worktree",
+                "{worktree_path}",
+                "--task-key",
+                "{task_key}",
+            ],
+            supports_worktree_cwd=True,
+            utf8_required=True,
+        ),
+        quota=ProviderQuotaConfig(
+            quota_mode=QuotaMode.UNLIMITED_LOCAL,
+            budget_currency="NONE",
+            monthly_budget=0.0,
+        ),
+        models=[
+            ModelConfig(
+                slug="mock-cli-worker",
+                display_name="Mock CLI Code Worker",
+                enabled=True,
+                cost_tier=CostTier.LOCAL_FREE,
+                modalities=["text", "code", "tool_use"],
+                context_window=128000,
+                max_output_tokens=8192,
+                currency="NONE",
+                billing_unit="subscription_included",
+                input_price=0.0,
+                output_price=0.0,
+                role_tags=["code_worker", "mock_cli"],
+                supported_categories=[4, 5, 6, 7, 8, 25],
+                latency_class="fast",
             ),
         ],
     )
@@ -182,8 +233,11 @@ class DatabaseManager:
     ) -> None:
         """Sync proxy_profiles, providers, models, quota_buckets, and circuit_breakers into SQLite."""
         providers = list(registry.providers)
-        if include_mock and all(p.id != "mock" for p in providers):
-            providers.append(build_builtin_mock_provider())
+        if include_mock:
+            if all(p.id != "mock" for p in providers):
+                providers.append(build_builtin_mock_provider())
+            if all(p.id != "mock_cli" for p in providers):
+                providers.append(build_builtin_mock_cli_provider())
 
         conn = await self.open_connection()
         try:
