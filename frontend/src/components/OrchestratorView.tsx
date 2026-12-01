@@ -45,6 +45,8 @@ import type {
   ProviderModel,
   ProviderStatus,
 } from "../types/api";
+import { GlassCheckbox } from "./GlassCheckbox";
+import { GlassSelect } from "./GlassSelect";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface OrchestratorViewProps {
@@ -90,47 +92,47 @@ const RUN_STATUS_META: Record<
 > = {
   PLANNING: {
     label: "Планирование",
-    badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-200",
+    badgeClass: "border-[#B56840]/35 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]",
   },
   AWAITING_PLAN_APPROVAL: {
-    label: "Ожидает утверждения плана (HITL)",
-    badgeClass: "border-amber-500/50 bg-amber-500/15 text-amber-200",
+    label: "Ожидает утверждения плана",
+    badgeClass: "border-amber-700/30 bg-amber-100/80 text-amber-900",
   },
   CONTRACT_FREEZING: {
     label: "Фиксация контрактов",
-    badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-200",
+    badgeClass: "border-[#B56840]/35 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]",
   },
   EXECUTING: {
     label: "Исполнение DAG",
-    badgeClass: "border-indigo-500/50 bg-indigo-500/20 text-indigo-200",
+    badgeClass: "border-[#B56840]/45 bg-[rgba(181,104,64,0.16)] text-[#8C4A28]",
   },
   VERIFYING: {
     label: "Верификация",
-    badgeClass: "border-violet-500/40 bg-violet-500/15 text-violet-200",
+    badgeClass: "border-[#B56840]/35 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]",
   },
   AWAITING_MERGE_APPROVAL: {
-    label: "Ожидает Merge (HITL)",
-    badgeClass: "border-amber-500/50 bg-amber-500/20 text-amber-200",
+    label: "Ожидает подтверждения Merge",
+    badgeClass: "border-amber-700/30 bg-amber-100/80 text-amber-900",
   },
   MERGING: {
     label: "Слияние веток",
-    badgeClass: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200",
+    badgeClass: "border-emerald-700/25 bg-emerald-50/85 text-emerald-800",
   },
   COMPLETED: {
     label: "Завершён",
-    badgeClass: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+    badgeClass: "border-emerald-700/25 bg-emerald-50/85 text-emerald-800",
   },
   FAILED: {
     label: "Ошибка",
-    badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+    badgeClass: "border-rose-700/25 bg-rose-50/85 text-rose-800",
   },
   ROLLED_BACK: {
     label: "Откачен",
-    badgeClass: "border-orange-500/40 bg-orange-500/15 text-orange-200",
+    badgeClass: "border-rose-700/25 bg-rose-50/85 text-rose-800",
   },
   CANCELLED: {
     label: "Отменён",
-    badgeClass: "border-slate-600 bg-slate-800/70 text-slate-300",
+    badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/75 text-hub-textMuted",
   },
 };
 
@@ -140,53 +142,53 @@ const TASK_STATUS_META: Record<
 > = {
   PENDING: {
     label: "PENDING",
-    cardClass: "border-hub-border bg-hub-bg/80",
-    badgeClass: "bg-slate-800 text-slate-300 border-slate-700",
+    cardClass: "border-[#B8A898]/45 bg-white/50",
+    badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/80 text-hub-textMuted",
   },
   BLOCKED: {
     label: "BLOCKED",
-    cardClass: "border-slate-700 bg-slate-900/60 opacity-85",
-    badgeClass: "bg-slate-800 text-slate-400 border-slate-700",
+    cardClass: "border-[#B8A898]/40 bg-[#EAE3DA]/55 opacity-85",
+    badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/80 text-hub-textMuted",
   },
   WORKTREE_READY: {
     label: "WORKTREE",
-    cardClass: "border-sky-500/40 bg-sky-500/5",
-    badgeClass: "bg-sky-500/15 text-sky-200 border-sky-500/40",
+    cardClass: "border-[#B56840]/40 bg-[rgba(181,104,64,0.06)]",
+    badgeClass: "border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]",
   },
   RUNNING: {
     label: "RUNNING",
-    cardClass: "border-indigo-500/70 bg-indigo-500/10",
-    badgeClass: "bg-indigo-500/25 text-indigo-200 border-indigo-400/50",
+    cardClass: "border-[#B56840]/60 bg-[rgba(181,104,64,0.1)] shadow-sm",
+    badgeClass: "border-[#B56840]/40 bg-[rgba(181,104,64,0.18)] text-[#8C4A28]",
   },
   VERIFYING: {
     label: "VERIFYING",
-    cardClass: "border-violet-500/60 bg-violet-500/10",
-    badgeClass: "bg-violet-500/20 text-violet-200 border-violet-400/50",
+    cardClass: "border-[#B56840]/50 bg-[rgba(181,104,64,0.08)]",
+    badgeClass: "border-[#B56840]/35 bg-[rgba(181,104,64,0.15)] text-[#8C4A28]",
   },
   SELF_HEALING: {
     label: "HEALING",
-    cardClass: "border-amber-500/60 bg-amber-500/10",
-    badgeClass: "bg-amber-500/20 text-amber-200 border-amber-400/50",
+    cardClass: "border-amber-700/40 bg-amber-50/75",
+    badgeClass: "border-amber-700/30 bg-amber-100/85 text-amber-900",
   },
   COMPLETED: {
     label: "COMPLETED",
-    cardClass: "border-emerald-500/50 bg-emerald-500/10",
-    badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+    cardClass: "border-emerald-700/35 bg-emerald-50/70",
+    badgeClass: "border-emerald-700/25 bg-emerald-100/80 text-emerald-800",
   },
   FAILED: {
     label: "FAILED",
-    cardClass: "border-rose-500/60 bg-rose-500/10",
-    badgeClass: "bg-rose-500/20 text-rose-300 border-rose-500/40",
+    cardClass: "border-rose-700/40 bg-rose-50/75",
+    badgeClass: "border-rose-700/25 bg-rose-100/80 text-rose-800",
   },
   ESCALATED: {
     label: "ESCALATED",
-    cardClass: "border-orange-500/60 bg-orange-500/10",
-    badgeClass: "bg-orange-500/20 text-orange-200 border-orange-500/40",
+    cardClass: "border-amber-700/45 bg-amber-50/80",
+    badgeClass: "border-amber-700/30 bg-amber-100/85 text-amber-900",
   },
   SKIPPED: {
     label: "SKIPPED",
-    cardClass: "border-slate-700 bg-slate-900/50",
-    badgeClass: "bg-slate-800 text-slate-400 border-slate-700",
+    cardClass: "border-[#B8A898]/40 bg-[#EAE3DA]/55",
+    badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/80 text-hub-textMuted",
   },
 };
 
@@ -252,18 +254,18 @@ function renderDiffLineClass(line: string): string {
     line.startsWith("--- ") ||
     line.startsWith("+++ ")
   ) {
-    return "font-semibold text-slate-200 bg-slate-900/70";
+    return "font-semibold text-hub-text bg-[#EAE3DA]/85";
   }
   if (line.startsWith("@@")) {
-    return "text-sky-300 bg-sky-500/10";
+    return "font-medium text-[#8C4A28] bg-[rgba(181,104,64,0.12)]";
   }
   if (line.startsWith("+")) {
-    return "text-emerald-200 bg-emerald-500/15";
+    return "text-emerald-900 bg-emerald-500/15";
   }
   if (line.startsWith("-")) {
-    return "text-rose-200 bg-rose-500/15";
+    return "text-rose-900 bg-rose-500/15";
   }
-  return "text-slate-300";
+  return "text-hub-textSecondary";
 }
 
 const NON_PLANNER_MODEL_RE =
@@ -791,52 +793,49 @@ export function OrchestratorView({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-hub-bg">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
       {/* Top Toolbar: Runs selector + New Run toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hub-border bg-hub-surface px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#B8A898]/25 px-5 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
-            <Workflow className="h-4 w-4 text-hub-accent" />
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-hub-text">
+            <Workflow className="h-4 w-4 text-[#8C4A28]" />
             <span>Оркестратор кода</span>
           </div>
 
-          <select
+          <GlassSelect
+            ariaLabel="Выбор DAG-прогона"
+            size="sm"
             value={activeOrchestratorRunId ?? ""}
-            onChange={(e) => {
-              setActiveOrchestratorRunId(e.target.value || null);
+            onChange={(nextId) => {
+              setActiveOrchestratorRunId(nextId || null);
               setActionErrors([]);
             }}
-            aria-label="Выбор DAG-прогона"
-            className="max-w-[340px] rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-hub-accent focus:outline-none"
-          >
-            {runs.length === 0 ? (
-              <option value="">Нет запусков DAG</option>
-            ) : (
-              runs.map((r) => {
-                const st = orchestratorRunEvents[r.id]?.status ?? r.status;
-                return (
-                  <option key={r.id} value={r.id}>
-                    [{st}] {r.goal_summary.slice(0, 48)}
-                  </option>
-                );
-              })
-            )}
-          </select>
+            placeholder="Нет запусков DAG"
+            options={runs.map((r) => {
+              const st = orchestratorRunEvents[r.id]?.status ?? r.status;
+              return {
+                value: r.id,
+                label: r.goal_summary.slice(0, 48),
+                description: RUN_STATUS_META[st]?.label ?? st,
+              };
+            })}
+            className="max-w-[340px]"
+          />
 
           <button
             type="button"
             onClick={() => void invalidateRunQueries(run?.id)}
             title="Обновить список и состояние DAG"
-            className="inline-flex items-center gap-1 rounded-lg border border-hub-border bg-hub-bg px-2 py-1.5 text-xs text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-hub-textSecondary hover:text-hub-text"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5 text-[#8C4A28]" />
           </button>
         </div>
 
         <button
           type="button"
           onClick={() => setShowNewRunForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover"
+          className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>{showNewRunForm ? "Скрыть форму" : "Новый DAG-прогон"}</span>
@@ -845,17 +844,17 @@ export function OrchestratorView({
 
       {/* Collapsible New Run Panel */}
       {showNewRunForm && (
-        <div className="border-b border-hub-border bg-hub-elevated/40 px-4 py-3">
+        <div className="border-b border-[#B8A898]/25 bg-white/25 px-5 py-3.5">
           {projects.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+            <div className="glass-inner-card flex flex-wrap items-center justify-between gap-3 rounded-[18px] px-4 py-3 text-xs text-hub-textSecondary">
               <span>
                 Для запуска оркестратора нужен хотя бы один Git-проект с
-                включённым локальным путём.
+                локальным путём.
               </span>
               <button
                 type="button"
                 onClick={onNavigateToProjects}
-                className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-2.5 py-1 font-medium text-slate-950 hover:bg-amber-400"
+                className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs"
               >
                 <FolderGit2 className="h-3.5 w-3.5" />
                 <span>Открыть Проекты</span>
@@ -868,67 +867,65 @@ export function OrchestratorView({
                 if (!selectedProjectId || !newPrompt.trim()) return;
                 createRunMutation.mutate();
               }}
-              className="space-y-2.5"
+              className="glass-inner-card space-y-3 rounded-[20px] p-4"
             >
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                    Проект (Git repository)
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    Проект
                   </label>
-                  <select
+                  <GlassSelect
+                    ariaLabel="Проект для оркестрации"
+                    size="sm"
                     value={selectedProjectId}
-                    onChange={(e) => setSelectedProjectId(e.target.value)}
-                    className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-hub-accent focus:outline-none"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.default_branch})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setSelectedProjectId}
+                    options={projects.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} (${p.default_branch})`,
+                    }))}
+                    className="w-full"
+                  />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                    Модель планировщика DAG
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    Модель планировщика
                   </label>
-                  <select
+                  <GlassSelect
+                    ariaLabel="Модель планировщика DAG"
+                    size="sm"
                     value={plannerModelId}
-                    onChange={(e) => setPlannerModelId(e.target.value)}
-                    className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-hub-accent focus:outline-none"
-                  >
-                    {plannerModelOptions.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setPlannerModelId}
+                    options={plannerModelOptions.map((m) => ({
+                      value: m.id,
+                      label: m.label,
+                    }))}
+                    className="w-full"
+                  />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                     Режим исполнения
                   </label>
-                  <select
+                  <GlassSelect
+                    ariaLabel="Режим исполнения"
+                    size="sm"
                     value={executionModeHint}
-                    onChange={(e) =>
-                      setExecutionModeHint(
-                        e.target.value as
-                          | "auto"
-                          | "multi_agent_orchestrator"
-                          | "single_cli_agent",
-                      )
-                    }
-                    className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-200 focus:border-hub-accent focus:outline-none"
-                  >
-                    <option value="auto">Авто (DAG по сложности)</option>
-                    <option value="multi_agent_orchestrator">
-                      Мультиагентный DAG (parallel worktrees)
-                    </option>
-                    <option value="single_cli_agent">
-                      Один CLI-воркер (1 worktree)
-                    </option>
-                  </select>
+                    onChange={setExecutionModeHint}
+                    options={[
+                      { value: "auto", label: "Авто (DAG по сложности)" },
+                      {
+                        value: "multi_agent_orchestrator",
+                        label: "Мультиагентный DAG (worktrees)",
+                      },
+                      {
+                        value: "single_cli_agent",
+                        label: "Один CLI-воркер (1 worktree)",
+                      },
+                    ]}
+                    className="w-full"
+                  />
                 </div>
               </div>
 
@@ -938,7 +935,7 @@ export function OrchestratorView({
                   value={newPrompt}
                   onChange={(e) => setNewPrompt(e.target.value)}
                   placeholder="Опишите задачу разработки (например: «Реализовать два независимых модуля A и B с тестами в проекте»)..."
-                  className="min-w-0 flex-1 rounded-lg border border-hub-border bg-hub-bg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-hub-accent focus:outline-none"
+                  className="glass-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs placeholder:text-hub-textMuted"
                 />
                 <button
                   type="submit"
@@ -947,7 +944,7 @@ export function OrchestratorView({
                     !selectedProjectId ||
                     !newPrompt.trim()
                   }
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-hub-accent px-4 py-2 text-xs font-semibold text-white transition hover:bg-hub-accentHover disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-amber-glass tactile-btn inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {createRunMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -959,7 +956,7 @@ export function OrchestratorView({
               </div>
 
               {createErrors.length > 0 && (
-                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                <div className="rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
                   {createErrors.map((err, i) => (
                     <div key={i}>{err}</div>
                   ))}
@@ -973,20 +970,20 @@ export function OrchestratorView({
       {/* Main Content */}
       {!run ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <Workflow className="mb-3 h-10 w-10 text-slate-600" />
-          <h2 className="text-base font-semibold text-slate-200">
+          <Workflow className="mb-3 h-10 w-10 text-[#8C4A28]/70" />
+          <h2 className="text-base font-semibold text-hub-text">
             Нет активного DAG-прогона
           </h2>
-          <p className="mt-1 max-w-md text-xs text-slate-400">
-            Создайте новый DAG-прогон выше или выберите проект во вкладке
-            «Память → Проекты», чтобы разбить задачу на параллельные
-            git worktree-ветки с изоляцией границ и HITL Merge Gate.
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-hub-textSecondary">
+            Создайте новый DAG-прогон выше или выберите проект в разделе «Память →
+            Проекты», чтобы разбить задачу на изолированные git-ветки с проверкой
+            границ и HITL Merge Gate.
           </p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Run Status & HITL Control Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hub-border bg-hub-surface/70 px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#B8A898]/25 bg-white/25 px-5 py-3">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 {effectiveRunStatus && (
@@ -1001,31 +998,34 @@ export function OrchestratorView({
                 )}
 
                 {effectiveRunBoundaryOk ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-hub-ok/25 bg-hub-okBg px-2.5 py-0.5 text-[11px] font-medium text-hub-ok">
                     <ShieldCheck className="h-3 w-3" />
                     <span>Границы OK</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                  <span
+                    title="PATH_BOUNDARY_VIOLATION"
+                    className="inline-flex items-center gap-1 rounded-full border border-hub-err/30 bg-hub-errBg px-2.5 py-0.5 text-[11px] font-semibold text-hub-err"
+                  >
                     <ShieldAlert className="h-3 w-3" />
-                    <span>PATH_BOUNDARY_VIOLATION</span>
+                    <span>Нарушение границ</span>
                   </span>
                 )}
 
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-400">
-                  <GitBranch className="h-3 w-3" />
+                <span
+                  title={`Тег отката: ${run.rollback_tag}`}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-hub-textMuted"
+                >
+                  <GitBranch className="h-3 w-3 text-[#8C4A28]" />
                   <span>{run.base_branch}</span>
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">
-                  tag: {run.rollback_tag}
                 </span>
               </div>
 
-              <div className="truncate text-xs font-medium text-slate-100">
+              <div className="truncate text-xs font-medium text-hub-text">
                 {run.goal_summary}
               </div>
               {liveRunMessage && (
-                <div className="truncate text-[11px] text-sky-300">
+                <div className="truncate text-[11px] font-medium text-[#8C4A28]">
                   {liveRunMessage}
                 </div>
               )}
@@ -1034,15 +1034,13 @@ export function OrchestratorView({
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2">
               {effectiveRunStatus === "AWAITING_MERGE_APPROVAL" && (
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-[11px] text-slate-300">
-                  <input
-                    type="checkbox"
+                <div className="glass-code-surface rounded-xl px-2.5 py-1.5">
+                  <GlassCheckbox
                     checked={updateAgentsMd}
-                    onChange={(e) => setUpdateAgentsMd(e.target.checked)}
-                    className="accent-hub-accent"
+                    onChange={setUpdateAgentsMd}
+                    label="Обновить AGENTS.md"
                   />
-                  <span>Обновить AGENTS.md</span>
-                </label>
+                </div>
               )}
 
               <button
@@ -1051,12 +1049,12 @@ export function OrchestratorView({
                 onClick={() => mergeRunMutation.mutate()}
                 title={
                   effectiveRunStatus !== "AWAITING_MERGE_APPROVAL"
-                    ? "Merge доступен только в статусе AWAITING_MERGE_APPROVAL"
+                    ? "Слияние доступно после завершения верификации всех задач"
                     : !effectiveRunBoundaryOk
-                      ? "Merge заблокирован из-за нарушения границ allowed_paths"
+                      ? "Слияние заблокировано из-за нарушения границ allowed_paths"
                       : "Утвердить слияние worktree-веток в целевую ветку"
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                className="tactile-btn inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-[#DDD4CA] disabled:text-hub-textMuted disabled:shadow-none"
               >
                 {mergeRunMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1071,14 +1069,14 @@ export function OrchestratorView({
                   type="button"
                   disabled={isMutatingRun}
                   onClick={() => rollbackRunMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="tactile-btn inline-flex items-center gap-1.5 rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-1.5 text-xs font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {rollbackRunMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RotateCcw className="h-3.5 w-3.5" />
                   )}
-                  <span>Отменить (Abort & Rollback)</span>
+                  <span>Отменить и откатить</span>
                 </button>
               )}
 
@@ -1088,12 +1086,12 @@ export function OrchestratorView({
                     type="button"
                     disabled={isMutatingRun}
                     onClick={() => cleanupRunMutation.mutate()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white disabled:opacity-50"
+                    className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:opacity-50"
                   >
                     {cleanupRunMutation.isPending ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5 text-[#8C4A28]" />
                     )}
                     <span>Очистить worktrees</span>
                   </button>
@@ -1102,12 +1100,12 @@ export function OrchestratorView({
           </div>
 
           {!effectiveRunBoundaryOk && (
-            <div className="flex items-start gap-2 border-b border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs text-rose-200">
-              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-start gap-2 border-b border-hub-err/25 bg-hub-errBg px-5 py-2.5 text-xs text-hub-err">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <div className="font-semibold">
                   Слияние заблокировано: обнаружено нарушение границ{" "}
-                  <code>allowed_paths</code>!
+                  <code>allowed_paths</code>.
                 </div>
                 {run.boundary_violations.length > 0 && (
                   <ul className="mt-1 list-disc pl-4 font-mono text-[11px]">
@@ -1121,7 +1119,7 @@ export function OrchestratorView({
           )}
 
           {actionErrors.length > 0 && (
-            <div className="border-b border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            <div className="border-b border-hub-err/25 bg-hub-errBg px-5 py-2 text-xs text-hub-err">
               {actionErrors.map((e, i) => (
                 <div key={i}>{e}</div>
               ))}
@@ -1131,20 +1129,20 @@ export function OrchestratorView({
           {/* Split Workspace: Left DAG + Plan Editor | Right Inspector */}
           <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
             {/* Left column: DAG Graph & Pre-approval Editor */}
-            <div className="flex min-h-0 flex-col overflow-y-auto border-b border-hub-border lg:col-span-6 lg:border-b-0 lg:border-r">
+            <div className="flex min-h-0 flex-col overflow-y-auto border-b border-[#B8A898]/25 lg:col-span-6 lg:border-b-0 lg:border-r">
               {/* Interactive DAG Graph Canvas */}
-              <div className="border-b border-hub-border bg-hub-bg/60 p-4">
+              <div className="border-b border-[#B8A898]/25 p-4">
                 <div className="mb-3 flex items-center justify-between">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Граф исполнения (DAG · уровни {dagColumns.length})
+                  <div className="text-xs font-semibold uppercase tracking-wider text-hub-textMuted">
+                    Граф исполнения · уровней {dagColumns.length}
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="tabular-nums text-[11px] text-hub-textMuted">
                     Узлов: {run.tasks.length} · Worktrees:{" "}
                     {run.worktrees.length}
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border border-hub-border bg-hub-surface/60 p-4">
+                <div className="glass-inner-card overflow-x-auto rounded-[20px] p-4">
                   <div ref={dagCanvasRef} className="relative min-w-max">
                     {/* SVG dependency edges overlay */}
                     <svg
@@ -1161,7 +1159,7 @@ export function OrchestratorView({
                           markerHeight="6"
                           orient="auto-start-reverse"
                         >
-                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#9E8E7E" />
                         </marker>
                         <marker
                           id="dag-arrow-active"
@@ -1172,7 +1170,7 @@ export function OrchestratorView({
                           markerHeight="6"
                           orient="auto-start-reverse"
                         >
-                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#B56840" />
                         </marker>
                       </defs>
                       {edges.map((edge) => {
@@ -1185,10 +1183,10 @@ export function OrchestratorView({
                             fill="none"
                             stroke={
                               edge.highlighted
-                                ? "#818cf8"
+                                ? "#B56840"
                                 : edge.completedUpstream
-                                  ? "#10b981"
-                                  : "#475569"
+                                  ? "#15803D"
+                                  : "#A89989"
                             }
                             strokeWidth={edge.highlighted ? 2.2 : 1.5}
                             strokeDasharray={
@@ -1207,7 +1205,7 @@ export function OrchestratorView({
                     <div className="relative z-10 flex items-start gap-8">
                       {dagColumns.map((col, colIdx) => (
                         <div key={colIdx} className="flex flex-col gap-3">
-                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-hub-textMuted">
                             Уровень {colIdx + 1}
                           </div>
                           {col.map((task) => {
@@ -1222,18 +1220,18 @@ export function OrchestratorView({
                                   cardRefs.current[task.task_key] = el;
                                 }}
                                 onClick={() => setSelectedTaskId(task.id)}
-                                className={`w-60 rounded-xl border p-3 text-left transition ${meta.cardClass} ${
+                                className={`w-60 rounded-2xl border p-3 text-left transition ${meta.cardClass} ${
                                   isSelected
-                                    ? "ring-2 ring-hub-accent ring-offset-2 ring-offset-hub-bg"
-                                    : "hover:border-slate-500"
+                                    ? "ring-2 ring-[#B56840] ring-offset-2 ring-offset-[#F4EFE9]"
+                                    : "hover:border-[#B56840]/50 hover:shadow-sm"
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="truncate font-mono text-[11px] font-semibold text-slate-200">
+                                  <span className="truncate font-mono text-[11px] font-semibold text-[#8C4A28]">
                                     {task.task_key}
                                   </span>
                                   <span
-                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${meta.badgeClass}`}
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${meta.badgeClass}`}
                                   >
                                     {(live.status === "RUNNING" ||
                                       live.status === "VERIFYING" ||
@@ -1253,20 +1251,20 @@ export function OrchestratorView({
                                   </span>
                                 </div>
 
-                                <div className="mt-1 line-clamp-2 text-xs font-medium text-white">
+                                <div className="mt-1.5 line-clamp-2 text-xs font-semibold text-hub-text">
                                   {task.title}
                                 </div>
 
-                                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
-                                  <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-slate-300">
+                                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-hub-textMuted">
+                                  <span className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 font-mono text-hub-textSecondary">
                                     {task.assigned_provider_id}
                                   </span>
-                                  <span>
+                                  <span className="tabular-nums">
                                     Попытка {live.attemptCount}/
                                     {task.max_attempts}
                                   </span>
                                   {!live.boundaryOk && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 font-semibold text-rose-300">
+                                    <span className="inline-flex items-center gap-0.5 rounded-full bg-hub-errBg px-2 py-0.5 font-semibold text-hub-err">
                                       <AlertTriangle className="h-2.5 w-2.5" />
                                       Границы!
                                     </span>
@@ -1285,15 +1283,21 @@ export function OrchestratorView({
               {/* Pre-start Plan Approval & Editor */}
               {effectiveRunStatus === "AWAITING_PLAN_APPROVAL" && draftPlan && (
                 <div className="space-y-3 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-[#B56840]/40 bg-[rgba(181,104,64,0.1)] p-3.5">
                     <div>
-                      <div className="text-xs font-semibold text-amber-200">
+                      <div className="text-xs font-semibold text-hub-text">
                         Редактор плана перед запуском (HITL)
                       </div>
-                      <div className="text-[11px] text-amber-200/80">
+                      <div className="text-[11px] text-hub-textSecondary">
                         Проверьте или скорректируйте{" "}
-                        <code>allowed_paths</code>, провайдеров и зависимости{" "}
-                        <code>depends_on</code>, затем утвердите план.
+                        <code className="font-mono text-[#8C4A28]">
+                          allowed_paths
+                        </code>
+                        , провайдеров и зависимости{" "}
+                        <code className="font-mono text-[#8C4A28]">
+                          depends_on
+                        </code>
+                        , затем утвердите план.
                       </div>
                     </div>
 
@@ -1306,12 +1310,12 @@ export function OrchestratorView({
                           approveRunMutation.isPending
                         }
                         onClick={() => savePlanMutation.mutate(draftPlan)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {savePlanMutation.isPending ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Save className="h-3.5 w-3.5" />
+                          <Save className="h-3.5 w-3.5 text-[#8C4A28]" />
                         )}
                         <span>Сохранить план</span>
                       </button>
@@ -1323,7 +1327,7 @@ export function OrchestratorView({
                           savePlanMutation.isPending
                         }
                         onClick={() => approveRunMutation.mutate()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+                        className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {approveRunMutation.isPending ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1336,7 +1340,7 @@ export function OrchestratorView({
                   </div>
 
                   {planErrors.length > 0 && (
-                    <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 p-3 text-xs text-rose-200">
+                    <div className="rounded-xl border border-hub-err/30 bg-hub-errBg p-3 text-xs text-hub-err">
                       <div className="mb-1 font-semibold">
                         Ошибки валидации DAG-плана:
                       </div>
@@ -1349,8 +1353,8 @@ export function OrchestratorView({
                   )}
 
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                      Общая цель прогона (goal_summary)
+                    <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                      Общая цель прогона
                     </label>
                     <input
                       type="text"
@@ -1362,133 +1366,142 @@ export function OrchestratorView({
                         });
                         setPlanDirty(true);
                       }}
-                      className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                      className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
                     />
                   </div>
 
                   <div className="space-y-3">
-                    {draftPlan.tasks.map((taskSpec) => (
-                      <div
-                        key={taskSpec.task_key}
-                        className="space-y-2 rounded-xl border border-hub-border bg-hub-surface p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-hub-accent">
-                            {taskSpec.task_key}
-                          </span>
-                          <select
-                            value={taskSpec.assigned_provider_id}
-                            onChange={(e) =>
-                              updateDraftTask(taskSpec.task_key, {
-                                assigned_provider_id: e.target.value,
-                              })
-                            }
-                            aria-label={`Провайдер для ${taskSpec.task_key}`}
-                            className="rounded-md border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-200"
-                          >
-                            {cliProviderOptions.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.display_name} ({p.id})
-                              </option>
-                            ))}
-                            {!cliProviderOptions.some(
-                              (p) => p.id === taskSpec.assigned_provider_id,
-                            ) && (
-                              <option value={taskSpec.assigned_provider_id}>
-                                {taskSpec.assigned_provider_id}
-                              </option>
-                            )}
-                          </select>
-                        </div>
+                    {draftPlan.tasks.map((taskSpec) => {
+                      const providerSelectOptions = cliProviderOptions.map(
+                        (p) => ({
+                          value: p.id,
+                          label: `${p.display_name} (${p.id})`,
+                        }),
+                      );
+                      if (
+                        !providerSelectOptions.some(
+                          (o) => o.value === taskSpec.assigned_provider_id,
+                        )
+                      ) {
+                        providerSelectOptions.push({
+                          value: taskSpec.assigned_provider_id,
+                          label: taskSpec.assigned_provider_id,
+                        });
+                      }
+                      return (
+                        <div
+                          key={taskSpec.task_key}
+                          className="glass-inner-card space-y-2.5 rounded-[18px] p-3.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-semibold text-[#8C4A28]">
+                              {taskSpec.task_key}
+                            </span>
+                            <GlassSelect
+                              ariaLabel={`Провайдер для ${taskSpec.task_key}`}
+                              size="xs"
+                              align="right"
+                              value={taskSpec.assigned_provider_id}
+                              onChange={(val) =>
+                                updateDraftTask(taskSpec.task_key, {
+                                  assigned_provider_id: val,
+                                })
+                              }
+                              options={providerSelectOptions}
+                            />
+                          </div>
 
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[10px] font-medium text-hub-textSecondary">
+                                Заголовок
+                              </label>
+                              <input
+                                type="text"
+                                value={taskSpec.title}
+                                onChange={(e) =>
+                                  updateDraftTask(taskSpec.task_key, {
+                                    title: e.target.value,
+                                  })
+                                }
+                                className="glass-input w-full rounded-xl px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[10px] font-medium text-hub-textSecondary">
+                                Зависимости (через запятую)
+                              </label>
+                              <input
+                                type="text"
+                                value={taskSpec.depends_on.join(", ")}
+                                onChange={(e) =>
+                                  updateDraftTask(taskSpec.task_key, {
+                                    depends_on: splitListInput(e.target.value),
+                                  })
+                                }
+                                placeholder="например: task_a"
+                                className="glass-input w-full rounded-xl px-2.5 py-1.5 font-mono text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[10px] font-medium text-hub-textSecondary">
+                                Разрешённые пути (allowed_paths)
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={taskSpec.allowed_paths.join("\n")}
+                                onChange={(e) =>
+                                  updateDraftTask(taskSpec.task_key, {
+                                    allowed_paths: splitListInput(
+                                      e.target.value,
+                                    ),
+                                  })
+                                }
+                                className="glass-input w-full rounded-xl px-2.5 py-1.5 font-mono text-[11px] text-emerald-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[10px] font-medium text-hub-textSecondary">
+                                Запрещённые пути (forbidden_paths)
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={taskSpec.forbidden_paths.join("\n")}
+                                onChange={(e) =>
+                                  updateDraftTask(taskSpec.task_key, {
+                                    forbidden_paths: splitListInput(
+                                      e.target.value,
+                                    ),
+                                  })
+                                }
+                                className="glass-input w-full rounded-xl px-2.5 py-1.5 font-mono text-[11px] text-rose-900"
+                              />
+                            </div>
+                          </div>
+
                           <div>
-                            <label className="mb-1 block text-[10px] text-slate-400">
-                              Заголовок
+                            <label className="mb-1 block text-[10px] font-medium text-hub-textSecondary">
+                              Команды верификации
                             </label>
                             <input
                               type="text"
-                              value={taskSpec.title}
+                              value={taskSpec.verification_commands.join(", ")}
                               onChange={(e) =>
                                 updateDraftTask(taskSpec.task_key, {
-                                  title: e.target.value,
-                                })
-                              }
-                              className="w-full rounded-md border border-hub-border bg-hub-bg px-2 py-1 text-xs text-slate-100"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-[10px] text-slate-400">
-                              Зависимости (depends_on, через запятую)
-                            </label>
-                            <input
-                              type="text"
-                              value={taskSpec.depends_on.join(", ")}
-                              onChange={(e) =>
-                                updateDraftTask(taskSpec.task_key, {
-                                  depends_on: splitListInput(e.target.value),
-                                })
-                              }
-                              placeholder="например: task_a"
-                              className="w-full rounded-md border border-hub-border bg-hub-bg px-2 py-1 font-mono text-xs text-slate-100"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <div>
-                            <label className="mb-1 block text-[10px] text-slate-400">
-                              Разрешённые пути (allowed_paths)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={taskSpec.allowed_paths.join("\n")}
-                              onChange={(e) =>
-                                updateDraftTask(taskSpec.task_key, {
-                                  allowed_paths: splitListInput(e.target.value),
-                                })
-                              }
-                              className="w-full rounded-md border border-hub-border bg-hub-bg px-2 py-1 font-mono text-[11px] text-emerald-200"
-                            />
-                          </div>
-                          <div>
-                            <label className="mb-1 block text-[10px] text-slate-400">
-                              Запрещённые пути (forbidden_paths)
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={taskSpec.forbidden_paths.join("\n")}
-                              onChange={(e) =>
-                                updateDraftTask(taskSpec.task_key, {
-                                  forbidden_paths: splitListInput(
+                                  verification_commands: splitListInput(
                                     e.target.value,
                                   ),
                                 })
                               }
-                              className="w-full rounded-md border border-hub-border bg-hub-bg px-2 py-1 font-mono text-[11px] text-rose-200"
+                              className="glass-input w-full rounded-xl px-2.5 py-1.5 font-mono text-[11px]"
                             />
                           </div>
                         </div>
-
-                        <div>
-                          <label className="mb-1 block text-[10px] text-slate-400">
-                            Команды верификации (verification_commands)
-                          </label>
-                          <input
-                            type="text"
-                            value={taskSpec.verification_commands.join(", ")}
-                            onChange={(e) =>
-                              updateDraftTask(taskSpec.task_key, {
-                                verification_commands: splitListInput(
-                                  e.target.value,
-                                ),
-                              })
-                            }
-                            className="w-full rounded-md border border-hub-border bg-hub-bg px-2 py-1 font-mono text-[11px] text-slate-200"
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1498,8 +1511,8 @@ export function OrchestratorView({
                 TERMINAL_RUN_STATUSES.has(effectiveRunStatus) &&
                 run.summary_report_md && (
                   <div className="p-4">
-                    <div className="rounded-xl border border-hub-border bg-hub-surface p-3">
-                      <div className="mb-2 text-xs font-semibold text-slate-200">
+                    <div className="glass-inner-card rounded-[20px] p-4">
+                      <div className="mb-2 text-xs font-semibold text-hub-text">
                         Сводка прогона
                       </div>
                       <MarkdownRenderer content={run.summary_report_md} />
@@ -1509,22 +1522,22 @@ export function OrchestratorView({
             </div>
 
             {/* Right column: 3-Tab Task Inspector */}
-            <div className="flex min-h-0 flex-col overflow-hidden bg-hub-surface/40 lg:col-span-6">
+            <div className="flex min-h-0 flex-col overflow-hidden bg-transparent lg:col-span-6">
               {selectedTask && selectedTaskLive ? (
                 <>
                   {/* Selected Task Header */}
-                  <div className="border-b border-hub-border bg-hub-surface px-4 py-2.5">
+                  <div className="border-b border-[#B8A898]/25 bg-white/25 px-4 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-hub-accent">
+                          <span className="font-mono text-xs font-semibold text-[#8C4A28]">
                             {selectedTask.task_key}
                           </span>
-                          <span className="truncate text-xs font-semibold text-white">
+                          <span className="truncate text-xs font-semibold text-hub-text">
                             {selectedTask.title}
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-hub-textMuted">
                           {selectedTaskLive.branchName && (
                             <span>ветка: {selectedTaskLive.branchName}</span>
                           )}
@@ -1533,58 +1546,61 @@ export function OrchestratorView({
                               <span
                                 className={
                                   selectedTaskLive.exitCode === 0
-                                    ? "text-emerald-300"
-                                    : "text-rose-300"
+                                    ? "font-semibold text-hub-ok"
+                                    : "font-semibold text-hub-err"
                                 }
                               >
                                 exit: {selectedTaskLive.exitCode}
                               </span>
                             )}
-                          <span>
+                          <span
+                            title={`Разрешённые пути: ${selectedTask.allowed_paths.join(", ")}`}
+                            className="truncate max-w-[260px]"
+                          >
                             allowed: {selectedTask.allowed_paths.join(", ")}
                           </span>
                         </div>
                       </div>
 
-                      {/* Inspector Tabs */}
-                      <div className="flex items-center gap-1 rounded-lg border border-hub-border bg-hub-bg p-0.5">
+                      {/* Inspector Segmented Tabs */}
+                      <div className="glass-segmented flex items-center gap-1 rounded-xl p-1">
                         <button
                           type="button"
                           onClick={() => setInspectorTab("terminal")}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                          className={`tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
                             inspectorTab === "terminal"
-                              ? "bg-hub-accent text-white"
-                              : "text-slate-400 hover:text-slate-200"
+                              ? "glass-segmented-tab-active"
+                              : "text-hub-textSecondary hover:text-hub-text"
                           }`}
                         >
-                          <Terminal className="h-3.5 w-3.5" />
+                          <Terminal className="h-3.5 w-3.5 text-[#8C4A28]" />
                           <span>Терминал</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setInspectorTab("diff")}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                          className={`tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
                             inspectorTab === "diff"
-                              ? "bg-hub-accent text-white"
-                              : "text-slate-400 hover:text-slate-200"
+                              ? "glass-segmented-tab-active"
+                              : "text-hub-textSecondary hover:text-hub-text"
                           }`}
                         >
-                          <Code2 className="h-3.5 w-3.5" />
+                          <Code2 className="h-3.5 w-3.5 text-[#8C4A28]" />
                           <span>Diff & Границы</span>
                           {!selectedTaskLive.boundaryOk && (
-                            <span className="h-2 w-2 rounded-full bg-rose-400" />
+                            <span className="h-2 w-2 rounded-full bg-hub-err" />
                           )}
                         </button>
                         <button
                           type="button"
                           onClick={() => setInspectorTab("report")}
-                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                          className={`tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
                             inspectorTab === "report"
-                              ? "bg-hub-accent text-white"
-                              : "text-slate-400 hover:text-slate-200"
+                              ? "glass-segmented-tab-active"
+                              : "text-hub-textSecondary hover:text-hub-text"
                           }`}
                         >
-                          <FileText className="h-3.5 w-3.5" />
+                          <FileText className="h-3.5 w-3.5 text-[#8C4A28]" />
                           <span>Отчёт</span>
                         </button>
                       </div>
@@ -1593,103 +1609,99 @@ export function OrchestratorView({
 
                   {/* Inspector Body */}
                   {inspectorTab === "terminal" && (
-                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                      <div className="flex items-center justify-between border-b border-hub-border/60 bg-slate-950/70 px-4 py-1.5 text-[11px] text-slate-400">
-                        <span>
-                          CLI / ConPTY поток ({terminalEntries.length} строк)
-                        </span>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={autoScrollTerminal}
-                            onChange={(e) =>
-                              setAutoScrollTerminal(e.target.checked)
-                            }
-                            className="accent-hub-accent"
-                          />
-                          <span>Автопрокрутка</span>
-                        </label>
-                      </div>
-
-                      <div className="min-h-0 flex-1 overflow-y-auto bg-slate-950 p-3 font-mono text-xs leading-relaxed">
-                        {terminalEntries.length === 0 ? (
-                          <div className="text-slate-500">
-                            Вывод CLI/PTY пока отсутствует. После запуска DAG
-                            строки stdout/stderr появятся здесь в реальном
-                            времени.
-                          </div>
-                        ) : (
-                          terminalEntries.map((entry, idx) => (
-                            <div
-                              key={`${entry.line_no}-${idx}`}
-                              className={`whitespace-pre-wrap break-words ${
-                                entry.stream === "stderr"
-                                  ? "text-rose-300"
-                                  : entry.stream === "system"
-                                    ? "text-amber-300"
-                                    : "text-emerald-100"
-                              }`}
-                            >
-                              <span className="mr-2 select-none text-[10px] text-slate-600">
-                                {String(entry.line_no).padStart(3, "0")}
-                              </span>
-                              <span>{entry.chunk_utf8}</span>
-                              {entry.redacted && (
-                                <span className="ml-2 rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">
-                                  REDACTED
-                                </span>
-                              )}
-                            </div>
-                          ))
-                        )}
-                        <div ref={terminalBottomRef} />
-                      </div>
-
-                      {/* Stdin Form */}
-                      <form
-                        onSubmit={handleSendStdin}
-                        className="flex items-center gap-2 border-t border-hub-border bg-hub-surface px-3 py-2"
-                      >
-                        <input
-                          type="text"
-                          value={stdinValue}
-                          onChange={(e) => setStdinValue(e.target.value)}
-                          placeholder={
-                            selectedTaskLive.status === "RUNNING" ||
-                            selectedTaskLive.status === "SELF_HEALING"
-                              ? "Отправить ввод в stdin (Enter)..."
-                              : `stdin (задача в статусе ${selectedTaskLive.status})`
-                          }
-                          className="min-w-0 flex-1 rounded-lg border border-hub-border bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-hub-accent focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!stdinValue}
-                          className="inline-flex items-center gap-1 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <Send className="h-3.5 w-3.5" />
-                          <span>Отправить</span>
-                        </button>
-                      </form>
-                      {stdinFeedback && (
-                        <div className="bg-rose-500/10 px-3 py-1 text-[11px] text-rose-300">
-                          {stdinFeedback}
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+                      <div className="glass-terminal flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px]">
+                        <div className="flex items-center justify-between border-b border-white/10 bg-black/20 px-4 py-2 text-[11px] text-[#DFD2C5]">
+                          <span className="tabular-nums">
+                            CLI / ConPTY поток · {terminalEntries.length} строк
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-2 select-none text-[11px] text-[#DFD2C5]">
+                            <GlassCheckbox
+                              checked={autoScrollTerminal}
+                              onChange={setAutoScrollTerminal}
+                              ariaLabel="Автопрокрутка терминала"
+                            />
+                            <span>Автопрокрутка</span>
+                          </label>
                         </div>
-                      )}
+
+                        <div className="min-h-0 flex-1 overflow-y-auto p-3.5 font-mono text-xs leading-relaxed">
+                          {terminalEntries.length === 0 ? (
+                            <div className="text-[#B8AAA0]">
+                              Вывод CLI/PTY пока отсутствует. После запуска DAG
+                              строки stdout/stderr появятся здесь в реальном
+                              времени.
+                            </div>
+                          ) : (
+                            terminalEntries.map((entry, idx) => (
+                              <div
+                                key={`${entry.line_no}-${idx}`}
+                                className={`whitespace-pre-wrap break-words ${
+                                  entry.stream === "stderr"
+                                    ? "text-rose-300"
+                                    : entry.stream === "system"
+                                      ? "text-[#F3C391]"
+                                      : "text-[#F5EFE8]"
+                                }`}
+                              >
+                                <span className="mr-2 select-none text-[10px] text-[#8E7F74]">
+                                  {String(entry.line_no).padStart(3, "0")}
+                                </span>
+                                <span>{entry.chunk_utf8}</span>
+                                {entry.redacted && (
+                                  <span className="ml-2 rounded border border-[#D9956E]/35 bg-[#B56840]/25 px-1.5 py-0.5 text-[10px] text-[#EDC2A8]">
+                                    REDACTED
+                                  </span>
+                                )}
+                              </div>
+                            ))
+                          )}
+                          <div ref={terminalBottomRef} />
+                        </div>
+
+                        {/* Stdin Form */}
+                        <form
+                          onSubmit={handleSendStdin}
+                          className="flex items-center gap-2 border-t border-white/10 bg-black/25 px-3 py-2.5"
+                        >
+                          <input
+                            type="text"
+                            value={stdinValue}
+                            onChange={(e) => setStdinValue(e.target.value)}
+                            placeholder={
+                              selectedTaskLive.status === "RUNNING" ||
+                              selectedTaskLive.status === "SELF_HEALING"
+                                ? "Отправить ввод в stdin (Enter)..."
+                                : `stdin (статус: ${selectedTaskLive.status})`
+                            }
+                            className="min-w-0 flex-1 rounded-xl border border-[#C4764E]/35 bg-black/35 px-3 py-1.5 font-mono text-xs text-[#FFFAF4] placeholder:text-[#B8AAA0] focus:border-[#D9956E] focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!stdinValue}
+                            className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Отправить</span>
+                          </button>
+                        </form>
+                        {stdinFeedback && (
+                          <div className="bg-rose-950/60 px-3 py-1.5 text-[11px] text-rose-200">
+                            {stdinFeedback}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
                   {inspectorTab === "diff" && (
-                    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
                       {(!selectedTaskLive.boundaryOk ||
                         selectedTaskLive.boundaryViolations.length > 0) && (
-                        <div className="rounded-xl border border-rose-500/50 bg-rose-500/15 p-3 text-xs text-rose-200">
+                        <div className="rounded-xl border border-hub-err/30 bg-hub-errBg p-3.5 text-xs text-hub-err">
                           <div className="flex items-center gap-1.5 font-semibold">
-                            <ShieldAlert className="h-4 w-4 text-rose-400" />
-                            <span>
-                              Нарушение границ allowed_paths (
-                              PATH_BOUNDARY_VIOLATION)
-                            </span>
+                            <ShieldAlert className="h-4 w-4 shrink-0" />
+                            <span>Нарушение границ allowed_paths</span>
                           </div>
                           <ul className="mt-1.5 list-disc space-y-0.5 pl-5 font-mono text-[11px]">
                             {selectedTaskLive.boundaryViolations.map(
@@ -1701,12 +1713,12 @@ export function OrchestratorView({
                         </div>
                       )}
 
-                      <div>
-                        <div className="mb-2 text-xs font-semibold text-slate-300">
+                      <div className="glass-inner-card rounded-[20px] p-4">
+                        <div className="mb-2.5 text-xs font-semibold text-hub-text">
                           Изменённые файлы ({effectiveChangedFiles.length})
                         </div>
                         {effectiveChangedFiles.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-hub-border p-3 text-xs text-slate-500">
+                          <div className="glass-code-surface rounded-xl p-3 text-xs text-hub-textMuted">
                             Пока нет зафиксированных изменений в worktree.
                           </div>
                         ) : (
@@ -1714,35 +1726,35 @@ export function OrchestratorView({
                             {effectiveChangedFiles.map((f, idx) => (
                               <div
                                 key={`${f.path}-${idx}`}
-                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                                   f.within_allowed_paths
-                                    ? "border-hub-border bg-hub-bg"
-                                    : "border-rose-500/50 bg-rose-500/10"
+                                    ? "border-[#B8A898]/35 bg-white/45"
+                                    : "border-hub-err/35 bg-hub-errBg"
                                 }`}
                               >
                                 <div className="flex min-w-0 items-center gap-2 font-mono">
-                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-200">
+                                  <span className="rounded-md border border-[#B8A898]/40 bg-[#EAE3DA]/80 px-1.5 py-0.5 text-[10px] font-bold text-hub-textSecondary">
                                     {f.change_type}
                                   </span>
-                                  <span className="truncate text-slate-100">
+                                  <span className="truncate text-hub-text">
                                     {f.path}
                                   </span>
                                 </div>
 
-                                <div className="flex items-center gap-2 text-[11px]">
-                                  <span className="font-mono text-emerald-300">
+                                <div className="tabular-nums flex items-center gap-2 text-[11px]">
+                                  <span className="font-mono font-medium text-hub-ok">
                                     +{f.insertions}
                                   </span>
-                                  <span className="font-mono text-rose-300">
+                                  <span className="font-mono font-medium text-hub-err">
                                     -{f.deletions}
                                   </span>
                                   {f.within_allowed_paths ? (
-                                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                    <span className="rounded-full bg-hub-okBg px-2 py-0.5 text-[10px] font-medium text-hub-ok">
                                       OK
                                     </span>
                                   ) : (
-                                    <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
-                                      {f.violation_reason ?? "OUT_OF_BOUNDS"}
+                                    <span className="rounded-full bg-hub-errBg px-2 py-0.5 text-[10px] font-semibold text-hub-err">
+                                      {f.violation_reason ?? "Вне границ"}
                                     </span>
                                   )}
                                 </div>
@@ -1752,20 +1764,20 @@ export function OrchestratorView({
                         )}
                       </div>
 
-                      <div>
-                        <div className="mb-2 text-xs font-semibold text-slate-300">
+                      <div className="glass-inner-card rounded-[20px] p-4">
+                        <div className="mb-2.5 text-xs font-semibold text-hub-text">
                           Patch Diff
                         </div>
                         {!effectiveDiffPatch ? (
-                          <div className="rounded-lg border border-dashed border-hub-border p-3 text-xs text-slate-500">
+                          <div className="glass-code-surface rounded-xl p-3 text-xs text-hub-textMuted">
                             Diff-патч пуст.
                           </div>
                         ) : (
-                          <pre className="overflow-x-auto rounded-xl border border-hub-border bg-slate-950 p-3 font-mono text-[11px] leading-5">
+                          <pre className="glass-code-surface overflow-x-auto rounded-xl p-3 font-mono text-[11px] leading-5">
                             {effectiveDiffPatch.split("\n").map((line, i) => (
                               <div
                                 key={i}
-                                className={`px-1.5 ${renderDiffLineClass(line)}`}
+                                className={`rounded px-1.5 ${renderDiffLineClass(line)}`}
                               >
                                 {line || " "}
                               </div>
@@ -1778,13 +1790,13 @@ export function OrchestratorView({
 
                   {inspectorTab === "report" && (
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-                      <div className="rounded-xl border border-hub-border bg-hub-bg p-4">
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-hub-border pb-2">
-                          <span className="text-xs font-semibold text-slate-200">
+                      <div className="glass-inner-card rounded-[20px] p-5">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8A898]/25 pb-2.5">
+                          <span className="text-xs font-semibold text-hub-text">
                             Отчёт воркера ({selectedTask.task_key})
                           </span>
                           {selectedTask.report_path && (
-                            <span className="font-mono text-[11px] text-slate-400">
+                            <span className="font-mono text-[11px] text-hub-textMuted">
                               {selectedTask.report_path}
                             </span>
                           )}
@@ -1794,15 +1806,15 @@ export function OrchestratorView({
                             content={selectedTask.report_content}
                           />
                         ) : (
-                          <div className="text-xs text-slate-500">
+                          <div className="text-xs text-hub-textMuted">
                             Отчёт <code>.hub/reports/task-{selectedTask.task_key}.md</code> ещё не сформирован.
                           </div>
                         )}
                       </div>
 
                       {run.summary_report_md && (
-                        <div className="rounded-xl border border-hub-border bg-hub-bg p-4">
-                          <div className="mb-2 border-b border-hub-border pb-2 text-xs font-semibold text-slate-200">
+                        <div className="glass-inner-card rounded-[20px] p-5">
+                          <div className="mb-2.5 border-b border-[#B8A898]/25 pb-2 text-xs font-semibold text-hub-text">
                             Итоговый отчёт оркестратора
                           </div>
                           <MarkdownRenderer content={run.summary_report_md} />
@@ -1812,7 +1824,7 @@ export function OrchestratorView({
                   )}
                 </>
               ) : (
-                <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-500">
+                <div className="flex flex-1 items-center justify-center p-6 text-xs text-hub-textMuted">
                   Выберите узел DAG слева для просмотра терминала, diff и
                   отчёта.
                 </div>

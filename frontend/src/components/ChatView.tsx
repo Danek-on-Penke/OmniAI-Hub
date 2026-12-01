@@ -1,10 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
+  type UIEvent,
 } from "react";
 import {
   AlertCircle,
@@ -18,14 +21,23 @@ import {
   Cpu,
   FileCode,
   FolderGit2,
+  Layers,
   Loader2,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Wrench,
   X,
 } from "lucide-react";
-import { MarkdownRenderer } from "./MarkdownRenderer";
+import {
+  NEW_CHAT_DRAFT_KEY,
+  useHubStore,
+  type ActiveStreamState,
+  type ChatContextChip,
+  type MemoryTab,
+} from "../store/useHubStore";
+import { GlassSelect } from "./GlassSelect";
 import type {
   ChatMessage,
   MessageUsage,
@@ -38,14 +50,20 @@ import type {
   TriagePreviewResponse,
 } from "../types/api";
 import type { SystemErrorPayload } from "../types/ws";
-import type { ActiveStreamState, MemoryTab } from "../store/useHubStore";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 
-export interface ChatContextChip {
-  kind: "skill" | "obsidian" | "file";
-  id: string;
-  label: string;
-  sublabel?: string;
-}
+export type { ChatContextChip };
+
+const EMPTY_CHIPS: ChatContextChip[] = [];
+
+const BLOCK_HUMAN_LABELS: Record<string, string> = {
+  I: "Текст и аналитика",
+  II: "Код и автоматизация",
+  III: "Графика и видео",
+  IV: "Голос и музыка",
+  V: "Бизнес и наука",
+  VI: "Gamedev и AI-инфра",
+};
 
 export interface SendChatPayload {
   prompt: string;
@@ -53,9 +71,11 @@ export interface SendChatPayload {
   mentioned_obsidian_notes: string[];
   mentioned_files: string[];
   project_id?: string;
+  draftKeyToClear?: string;
 }
 
 interface ChatViewProps {
+  headerSlot?: ReactNode;
   conversationId: string | null;
   messages: ChatMessage[];
   activeStreams: Record<string, ActiveStreamState>;
@@ -82,7 +102,8 @@ interface ChatViewProps {
 }
 
 interface StarterPromptCard {
-  badge: string;
+  icon: "layers" | "shield" | "book";
+  tag: string;
   title: string;
   description: string;
   prompt: string;
@@ -90,26 +111,26 @@ interface StarterPromptCard {
 
 const STARTER_PROMPTS: StarterPromptCard[] = [
   {
-    badge: "Архитектура • Demo",
-    title: "Контуры и локальный шлюз",
-    description:
-      "Проверка офлайн-режима через mock/mock-fast и разбор архитектуры контуров A/B/C/D.",
+    icon: "layers",
+    tag: "Контуры A–D",
+    title: "Контуры и шлюз",
+    description: "Четыре контура интеграции и локальная память на SQLite.",
     prompt:
       "Кратко объясни роль 4 контуров интеграции OmniAI Hub (A/B/C/D) и как работает Local-First SQLite + per-boot токен.",
   },
   {
-    badge: "Код и Guardrails • Demo",
-    title: "Аудит безопасности Windows 11",
-    description:
-      "Быстрый тест ответа модели со стримингом и квитанцией маршрутизации.",
+    icon: "shield",
+    tag: "Guardrails",
+    title: "Защита Windows 11",
+    description: "Контроль путей, процессы и аудит без облачных ключей.",
     prompt:
       "Перечисли 5 ключевых правил защиты путей и процессов на Windows 11 из контракта OmniAI Hub (SafePathResolver, Job Objects, UTF-8).",
   },
   {
-    badge: "Память и MCP • Demo",
-    title: "Obsidian RAG + Двусторонний MCP",
-    description:
-      "Демонстрация квитанции, токенов и проверки режима без внешних API-ключей.",
+    icon: "book",
+    tag: "RAG · MCP",
+    title: "Obsidian и MCP-мост",
+    description: "Гибридный поиск по заметкам и безопасные инструменты.",
     prompt:
       "Как в OmniAI Hub объединяются поиск FTS5 + sqlite-vec через RRF и двусторонний MCP с Guardrails?",
   },
@@ -215,6 +236,14 @@ function uniqueStrings(items: string[]): string[] {
   return Array.from(new Set(items.map((item) => item.trim()).filter(Boolean)));
 }
 
+function formatProxyHuman(receipt: RoutingReceipt): string {
+  if (receipt.proxy_policy_applied === "DIRECT") return "Прямой канал";
+  if (receipt.proxy_policy_applied === "PROXY_POOL") return "Пул прокси";
+  return receipt.egress_country
+    ? `Прокси · ${receipt.egress_country}`
+    : "Фикс. прокси";
+}
+
 function ObsidianRefPill({
   item,
   onClick,
@@ -233,12 +262,11 @@ function ObsidianRefPill({
       type="button"
       onClick={onClick}
       disabled={!onClick}
-      title={item.rel_path}
-      className="inline-flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200 transition hover:border-amber-400/60 hover:bg-amber-500/20 disabled:cursor-default disabled:hover:bg-amber-500/10"
+      title={score ? `${item.rel_path} (${score})` : item.rel_path}
+      className="glass-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium disabled:cursor-default"
     >
-      <BookOpen className="h-3 w-3 shrink-0 text-amber-400" />
-      <span className="max-w-[220px] truncate font-medium">{label}</span>
-      {score && <span className="text-[10px] text-amber-300/75">{score}</span>}
+      <BookOpen className="h-3 w-3 shrink-0 text-hub-warn" />
+      <span className="max-w-[220px] truncate">{label}</span>
     </button>
   );
 }
@@ -283,56 +311,47 @@ function RoutingReceiptCard({
     : receipt.escalation_targets[0];
 
   return (
-    <div className="mt-2 rounded-lg border border-hub-border bg-hub-bg/80 px-3 py-2 text-xs text-slate-300">
+    <div className="mt-2 rounded-2xl border border-hub-border/75 bg-hub-panel/80 px-3.5 py-2 text-xs text-hub-textSecondary backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded bg-hub-elevated px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
-            <Cpu className="h-3 w-3 text-sky-400" />
-            {receipt.model_id}
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-hub-text">
+            <Cpu className="h-3.5 w-3.5 text-hub-accentText" />
+            <span>{receipt.model_id}</span>
           </span>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">
-            {receipt.execution_mode}
+
+          <span className="text-hub-borderStrong">·</span>
+
+          <span
+            title={`Политика сети: ${receipt.proxy_policy_applied}`}
+            className="text-[11px] text-hub-textMuted"
+          >
+            {formatProxyHuman(receipt)}
           </span>
-          {receipt.triage_source && (
-            <span
-              title={`Источник Triage: ${receipt.triage_source}${receipt.triage_latency_ms !== undefined ? ` (${receipt.triage_latency_ms} ms)` : ""}`}
-              className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
-            >
-              {receipt.triage_source}
-              {receipt.triage_latency_ms !== undefined
-                ? ` · ${receipt.triage_latency_ms}ms`
-                : ""}
-            </span>
-          )}
+
           {receipt.fallback_used && (
             <span
               title={
                 receipt.fallback_reason ??
-                "Сработал автоматический fallback на резервного провайдера"
+                "Сработал автоматический переход на резервного провайдера"
               }
-              className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300"
+              className="inline-flex items-center gap-1 rounded-full bg-hub-warnBg px-2 py-0.5 text-[11px] font-medium text-hub-warn"
             >
               <AlertTriangle className="h-3 w-3" />
-              FALLBACK
+              <span>Резерв</span>
             </span>
           )}
-          <span className="rounded bg-hub-elevated px-1.5 py-0.5 text-[10px] text-sky-300">
-            {receipt.proxy_policy_applied}
-            {receipt.egress_country ? ` (${receipt.egress_country})` : ""}
-          </span>
+
           {usage ? (
-            <>
-              <span className="text-[11px] text-slate-400">
-                {usage.latency_ms} ms • {usage.prompt_tokens}+
-                {usage.completion_tokens} tok
+            <span className="tabular-nums text-[11px] text-hub-textMuted">
+              · {usage.latency_ms} мс ·{" "}
+              {usage.prompt_tokens + usage.completion_tokens} ток ·{" "}
+              <span className="font-medium text-hub-textSecondary">
+                ${usage.cost_usd.toFixed(4)} ({usage.cost_rub.toFixed(2)} ₽)
               </span>
-              <span className="text-[11px] text-emerald-300">
-                ${usage.cost_usd.toFixed(5)} ({usage.cost_rub.toFixed(3)} ₽)
-              </span>
-            </>
+            </span>
           ) : (
-            <span className="text-[11px] text-slate-400">
-              оценка: ${receipt.estimated_cost_usd.toFixed(4)} (
+            <span className="tabular-nums text-[11px] text-hub-textMuted">
+              · оценка ~${receipt.estimated_cost_usd.toFixed(4)} (
               {receipt.estimated_cost_rub.toFixed(2)} ₽)
             </span>
           )}
@@ -342,34 +361,35 @@ function RoutingReceiptCard({
           {canEscalate && (
             <div className="inline-flex items-center gap-1">
               {receipt.escalation_targets.length > 1 && (
-                <select
-                  aria-label="Цель эскалации"
+                <GlassSelect
+                  ariaLabel="Цель эскалации"
+                  size="xs"
                   value={targetEscalateModel}
-                  onChange={(e) => setSelectedEscalateTarget(e.target.value)}
-                  className="max-w-[165px] rounded border border-hub-border bg-hub-panel px-1.5 py-0.5 font-mono text-[10px] text-slate-200 outline-none focus:border-hub-accent"
-                >
-                  {receipt.escalation_targets.map((target) => (
-                    <option key={target} value={target}>
-                      {target}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedEscalateTarget}
+                  options={receipt.escalation_targets.map((target) => ({
+                    value: target,
+                    label: target,
+                  }))}
+                  className="max-w-[175px] font-mono"
+                />
               )}
               <button
                 type="button"
                 onClick={() => onEscalate(receipt.id, targetEscalateModel)}
-                title={`Эскалировать на ${targetEscalateModel}`}
-                className="inline-flex items-center gap-1 rounded border border-hub-border bg-hub-elevated px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-hub-accent hover:text-white"
+                title={`Повторить на более мощной модели: ${targetEscalateModel}`}
+                className="glass-chip inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
               >
-                <ArrowUpRight className="h-3 w-3 text-hub-accent" />
+                <ArrowUpRight className="h-3 w-3 text-hub-accentText" />
                 <span>Эскалация</span>
               </button>
             </div>
           )}
+
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-hub-elevated hover:text-slate-200"
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium text-hub-textMuted transition hover:bg-hub-elevated hover:text-hub-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35"
           >
             <span>Детали</span>
             {expanded ? (
@@ -381,7 +401,7 @@ function RoutingReceiptCard({
         </div>
       </div>
 
-      {/* Stage 2 Context Summary Strip */}
+      {/* Activated Context Strip */}
       {hasContext && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-hub-border/60 pt-2">
           {activatedSkills.map((skillName) => (
@@ -390,9 +410,9 @@ function RoutingReceiptCard({
               type="button"
               onClick={() => onOpenSkill?.(skillName)}
               disabled={!onOpenSkill}
-              className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-200 transition hover:border-violet-400/60 hover:bg-violet-500/20 disabled:cursor-default"
+              className="glass-chip inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium disabled:cursor-default"
             >
-              <Sparkles className="h-3 w-3 text-violet-400" />
+              <Sparkles className="h-3 w-3 text-hub-accentText" />
               <span>@skill:{skillName}</span>
             </button>
           ))}
@@ -415,59 +435,75 @@ function RoutingReceiptCard({
               type="button"
               onClick={() => onOpenProjectFile?.(filePath)}
               disabled={!onOpenProjectFile}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/20 disabled:cursor-default"
+              className="glass-chip inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium disabled:cursor-default"
             >
-              <FileCode className="h-3 w-3 text-emerald-400" />
+              <FileCode className="h-3 w-3 text-hub-ok" />
               <span className="max-w-[200px] truncate">{filePath}</span>
             </button>
           ))}
         </div>
       )}
 
+      {/* Expandable Technical Details */}
       {expanded && (
-        <div className="mt-2 space-y-1 border-t border-hub-border/70 pt-2 text-[11px] text-slate-400">
-          <div className="flex flex-wrap gap-3">
+        <div className="mt-2 space-y-1.5 border-t border-hub-border/60 pt-2 text-[11px] text-hub-textMuted">
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
             <span>
-              Блок: <strong className="text-white">{receipt.block_id}</strong>
+              Блок: <strong className="text-hub-text">{receipt.block_id}</strong>
             </span>
             <span>
               Категория:{" "}
-              <strong className="text-white">
+              <strong className="text-hub-text">
                 #{receipt.category_id} ({receipt.category_slug})
               </strong>
             </span>
-            <span>
+            <span className="tabular-nums">
               Сложность:{" "}
-              <strong className="text-white">{receipt.complexity}/5</strong>
+              <strong className="text-hub-text">{receipt.complexity}/5</strong>
             </span>
             <span>
-              Контур: <strong className="text-white">{receipt.contour}</strong>
+              Режим:{" "}
+              <strong className="font-mono text-hub-text">
+                {receipt.execution_mode}
+              </strong>
+            </span>
+            <span>
+              Контур:{" "}
+              <strong className="font-mono text-hub-text">
+                {receipt.contour}
+              </strong>
             </span>
             <span>
               Уровень:{" "}
-              <strong className="text-white">{receipt.cost_tier}</strong>
+              <strong className="font-mono text-hub-text">
+                {receipt.cost_tier}
+              </strong>
             </span>
             {receipt.triage_source && (
-              <span>
+              <span className="tabular-nums">
                 Triage:{" "}
-                <strong className="text-white">{receipt.triage_source}</strong>
+                <strong className="font-mono text-hub-text">
+                  {receipt.triage_source}
+                </strong>
                 {receipt.triage_latency_ms !== undefined
-                  ? ` (${receipt.triage_latency_ms} ms)`
+                  ? ` (${receipt.triage_latency_ms} мс)`
                   : ""}
               </span>
             )}
           </div>
           {receipt.fallback_reason && (
-            <div className="text-amber-300">
-              <span className="font-medium">Fallback:</span>{" "}
+            <div className="text-hub-warn">
+              <span className="font-medium">Причина резервирования:</span>{" "}
               {receipt.fallback_reason}
             </div>
           )}
           <div>
-            <span className="font-medium text-slate-300">Причина выбора:</span>{" "}
+            <span className="font-medium text-hub-textSecondary">
+              Обоснование маршрута:
+            </span>{" "}
             {receipt.decision_reason}
           </div>
-          <div className="font-mono text-[10px] text-slate-500">
+          <div className="font-mono text-[11px] text-hub-textMuted">
             receipt_id: {receipt.id}
           </div>
         </div>
@@ -477,6 +513,7 @@ function RoutingReceiptCard({
 }
 
 export function ChatView({
+  headerSlot,
   conversationId,
   messages,
   activeStreams,
@@ -498,13 +535,30 @@ export function ChatView({
   onOpenSettings,
   onNavigateToMemory,
 }: ChatViewProps) {
-  const [input, setInput] = useState("");
+  const dialogKey = conversationId ?? NEW_CHAT_DRAFT_KEY;
+  const draftsByDialogId = useHubStore((s) => s.draftsByDialogId);
+  const setDialogDraft = useHubStore((s) => s.setDialogDraft);
+  const setDialogScrollTop = useHubStore((s) => s.setDialogScrollTop);
+  const settingsOpen = useHubStore((s) => s.settingsOpen);
+
+  const currentDraft = draftsByDialogId[dialogKey];
+  const input = currentDraft?.text ?? "";
+  const attachedChips = currentDraft?.chips ?? EMPTY_CHIPS;
+
+  const setInput = useCallback(
+    (text: string) => {
+      setDialogDraft(dialogKey, { text });
+    },
+    [dialogKey, setDialogDraft],
+  );
+
   const [cursorPos, setCursorPos] = useState(0);
-  const [attachedChips, setAttachedChips] = useState<ChatContextChip[]>([]);
   const [dismissedAtPos, setDismissedAtPos] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [triagePreview, setTriagePreview] =
     useState<TriagePreviewResponse | null>(null);
+  const [triageDetailsOpen, setTriageDetailsOpen] = useState(false);
+  const [isMultilineComposer, setIsMultilineComposer] = useState(false);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [triagePreviewError, setTriagePreviewError] = useState<string | null>(
     null,
@@ -517,7 +571,18 @@ export function ChatView({
   >([]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const restoredDialogRef = useRef<string | null>(null);
+  const lastRecordedScrollRef = useRef<{ dialogKey: string; top: number } | null>(
+    null,
+  );
+  const scrollFlushTimerRef = useRef<number | null>(null);
+  const prevScrollMetaRef = useRef<{
+    dialogKey: string;
+    count: number;
+    streamLen: number;
+  } | null>(null);
 
   const activeStream = streamingMessageId
     ? activeStreams[streamingMessageId]
@@ -527,12 +592,92 @@ export function ChatView({
     streamingMessageId && activeStreams[streamingMessageId],
   );
 
-  // Scroll to bottom when new messages or stream chunks arrive
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, activeStream?.content]);
+    setDismissedAtPos(null);
+    setTriagePreview(null);
+    setTriagePreviewError(null);
+    setTriageDetailsOpen(false);
+    const savedLen =
+      useHubStore.getState().draftsByDialogId[dialogKey]?.text.length ?? 0;
+    setCursorPos(savedLen);
+  }, [dialogKey]);
 
-  // Reset dismissed state when input changes or conversation resets
+  // Auto-resize composer textarea cleanly up to max-h-44 (176px) & toggle pill vs capsule radius
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const maxHeight = 176;
+    const rawScrollHeight = el.scrollHeight;
+    const nextHeight = Math.min(rawScrollHeight, maxHeight);
+    el.style.height = `${Math.max(nextHeight, 36)}px`;
+    el.style.overflowY = rawScrollHeight > maxHeight ? "auto" : "hidden";
+    const nextMultiline = rawScrollHeight > 46 || input.includes("\n");
+    setIsMultilineComposer((prev) =>
+      prev === nextMultiline ? prev : nextMultiline,
+    );
+  }, [dialogKey, input]);
+
+  // Quick keyboard focus hotkey: `/` or `Ctrl+K` / `Cmd+K` when not editing
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (settingsOpen) return;
+      const target = e.target as HTMLElement | null;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isEditable = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === "INPUT" ||
+              el.tagName === "TEXTAREA" ||
+              el.tagName === "SELECT" ||
+              el.isContentEditable),
+        );
+      if (isEditable(target) || isEditable(activeEl)) return;
+
+      const isSlash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const isCmdK =
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "k";
+      if (isSlash || isCmdK) {
+        e.preventDefault();
+        textareaRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [settingsOpen]);
+
+  // Flush recorded scroll position when leaving dialog or unmounting
+  useEffect(() => {
+    return () => {
+      if (scrollFlushTimerRef.current !== null) {
+        window.clearTimeout(scrollFlushTimerRef.current);
+        scrollFlushTimerRef.current = null;
+      }
+      const recorded = lastRecordedScrollRef.current;
+      if (recorded) {
+        setDialogScrollTop(recorded.dialogKey, recorded.top);
+      }
+    };
+  }, [dialogKey, setDialogScrollTop]);
+
+  const handleMessagesScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      const top = e.currentTarget.scrollTop;
+      lastRecordedScrollRef.current = { dialogKey, top };
+      if (scrollFlushTimerRef.current !== null) {
+        window.clearTimeout(scrollFlushTimerRef.current);
+      }
+      scrollFlushTimerRef.current = window.setTimeout(() => {
+        scrollFlushTimerRef.current = null;
+        setDialogScrollTop(dialogKey, top);
+      }, 90);
+    },
+    [dialogKey, setDialogScrollTop],
+  );
+
   const activeMention = useMemo(() => {
     const token = detectActiveMention(input, cursorPos);
     if (!token) return null;
@@ -540,7 +685,6 @@ export function ChatView({
     return token;
   }, [input, cursorPos, dismissedAtPos]);
 
-  // Fetch remote suggestions when user types @obsidian: or @file:
   useEffect(() => {
     if (!activeMention) return;
     let cancelled = false;
@@ -686,7 +830,7 @@ export function ChatView({
           },
           description:
             n.tags.length > 0
-              ? `${n.rel_path} • #${n.tags.slice(0, 3).join(" #")}`
+              ? `${n.rel_path} · #${n.tags.slice(0, 3).join(" #")}`
               : n.rel_path,
         });
       }
@@ -723,24 +867,31 @@ export function ChatView({
     remoteProjectFiles,
   ]);
 
-  // Clamp selectedIndex when suggestions list shrinks
   const safeSelectedIndex =
     suggestions.length > 0 ? Math.min(selectedIndex, suggestions.length - 1) : 0;
 
-  const addChip = useCallback((chip: ChatContextChip) => {
-    setAttachedChips((prev) => {
-      if (prev.some((c) => c.kind === chip.kind && c.id === chip.id)) {
-        return prev;
+  const addChip = useCallback(
+    (chip: ChatContextChip) => {
+      const existing =
+        useHubStore.getState().draftsByDialogId[dialogKey]?.chips ?? EMPTY_CHIPS;
+      if (existing.some((c) => c.kind === chip.kind && c.id === chip.id)) {
+        return;
       }
-      return [...prev, chip];
-    });
-  }, []);
+      setDialogDraft(dialogKey, { chips: [...existing, chip] });
+    },
+    [dialogKey, setDialogDraft],
+  );
 
-  const removeChip = useCallback((kind: ChatContextChip["kind"], id: string) => {
-    setAttachedChips((prev) =>
-      prev.filter((c) => !(c.kind === kind && c.id === id)),
-    );
-  }, []);
+  const removeChip = useCallback(
+    (kind: ChatContextChip["kind"], id: string) => {
+      const existing =
+        useHubStore.getState().draftsByDialogId[dialogKey]?.chips ?? EMPTY_CHIPS;
+      setDialogDraft(dialogKey, {
+        chips: existing.filter((c) => !(c.kind === kind && c.id === id)),
+      });
+    },
+    [dialogKey, setDialogDraft],
+  );
 
   const applySuggestion = useCallback(
     (item: MentionSuggestion) => {
@@ -763,7 +914,6 @@ export function ChatView({
       }
 
       addChip(item.chip);
-      // Cleanly remove the @token trigger text
       const trimmedAfter = after.startsWith(" ") ? after.slice(1) : after;
       const separator = before.endsWith(" ") || before.length === 0 ? "" : " ";
       const nextValue = `${before}${separator}${trimmedAfter}`;
@@ -777,7 +927,7 @@ export function ChatView({
         textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
       });
     },
-    [activeMention, addChip, input],
+    [activeMention, addChip, input, setInput],
   );
 
   const insertPrefixAtCursor = useCallback(
@@ -799,7 +949,7 @@ export function ChatView({
         textareaRef.current?.setSelectionRange(nextPos, nextPos);
       });
     },
-    [input],
+    [input, setInput],
   );
 
   const buildPayload = useCallback(
@@ -832,15 +982,17 @@ export function ChatView({
   const handleSubmit = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed || isSending || isStreaming) return;
-    const payload = buildPayload(trimmed);
+    const payload: SendChatPayload = {
+      ...buildPayload(trimmed),
+      draftKeyToClear: dialogKey,
+    };
     onSendMessage(payload);
-    setInput("");
     setCursorPos(0);
     setDismissedAtPos(null);
-    setAttachedChips([]);
     setTriagePreview(null);
     setTriagePreviewError(null);
-  }, [buildPayload, input, isSending, isStreaming, onSendMessage]);
+    setTriageDetailsOpen(false);
+  }, [buildPayload, dialogKey, input, isSending, isStreaming, onSendMessage]);
 
   const handlePreviewTriage = useCallback(async () => {
     const trimmed = input.trim();
@@ -852,7 +1004,7 @@ export function ChatView({
       setTriagePreview(res);
     } catch (err) {
       setTriagePreviewError(
-        err instanceof Error ? err.message : "Ошибка предпросмотра Triage",
+        err instanceof Error ? err.message : "Ошибка предпросмотра маршрута",
       );
     } finally {
       setIsPreviewLoading(false);
@@ -891,7 +1043,6 @@ export function ChatView({
     }
   };
 
-  // Merge active streaming assistant message if not yet present in DB messages
   const displayedMessages = useMemo(() => {
     if (!activeStream) return messages;
     const exists = messages.some((m) => m.id === activeStream.messageId);
@@ -921,97 +1072,149 @@ export function ChatView({
 
   const isEmpty = !conversationId || displayedMessages.length === 0;
 
+  // Reset scroll restoration marker whenever switching active dialog
+  useLayoutEffect(() => {
+    restoredDialogRef.current = null;
+  }, [dialogKey]);
+
+  // Restore saved scrollTop on mount / dialog switch, or smooth-scroll on new messages / active streaming
+  useLayoutEffect(() => {
+    const el = messagesContainerRef.current;
+    const msgCount = displayedMessages.length;
+    const streamLen = activeStream?.content.length ?? 0;
+    const prev = prevScrollMetaRef.current;
+
+    if (el && msgCount > 0 && restoredDialogRef.current !== dialogKey) {
+      restoredDialogRef.current = dialogKey;
+      const savedTop =
+        useHubStore.getState().scrollPositionsByDialogId[dialogKey];
+      el.scrollTop = savedTop !== undefined ? savedTop : el.scrollHeight;
+      prevScrollMetaRef.current = { dialogKey, count: msgCount, streamLen };
+      return;
+    }
+
+    if (el && prev && prev.dialogKey === dialogKey) {
+      const addedMessage = msgCount > prev.count;
+      const streamedMore = streamLen > prev.streamLen;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+      if (addedMessage || (streamedMore && nearBottom)) {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    }
+
+    prevScrollMetaRef.current = { dialogKey, count: msgCount, streamLen };
+  }, [activeStream?.content.length, dialogKey, displayedMessages.length]);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-hub-bg">
-      {/* Error Banner */}
-      {(sendError || lastSystemError) && (
-        <div className="border-b border-red-500/30 bg-red-950/40 px-4 py-2.5 text-xs text-red-200">
-          <div className="mx-auto flex max-w-4xl items-start justify-between gap-3">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-              <div className="space-y-0.5">
-                {sendError && <div className="font-medium">{sendError}</div>}
-                {lastSystemError && (
-                  <div>
-                    <span className="font-mono text-red-300">
-                      [{lastSystemError.error_code}]
-                    </span>{" "}
-                    {lastSystemError.message}
-                  </div>
-                )}
+    <>
+      <div className="glass-window lg-glass flex min-h-0 flex-1 flex-col rounded-[26px]">
+        {headerSlot}
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[26px]">
+          {/* Error Banner */}
+        {(sendError || lastSystemError) && (
+          <div className="mx-auto mt-3 w-full max-w-4xl px-5">
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-hub-err/30 bg-hub-errBg/95 px-4 py-2.5 text-xs text-hub-err shadow-sm backdrop-blur-md">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-0.5">
+                  {sendError && <div className="font-medium">{sendError}</div>}
+                  {lastSystemError && (
+                    <div>
+                      <span className="font-mono">
+                        [{lastSystemError.error_code}]
+                      </span>{" "}
+                      {lastSystemError.message}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="rounded-full border border-hub-err/35 px-2.5 py-0.5 text-[11px] font-medium hover:bg-hub-err/10"
+                >
+                  Настройки
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissErrors}
+                  aria-label="Скрыть ошибку"
+                  className="rounded-full p-1 hover:bg-hub-err/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="rounded border border-red-400/40 px-2 py-0.5 text-[11px] font-medium text-red-100 hover:bg-red-500/20"
-              >
-                Открыть настройки
-              </button>
-              <button
-                type="button"
-                onClick={onDismissErrors}
-                className="rounded p-0.5 text-red-300 hover:bg-red-500/20 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto px-4 py-5">
-        {isEmpty ? (
-          <div className="mx-auto flex h-full max-w-4xl flex-col items-center justify-center py-8">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-hub-border bg-hub-panel px-3 py-1 text-xs text-slate-300">
-              <Sparkles className="h-3.5 w-3.5 text-hub-accent" />
-              <span>Local-First шлюз • @skill / @obsidian / @file контекст</span>
-            </div>
-            <h1 className="mt-2 text-center text-2xl font-semibold tracking-tight text-white">
-              OmniAI Hub — Единая точка работы с ИИ и памятью
-            </h1>
-            <p className="mt-2 max-w-2xl text-center text-sm text-slate-400">
-              Нажмите на любую демо-карточку ниже — она автоматически выберет{" "}
-              <code className="rounded bg-hub-elevated px-1.5 py-0.5 text-xs text-sky-300">
-                mock/mock-fast
-              </code>{" "}
-              и отправит запрос в 1 клик (работает офлайн без API-ключей), или
-              используйте <code className="text-violet-300">@</code> для
-              подключения скиллов, заметок Obsidian и файлов проекта.
-            </p>
+        {/* Scrollable Workspace / Messages Area */}
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto px-5 py-5"
+        >
+          {isEmpty ? (
+            <div className="mx-auto flex h-full w-full max-w-4xl flex-col justify-center py-4">
+              <div className="mb-6 flex flex-col items-center text-center">
+                <h1 className="text-2xl font-semibold tracking-tight text-hub-text sm:text-3xl">
+                  OmniAI Hub — Единая точка работы
+                </h1>
+                <p className="mt-2 text-sm text-hub-textSecondary">
+                  Выберите сценарий для быстрого старта или добавьте контекст
+                  через{" "}
+                  <span className="font-mono font-medium text-[#8C4A28]">
+                    @
+                  </span>
+                </p>
+              </div>
 
-            <div className="mt-7 grid w-full grid-cols-1 gap-3 md:grid-cols-3">
-              {STARTER_PROMPTS.map((card) => (
-                <button
-                  key={card.title}
-                  type="button"
-                  disabled={isSending || isStreaming}
-                  onClick={() => onSelectMockAndSend(buildPayload(card.prompt))}
-                  className="group flex flex-col justify-between rounded-xl border border-hub-border bg-hub-panel p-4 text-left transition hover:border-hub-accent/70 hover:bg-hub-elevated disabled:opacity-50"
-                >
-                  <div>
-                    <div className="text-[11px] font-medium text-sky-400">
-                      {card.badge}
+              <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-3">
+                {STARTER_PROMPTS.map((card) => (
+                  <button
+                    key={card.title}
+                    type="button"
+                    disabled={isSending || isStreaming}
+                    onClick={() =>
+                      onSelectMockAndSend(buildPayload(card.prompt))
+                    }
+                    className="glass-inner-card lg-glass tactile-card group flex flex-col justify-between rounded-[20px] p-5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35 disabled:opacity-50"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]">
+                          {card.icon === "layers" ? (
+                            <Layers className="h-4 w-4" />
+                          ) : card.icon === "shield" ? (
+                            <ShieldCheck className="h-4 w-4" />
+                          ) : (
+                            <BookOpen className="h-4 w-4" />
+                          )}
+                        </div>
+                        <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2.5 py-0.5 text-[11px] font-medium text-[#8C4A28]">
+                          {card.tag}
+                        </span>
+                      </div>
+                      <div className="mt-3.5 text-sm font-semibold text-hub-text">
+                        {card.title}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-hub-textSecondary">
+                        {card.description}
+                      </p>
                     </div>
-                    <div className="mt-1.5 text-sm font-semibold text-white group-hover:text-sky-200">
-                      {card.title}
+
+                    <div className="tactile-child mt-5 inline-flex w-fit items-center gap-1.5 rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-3 py-1 text-xs font-semibold text-[#8C4A28] group-hover:bg-[rgba(181,104,64,0.22)] group-hover:shadow-sm">
+                      <span>Запустить демо</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                     </div>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-                      {card.description}
-                    </p>
-                  </div>
-                  <div className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-hub-accent">
-                    <span>Запустить на mock/mock-fast</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        ) : (
-          <div className="mx-auto max-w-4xl space-y-5">
+          ) : (
+            <div className="mx-auto max-w-4xl space-y-5 pb-2">
             {displayedMessages.map((msg) => {
               const isUser = msg.role === "user";
               const isThisStreaming =
@@ -1027,41 +1230,46 @@ export function ChatView({
                   className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    className={`rounded-[20px] text-sm leading-relaxed text-hub-text ${
                       isUser
-                        ? "border border-hub-accent/40 bg-hub-accent/15 text-slate-100"
-                        : "w-full border border-hub-border bg-hub-panel text-slate-100"
+                        ? "max-w-[82%] border border-[var(--glass-border)] px-4 py-3 shadow-sm backdrop-blur-md"
+                        : "w-full border border-hub-border/75 px-5 py-4 shadow-sm"
                     }`}
+                    style={{
+                      background: isUser
+                        ? "var(--user-bubble-bg)"
+                        : "var(--message-card-bg)",
+                    }}
                   >
                     {isUser &&
                       (userSkills.length > 0 ||
                         userObsidian.length > 0 ||
                         userAttachments.length > 0) && (
-                        <div className="mb-2 flex flex-wrap gap-1.5 border-b border-hub-accent/25 pb-2">
+                        <div className="mb-2 flex flex-wrap gap-1.5 border-b border-hub-border/60 pb-2">
                           {userSkills.map((s) => (
                             <span
                               key={`us-${s}`}
-                              className="inline-flex items-center gap-1 rounded bg-violet-500/20 px-1.5 py-0.5 text-[11px] text-violet-200"
+                              className="glass-chip inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                             >
-                              <Sparkles className="h-3 w-3 text-violet-300" />
+                              <Sparkles className="h-3 w-3 text-hub-accentText" />
                               @skill:{s}
                             </span>
                           ))}
                           {userObsidian.map((o, i) => (
                             <span
                               key={`uo-${o.rel_path}-${i}`}
-                              className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] text-amber-200"
+                              className="glass-chip inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                             >
-                              <BookOpen className="h-3 w-3 text-amber-300" />
+                              <BookOpen className="h-3 w-3 text-hub-warn" />
                               {o.citation || o.rel_path}
                             </span>
                           ))}
                           {userAttachments.map((f) => (
                             <span
                               key={`uf-${f}`}
-                              className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] text-emerald-200"
+                              className="glass-chip inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
                             >
-                              <FileCode className="h-3 w-3 text-emerald-300" />
+                              <FileCode className="h-3 w-3 text-hub-ok" />
                               @file:{f}
                             </span>
                           ))}
@@ -1076,14 +1284,14 @@ export function ChatView({
                           content={msg.content || (isThisStreaming ? "▌" : "")}
                         />
                         {isThisStreaming && msg.content && (
-                          <span className="mt-1 inline-block h-4 w-1.5 animate-pulse bg-sky-400 align-middle" />
+                          <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-full bg-hub-accentText align-middle" />
                         )}
                       </div>
                     )}
                   </div>
 
                   {!isUser && msg.receipt && (
-                    <div className="w-full max-w-[88%]">
+                    <div className="w-full">
                       <RoutingReceiptCard
                         receipt={msg.receipt}
                         usage={msg.usage}
@@ -1113,25 +1321,28 @@ export function ChatView({
                 </div>
               );
             })}
-            <div ref={messagesEndRef} />
           </div>
         )}
+        </div>
+        </div>
       </div>
 
-      {/* Composer */}
-      <div className="border-t border-hub-border bg-hub-panel/90 px-4 py-3">
-        <div className="relative mx-auto max-w-4xl">
-          {/* @-mention Autocomplete Popover */}
+      {/* External Floating Composer Dock & Smoked Pills directly over ambient canvas */}
+      <div className="shrink-0 px-2 pb-1">
+        <div className="relative mx-auto w-full max-w-2xl">
+          {/* @-mention Autocomplete Glass Popover */}
           {activeMention && suggestions.length > 0 && (
-            <div className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-xl overflow-hidden rounded-xl border border-hub-border bg-hub-elevated shadow-2xl">
-              <div className="flex items-center justify-between border-b border-hub-border/70 px-3 py-1.5 text-[11px] text-slate-400">
+            <div className="glass-island-strong absolute bottom-full left-0 z-30 mb-3 w-full max-w-xl overflow-hidden rounded-2xl text-hub-text">
+              <div className="flex items-center justify-between border-b border-hub-border/70 px-3.5 py-2 text-[11px] text-hub-textMuted">
                 <span>
-                  Упоминание{" "}
-                  <code className="text-sky-300">{activeMention.raw}</code>
+                  Контекст:{" "}
+                  <code className="font-mono font-medium text-hub-text">
+                    {activeMention.raw}
+                  </code>
                 </span>
-                <span>↑/↓ • Enter/Tab — выбрать • Esc — скрыть</span>
+                <span>↑/↓ · Enter/Tab — выбрать · Esc</span>
               </div>
-              <div className="max-h-64 overflow-y-auto py-1">
+              <div className="max-h-64 overflow-y-auto p-1.5">
                 {suggestions.map((item, idx) => {
                   const selected = idx === safeSelectedIndex;
                   return (
@@ -1143,37 +1354,37 @@ export function ChatView({
                         e.preventDefault();
                         applySuggestion(item);
                       }}
-                      className={`flex w-full items-start gap-2.5 px-3 py-2 text-left text-xs transition ${
+                      className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition ${
                         selected
-                          ? "bg-hub-accent/25 text-white"
-                          : "text-slate-200 hover:bg-hub-bg/60"
+                          ? "bg-hub-elevated text-hub-text ring-1 ring-hub-borderStrong/60"
+                          : "text-hub-textSecondary hover:bg-hub-elevated/60 hover:text-hub-text"
                       }`}
                     >
                       <span className="mt-0.5 shrink-0">
                         {item.type === "prefix" ? (
-                          <AtSign className="h-3.5 w-3.5 text-sky-400" />
+                          <AtSign className="h-3.5 w-3.5 text-hub-accentText" />
                         ) : item.chip.kind === "skill" ? (
-                          <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                          <Sparkles className="h-3.5 w-3.5 text-hub-accentText" />
                         ) : item.chip.kind === "obsidian" ? (
-                          <BookOpen className="h-3.5 w-3.5 text-amber-400" />
+                          <BookOpen className="h-3.5 w-3.5 text-hub-warn" />
                         ) : (
-                          <FileCode className="h-3.5 w-3.5 text-emerald-400" />
+                          <FileCode className="h-3.5 w-3.5 text-hub-ok" />
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="truncate font-medium">
+                          <span className="truncate font-medium text-hub-text">
                             {item.type === "prefix"
                               ? item.label
                               : item.chip.label}
                           </span>
                           {item.type === "chip" && item.chip.sublabel && (
-                            <span className="rounded bg-hub-bg px-1.5 py-0.5 text-[10px] text-slate-400">
+                            <span className="rounded-full bg-hub-panel/80 px-2 py-0.5 text-[10px] text-hub-textMuted">
                               {item.chip.sublabel}
                             </span>
                           )}
                         </div>
-                        <div className="truncate text-[11px] text-slate-400">
+                        <div className="truncate text-[11px] text-hub-textMuted">
                           {item.description}
                         </div>
                       </div>
@@ -1184,163 +1395,74 @@ export function ChatView({
             </div>
           )}
 
-          {/* Active Project + Context Chips Bar */}
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onNavigateToMemory?.("projects")}
-              title="Управление активным проектом и AGENTS.md"
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                activeProject
-                  ? "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
-                  : "border-hub-border bg-hub-bg text-slate-400 hover:border-slate-500 hover:text-slate-200"
-              }`}
-            >
-              <FolderGit2 className="h-3 w-3" />
-              <span>
-                {activeProject
-                  ? `Проект: ${activeProject.name}`
-                  : "Проект не выбран"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => insertPrefixAtCursor("@skill:")}
-              className="inline-flex items-center gap-1 rounded-md border border-hub-border bg-hub-bg px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-violet-500/50 hover:text-violet-200"
-            >
-              <Wrench className="h-3 w-3 text-violet-400" />
-              <span>@skill</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => insertPrefixAtCursor("@obsidian:")}
-              className="inline-flex items-center gap-1 rounded-md border border-hub-border bg-hub-bg px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-amber-500/50 hover:text-amber-200"
-            >
-              <BookOpen className="h-3 w-3 text-amber-400" />
-              <span>@obsidian</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => insertPrefixAtCursor("@file:")}
-              disabled={!activeProject}
-              title={
-                activeProject
-                  ? `Прикрепить файл из ${activeProject.name}`
-                  : "Сначала выберите активный проект"
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-hub-border bg-hub-bg px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <FileCode className="h-3 w-3 text-emerald-400" />
-              <span>@file</span>
-            </button>
-
-            {attachedChips.map((chip) => {
-              const colorCls =
-                chip.kind === "skill"
-                  ? "border-violet-500/40 bg-violet-500/15 text-violet-200"
-                  : chip.kind === "obsidian"
-                    ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                    : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200";
-              return (
-                <span
-                  key={`${chip.kind}:${chip.id}`}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${colorCls}`}
-                >
-                  {chip.kind === "skill" && <Sparkles className="h-3 w-3" />}
-                  {chip.kind === "obsidian" && <BookOpen className="h-3 w-3" />}
-                  {chip.kind === "file" && <FileCode className="h-3 w-3" />}
-                  <span className="max-w-[180px] truncate">{chip.label}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeChip(chip.kind, chip.id)}
-                    aria-label={`Удалить ${chip.label}`}
-                    className="rounded-full p-0.5 hover:bg-black/25"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                </span>
-              );
-            })}
-
-            {onPreviewTriage && (
-              <button
-                type="button"
-                disabled={!input.trim() || isPreviewLoading || isStreaming}
-                onClick={() => void handlePreviewTriage()}
-                title="Определить категорию, сложность, маршрут и скиллы до отправки"
-                className="ml-auto inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-200 transition hover:border-sky-400 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {isPreviewLoading ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Compass className="h-3 w-3 text-sky-400" />
-                )}
-                <span>Превью Triage</span>
-              </button>
-            )}
-          </div>
-
-          {/* Triage Preview Banner */}
+          {/* Compact Triage Preview Pill */}
           {triagePreviewError && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] text-rose-200">
-              <span>Превью Triage: {triagePreviewError}</span>
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-hub-err/30 bg-hub-errBg/95 px-3.5 py-2 text-xs text-hub-err backdrop-blur-md">
+              <span>Предпросмотр маршрута: {triagePreviewError}</span>
               <button
                 type="button"
                 onClick={() => setTriagePreviewError(null)}
-                className="rounded p-0.5 hover:bg-rose-500/20"
+                aria-label="Скрыть ошибку предпросмотра"
+                className="rounded-full p-0.5 hover:bg-hub-err/10"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
           {triagePreview && (
-            <div className="mb-2 rounded-xl border border-sky-500/35 bg-[#0e1726] px-3 py-2.5 text-xs text-slate-200">
+            <div className="glass-island mb-2.5 rounded-2xl px-3.5 py-2.5 text-xs text-hub-text">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 font-medium text-sky-300">
-                    <Compass className="h-3.5 w-3.5" />
-                    Блок {triagePreview.triage.block_id} · #
-                    {triagePreview.triage.category_id} (
-                    {triagePreview.triage.category_slug})
+                  <span className="inline-flex items-center gap-1.5 font-medium text-hub-text">
+                    <Compass className="h-3.5 w-3.5 text-hub-accentText" />
+                    <span>
+                      {BLOCK_HUMAN_LABELS[triagePreview.triage.block_id] ??
+                        `Блок ${triagePreview.triage.block_id}`}
+                    </span>
                   </span>
-                  <span className="rounded bg-hub-elevated px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
-                    сложность {triagePreview.triage.complexity}/5
-                  </span>
-                  <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                    {triagePreview.triage_source} ·{" "}
-                    {triagePreview.triage_latency_ms} ms
-                  </span>
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                    маршрут: {triagePreview.receipt_preview.provider_id}/
+                  <span className="rounded-full border border-[rgba(120,96,76,0.14)] bg-white/70 px-2.5 py-0.5 font-mono text-[11px] text-hub-text">
                     {triagePreview.receipt_preview.model_id}
                   </span>
                   {triagePreview.escalation_recommended && (
-                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                      Рекомендована эскалация
+                    <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2.5 py-0.5 text-[11px] font-medium text-[#8C4A28]">
+                      Совет: доступна более сильная модель
                     </span>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setTriagePreview(null)}
-                  aria-label="Закрыть предпросмотр Triage"
-                  className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="mt-1.5 text-[11px] text-slate-400">
-                {triagePreview.triage.reasoning_brief}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTriageDetailsOpen((prev) => !prev)}
+                    aria-expanded={triageDetailsOpen}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-hub-textSecondary transition hover:bg-white/65 hover:text-hub-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35"
+                  >
+                    <span>Детали</span>
+                    {triageDetailsOpen ? (
+                      <ChevronUp className="h-3 w-3" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTriagePreview(null);
+                      setTriageDetailsOpen(false);
+                    }}
+                    aria-label="Закрыть предпросмотр маршрута"
+                    className="rounded-full p-1 text-hub-textMuted transition hover:bg-white/65 hover:text-hub-text"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               {triagePreview.suggested_skills.length > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-slate-400">
-                    Предложенные скиллы (нажмите для прикрепления):
+                  <span className="text-[11px] text-hub-textMuted">
+                    Скиллы:
                   </span>
                   {triagePreview.suggested_skills.map((skillName) => (
                     <button
@@ -1354,22 +1476,145 @@ export function ChatView({
                           sublabel: "triage",
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-full border border-violet-500/35 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200 transition hover:border-violet-400 hover:bg-violet-500/25"
+                      className="glass-chip inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]"
                     >
-                      <Sparkles className="h-2.5 w-2.5 text-violet-400" />
+                      <Sparkles className="h-3 w-3 text-hub-accentText" />
                       <span>@skill:{skillName}</span>
                     </button>
                   ))}
                 </div>
               )}
+
+              {triageDetailsOpen && (
+                <div className="mt-2 space-y-1 border-t border-[rgba(120,96,76,0.12)] pt-2 text-[11px] text-hub-textSecondary">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      Блок {triagePreview.triage.block_id} · Категория #
+                      {triagePreview.triage.category_id} (
+                      <span className="font-mono">
+                        {triagePreview.triage.category_slug}
+                      </span>
+                      )
+                    </span>
+                    <span className="tabular-nums">
+                      Сложность: {triagePreview.triage.complexity}/5
+                    </span>
+                    <span>
+                      Источник:{" "}
+                      <span className="font-mono">
+                        {triagePreview.triage_source}
+                      </span>{" "}
+                      ({triagePreview.triage_latency_ms} мс)
+                    </span>
+                  </div>
+                  <div className="text-hub-textMuted">
+                    {triagePreview.triage.reasoning_brief}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Input Box */}
-          <div className="flex items-end gap-2 rounded-xl border border-hub-border bg-hub-bg p-2 focus-within:border-hub-accent">
+          {/* Centered Floating Smoked Context Pills above Composer Capsule */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-center gap-2 px-1">
+            <button
+              type="button"
+              onClick={() => onNavigateToMemory?.("projects")}
+              title="Управление активным проектом"
+              className="glass-smoked lg-glass tactile-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35"
+            >
+              <FolderGit2 className="h-3 w-3 text-[#D9956E]" />
+              <span className="max-w-[140px] truncate">
+                {activeProject ? activeProject.name : "Без проекта"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => insertPrefixAtCursor("@skill:")}
+              className="glass-smoked lg-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35"
+            >
+              <Wrench className="h-3 w-3 text-[#D9956E]" />
+              <span>@skill</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => insertPrefixAtCursor("@obsidian:")}
+              className="glass-smoked lg-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35"
+            >
+              <BookOpen className="h-3 w-3 text-[#D9956E]" />
+              <span>@obsidian</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => insertPrefixAtCursor("@file:")}
+              disabled={!activeProject}
+              title={
+                activeProject
+                  ? `Прикрепить файл из ${activeProject.name}`
+                  : "Сначала выберите активный проект"
+              }
+              className="glass-smoked lg-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/35 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              <FileCode className="h-3 w-3 text-[#D9956E]" />
+              <span>@file</span>
+            </button>
+
+            {attachedChips.map((chip) => (
+              <span
+                key={`${chip.kind}:${chip.id}`}
+                className="glass-smoked lg-glass inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4]"
+              >
+                {chip.kind === "skill" && (
+                  <Sparkles className="h-3 w-3 text-[#D9956E]" />
+                )}
+                {chip.kind === "obsidian" && (
+                  <BookOpen className="h-3 w-3 text-[#D9956E]" />
+                )}
+                {chip.kind === "file" && (
+                  <FileCode className="h-3 w-3 text-[#D9956E]" />
+                )}
+                <span className="max-w-[160px] truncate">{chip.label}</span>
+                <button
+                  type="button"
+                  onClick={() => removeChip(chip.kind, chip.id)}
+                  aria-label={`Удалить ${chip.label}`}
+                  className="rounded-full p-0.5 opacity-75 transition hover:opacity-100"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+
+            {onPreviewTriage && (
+              <button
+                type="button"
+                disabled={!input.trim() || isPreviewLoading || isStreaming}
+                onClick={() => void handlePreviewTriage()}
+                title="Определить маршрут и скиллы до отправки"
+                className="glass-smoked lg-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-medium text-[#FFFAF4] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isPreviewLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-[#D9956E]" />
+                ) : (
+                  <Compass className="h-3 w-3 text-[#D9956E]" />
+                )}
+                <span>Превью маршрута</span>
+              </button>
+            )}
+          </div>
+
+          {/* Elongated Smoked Glass Composer Capsule */}
+          <div
+            className={`glass-smoked lg-glass mx-auto flex w-full max-w-2xl gap-3 ${
+              isMultilineComposer
+                ? "items-end rounded-[26px] p-2"
+                : "items-center rounded-full py-1.5 pl-4 pr-1.5"
+            }`}
+          >
             <textarea
               ref={textareaRef}
-              rows={2}
+              rows={1}
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -1383,17 +1628,19 @@ export function ChatView({
                 setCursorPos(e.currentTarget.selectionStart ?? 0);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Напишите запрос... Используйте @skill:, @obsidian: или @file: для контекста (Enter — отправить, Shift+Enter — перенос)"
-              className="max-h-44 min-h-[46px] flex-1 resize-y bg-transparent px-2 py-1.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+              placeholder="Напишите запрос… (/ — фокус, @ — контекст, Enter — отправить)"
+              className={`max-h-44 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed text-[#FFFAF4] placeholder:text-[#EFE4D8]/85 focus:outline-none ${
+                isMultilineComposer ? "px-2" : "px-1"
+              }`}
             />
 
             {isStreaming && streamingMessageId ? (
               <button
                 type="button"
                 onClick={() => onStopGeneration(streamingMessageId)}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-xs font-medium text-white transition hover:bg-red-500"
+                className="tactile-btn inline-flex shrink-0 items-center gap-1.5 rounded-full bg-hub-err px-5 py-2 text-xs font-semibold text-white hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-err/40"
               >
-                <Square className="h-3.5 w-3.5 fill-current" />
+                <Square className="h-3 w-3 fill-current" />
                 <span>Стоп</span>
               </button>
             ) : (
@@ -1401,7 +1648,7 @@ export function ChatView({
                 type="button"
                 disabled={!input.trim() || isSending}
                 onClick={handleSubmit}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-hub-accent px-3.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:cursor-not-allowed disabled:opacity-50"
+                className="btn-amber-glass tactile-btn inline-flex shrink-0 items-center gap-1.5 rounded-full px-5 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/40 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isSending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1414,6 +1661,6 @@ export function ChatView({
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

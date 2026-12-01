@@ -39,6 +39,8 @@ import type {
   PipelineRunStatus,
   Project,
 } from "../types/api";
+import { GlassCheckbox } from "./GlassCheckbox";
+import { GlassSelect } from "./GlassSelect";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface PipelinesViewProps {
@@ -74,18 +76,18 @@ const CATEGORY_LABELS: Record<number, string> = {
   25: "25 · AI-инфраструктура",
 };
 
-const ARTIFACT_FILTER_OPTIONS: { id: "all" | ArtifactType; label: string }[] = [
-  { id: "all", label: "Все типы" },
-  { id: "html", label: "HTML Слайды" },
-  { id: "markdown", label: "Markdown" },
-  { id: "audio", label: "Аудио (.wav)" },
-  { id: "image", label: "Изображения (.svg)" },
-  { id: "pdf", label: "PDF" },
-  { id: "json", label: "JSON" },
-  { id: "video", label: "Видео" },
-  { id: "3d_model", label: "3D" },
-  { id: "pptx", label: "PPTX" },
-  { id: "stems_bundle", label: "Stems" },
+const ARTIFACT_FILTER_OPTIONS: { value: "all" | ArtifactType; label: string }[] = [
+  { value: "all", label: "Все типы" },
+  { value: "html", label: "HTML Слайды" },
+  { value: "markdown", label: "Markdown" },
+  { value: "audio", label: "Аудио (.wav)" },
+  { value: "image", label: "Изображения (.svg)" },
+  { value: "pdf", label: "PDF" },
+  { value: "json", label: "JSON" },
+  { value: "video", label: "Видео" },
+  { value: "3d_model", label: "3D" },
+  { value: "pptx", label: "PPTX" },
+  { value: "stems_bundle", label: "Stems" },
 ];
 
 function buildDefaultInputs(manifest: PipelineManifest | undefined): Record<string, unknown> {
@@ -122,37 +124,37 @@ function runStatusMeta(status: PipelineRunStatus): {
     case "COMPLETED":
       return {
         label: "Завершён",
-        badgeClass: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+        badgeClass: "border-emerald-700/25 bg-hub-okBg text-hub-ok",
       };
     case "RUNNING":
       return {
         label: "Выполняется",
-        badgeClass: "border-sky-500/40 bg-sky-500/15 text-sky-300",
+        badgeClass: "border-[#B56840]/35 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]",
       };
     case "AWAITING_HANDOFF":
       return {
-        label: "Ожидает Browser Handoff",
-        badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+        label: "Ожидает браузер",
+        badgeClass: "border-amber-700/30 bg-hub-warnBg text-hub-warn",
       };
     case "QUALITY_GATE_FAILED":
       return {
-        label: "Quality Gate Failed",
-        badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+        label: "Не прошёл проверку",
+        badgeClass: "border-rose-700/30 bg-hub-errBg text-hub-err",
       };
     case "FAILED":
       return {
         label: "Ошибка",
-        badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
+        badgeClass: "border-rose-700/30 bg-hub-errBg text-hub-err",
       };
     case "CANCELLED":
       return {
         label: "Отменён",
-        badgeClass: "border-slate-500/40 bg-slate-500/15 text-slate-300",
+        badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/75 text-hub-textMuted",
       };
     default:
       return {
         label: "В очереди",
-        badgeClass: "border-slate-500/40 bg-slate-700/30 text-slate-300",
+        badgeClass: "border-[#B8A898]/45 bg-[#EAE3DA]/75 text-hub-textSecondary",
       };
   }
 }
@@ -160,18 +162,18 @@ function runStatusMeta(status: PipelineRunStatus): {
 function artifactTypeIcon(type: ArtifactType) {
   switch (type) {
     case "html":
-      return <FileCode2 className="h-4 w-4 text-sky-400" />;
+      return <FileCode2 className="h-4 w-4 text-[#8C4A28]" />;
     case "markdown":
-      return <FileText className="h-4 w-4 text-emerald-400" />;
+      return <FileText className="h-4 w-4 text-hub-ok" />;
     case "audio":
     case "stems_bundle":
-      return <Volume2 className="h-4 w-4 text-violet-400" />;
+      return <Volume2 className="h-4 w-4 text-[#8C4A28]" />;
     case "image":
-      return <ImageIcon className="h-4 w-4 text-amber-400" />;
+      return <ImageIcon className="h-4 w-4 text-[#B56840]" />;
     case "json":
-      return <FileJson className="h-4 w-4 text-cyan-400" />;
+      return <FileJson className="h-4 w-4 text-[#8C4A28]" />;
     default:
-      return <FileText className="h-4 w-4 text-slate-400" />;
+      return <FileText className="h-4 w-4 text-hub-textMuted" />;
   }
 }
 
@@ -236,8 +238,8 @@ function ArtifactPreviewBox({
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center rounded-lg border border-hub-border bg-[#0b1019] text-xs text-slate-400">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-hub-accent" />
+      <div className="glass-code-surface flex h-64 items-center justify-center rounded-xl text-xs text-hub-textMuted">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#8C4A28]" />
         Загрузка предпросмотра ({artifact.filename})...
       </div>
     );
@@ -245,7 +247,7 @@ function ArtifactPreviewBox({
 
   if (error) {
     return (
-      <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+      <div className="rounded-xl border border-hub-err/30 bg-hub-errBg p-4 text-xs text-hub-err">
         Ошибка загрузки предпросмотра: {error}
       </div>
     );
@@ -254,14 +256,17 @@ function ArtifactPreviewBox({
   if (artifact.artifact_type === "html" && textContent !== null) {
     return (
       <div className="space-y-2">
-        <div className="text-[11px] text-slate-400">
-          Изолированный sandbox-превью слайдов / HTML (`sandbox=&quot;allow-scripts&quot;`):
+        <div
+          title='iframe sandbox="allow-scripts"'
+          className="text-[11px] text-hub-textMuted"
+        >
+          Изолированный предпросмотр слайдов / HTML:
         </div>
         <iframe
           sandbox="allow-scripts"
           srcDoc={textContent}
           title={artifact.filename || artifact.id}
-          className="h-[460px] w-full rounded-lg border border-hub-border bg-white"
+          className="h-[460px] w-full rounded-xl border border-[#B8A898]/40 bg-white shadow-sm"
         />
       </div>
     );
@@ -269,7 +274,7 @@ function ArtifactPreviewBox({
 
   if (artifact.artifact_type === "markdown" && textContent !== null) {
     return (
-      <div className="max-h-[460px] overflow-y-auto rounded-lg border border-hub-border bg-[#0b1019] p-4">
+      <div className="glass-code-surface max-h-[460px] overflow-y-auto rounded-xl p-4">
         <MarkdownRenderer content={textContent} />
       </div>
     );
@@ -283,7 +288,7 @@ function ArtifactPreviewBox({
       // keep raw text
     }
     return (
-      <pre className="max-h-[460px] overflow-auto rounded-lg border border-hub-border bg-[#0b1019] p-3 font-mono text-[11px] leading-relaxed text-emerald-200">
+      <pre className="glass-code-surface max-h-[460px] overflow-auto rounded-xl p-3.5 font-mono text-[11px] leading-relaxed text-hub-text">
         {formatted}
       </pre>
     );
@@ -291,11 +296,11 @@ function ArtifactPreviewBox({
 
   if (artifact.artifact_type === "audio" && blobUrl) {
     return (
-      <div className="space-y-3 rounded-lg border border-hub-border bg-[#0b1019] p-4">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
-          <Volume2 className="h-4 w-4 text-violet-400" />
+      <div className="glass-code-surface space-y-3 rounded-xl p-4">
+        <div className="flex items-center gap-2 text-xs font-medium text-hub-text">
+          <Volume2 className="h-4 w-4 text-[#8C4A28]" />
           <span>{artifact.filename}</span>
-          <span className="text-[11px] text-slate-400">
+          <span className="tabular-nums text-[11px] text-hub-textMuted">
             ({formatBytes(artifact.size_bytes)})
           </span>
         </div>
@@ -306,11 +311,11 @@ function ArtifactPreviewBox({
 
   if (artifact.artifact_type === "image" && blobUrl) {
     return (
-      <div className="flex max-h-[460px] items-center justify-center overflow-auto rounded-lg border border-hub-border bg-[#0b1019] p-3">
+      <div className="glass-code-surface flex max-h-[460px] items-center justify-center overflow-auto rounded-xl p-3">
         <img
           src={blobUrl}
           alt={artifact.filename}
-          className="max-h-[430px] max-w-full rounded object-contain"
+          className="max-h-[430px] max-w-full rounded-lg object-contain"
         />
       </div>
     );
@@ -322,7 +327,7 @@ function ArtifactPreviewBox({
         <iframe
           src={blobUrl}
           title={artifact.filename || artifact.id}
-          className="h-[460px] w-full rounded-lg border border-hub-border bg-slate-950"
+          className="h-[460px] w-full rounded-xl border border-[#B8A898]/40 bg-white"
         />
       </div>
     );
@@ -333,22 +338,22 @@ function ArtifactPreviewBox({
       <video
         controls
         src={blobUrl}
-        className="max-h-[460px] w-full rounded-lg border border-hub-border bg-black"
+        className="max-h-[460px] w-full rounded-xl border border-[#B8A898]/40 bg-[#1C1510]"
       />
     );
   }
 
   return (
-    <div className="flex flex-col items-start gap-3 rounded-lg border border-hub-border bg-[#0b1019] p-4 text-xs text-slate-300">
+    <div className="glass-code-surface flex flex-col items-start gap-3 rounded-xl p-4 text-xs text-hub-textSecondary">
       <div>
-        Файл <code className="text-slate-100">{artifact.filename}</code> (
+        Файл <code className="font-mono font-medium text-hub-text">{artifact.filename}</code> (
         {artifact.mime_type}, {formatBytes(artifact.size_bytes)}) готов к
         скачиванию.
       </div>
       <button
         type="button"
         onClick={() => onDownload(artifact)}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-hub-accentHover"
+        className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs"
       >
         <Download className="h-3.5 w-3.5" />
         <span>Скачать файл</span>
@@ -690,32 +695,36 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
       const strVal = typeof val === "string" ? val : "";
       return (
         <div key={key} className="space-y-1.5">
-          <label className="block text-xs font-medium text-slate-200">
-            {label} {isRequired && <span className="text-rose-400">*</span>}
+          <label className="block text-xs font-medium text-hub-text">
+            {label} {isRequired && <span className="text-[#8C4A28]">*</span>}
           </label>
-          <select
+          <GlassSelect
+            ariaLabel={label}
+            size="md"
             value={audioArtifacts.some((a) => a.id === strVal) ? strVal : ""}
-            onChange={(e) => updateInputValue(key, e.target.value)}
-            className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-2 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
-          >
-            <option value="">
-              — Не выбрано (демо-синтез или ручной ID ниже) —
-            </option>
-            {audioArtifacts.map((art) => (
-              <option key={art.id} value={art.id}>
-                {art.filename} · {formatBytes(art.size_bytes)} ({art.id.slice(0, 8)})
-              </option>
-            ))}
-          </select>
+            onChange={(next) => updateInputValue(key, next)}
+            options={[
+              {
+                value: "",
+                label: "Не выбрано (демо-синтез или ручной ID)",
+              },
+              ...audioArtifacts.map((art) => ({
+                value: art.id,
+                label: `${art.filename} · ${formatBytes(art.size_bytes)}`,
+                description: art.id.slice(0, 8),
+              })),
+            ]}
+            className="w-full"
+          />
           <input
             type="text"
             value={strVal}
             onChange={(e) => updateInputValue(key, e.target.value)}
             placeholder="Либо вставьте artifact_id вручную"
-            className="w-full rounded-lg border border-hub-border bg-[#0b1019] px-2.5 py-1.5 font-mono text-[11px] text-slate-300 focus:border-hub-accent focus:outline-none"
+            className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-[11px] placeholder:text-hub-textMuted"
           />
           {prop.description && (
-            <p className="text-[11px] text-slate-400">{prop.description}</p>
+            <p className="text-[11px] text-hub-textMuted">{prop.description}</p>
           )}
         </div>
       );
@@ -723,49 +732,39 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
 
     if (prop.type === "boolean") {
       return (
-        <label
+        <div
           key={key}
-          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-hub-border/70 bg-[#0b1019] px-3 py-2.5 hover:border-slate-600"
+          className="glass-code-surface rounded-xl px-3.5 py-2.5"
         >
-          <input
-            type="checkbox"
+          <GlassCheckbox
             checked={Boolean(val)}
-            onChange={(e) => updateInputValue(key, e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-hub-bg text-hub-accent focus:ring-hub-accent"
+            onChange={(checked) => updateInputValue(key, checked)}
+            label={label}
+            description={prop.description}
           />
-          <span className="min-w-0">
-            <span className="block text-xs font-medium text-slate-200">
-              {label}
-            </span>
-            {prop.description && (
-              <span className="block text-[11px] text-slate-400">
-                {prop.description}
-              </span>
-            )}
-          </span>
-        </label>
+        </div>
       );
     }
 
     if (Array.isArray(prop.enum) && prop.enum.length > 0) {
       return (
         <div key={key} className="space-y-1">
-          <label className="block text-xs font-medium text-slate-200">
-            {label} {isRequired && <span className="text-rose-400">*</span>}
+          <label className="block text-xs font-medium text-hub-text">
+            {label} {isRequired && <span className="text-[#8C4A28]">*</span>}
           </label>
-          <select
+          <GlassSelect
+            ariaLabel={label}
+            size="md"
             value={String(val ?? prop.enum[0])}
-            onChange={(e) => updateInputValue(key, e.target.value)}
-            className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-2 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
-          >
-            {prop.enum.map((opt) => (
-              <option key={String(opt)} value={String(opt)}>
-                {String(opt)}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => updateInputValue(key, next)}
+            options={prop.enum.map((opt) => ({
+              value: String(opt),
+              label: String(opt),
+            }))}
+            className="w-full"
+          />
           {prop.description && (
-            <p className="text-[11px] text-slate-400">{prop.description}</p>
+            <p className="text-[11px] text-hub-textMuted">{prop.description}</p>
           )}
         </div>
       );
@@ -774,10 +773,10 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
     if (prop.type === "integer" || prop.type === "number") {
       return (
         <div key={key} className="space-y-1">
-          <label className="block text-xs font-medium text-slate-200">
-            {label} {isRequired && <span className="text-rose-400">*</span>}
+          <label className="block text-xs font-medium text-hub-text">
+            {label} {isRequired && <span className="text-[#8C4A28]">*</span>}
             {prop.minimum !== undefined && prop.maximum !== undefined && (
-              <span className="ml-1.5 text-[10px] text-slate-400">
+              <span className="tabular-nums ml-1.5 text-[10px] text-hub-textMuted">
                 ({prop.minimum}..{prop.maximum})
               </span>
             )}
@@ -796,10 +795,10 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                   : parseFloat(e.target.value || "0"),
               )
             }
-            className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-2 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+            className="glass-input tabular-nums w-full rounded-xl px-3 py-2 text-xs"
           />
           {prop.description && (
-            <p className="text-[11px] text-slate-400">{prop.description}</p>
+            <p className="text-[11px] text-hub-textMuted">{prop.description}</p>
           )}
         </div>
       );
@@ -812,8 +811,8 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
 
     return (
       <div key={key} className="space-y-1">
-        <label className="block text-xs font-medium text-slate-200">
-          {label} {isRequired && <span className="text-rose-400">*</span>}
+        <label className="block text-xs font-medium text-hub-text">
+          {label} {isRequired && <span className="text-[#8C4A28]">*</span>}
         </label>
         {isMultiline ? (
           <textarea
@@ -821,7 +820,7 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             value={typeof val === "string" ? val : ""}
             onChange={(e) => updateInputValue(key, e.target.value)}
             placeholder={prop.description || `Введите ${label.toLowerCase()}...`}
-            className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+            className="glass-input w-full rounded-xl px-3 py-2 text-xs placeholder:text-hub-textMuted"
           />
         ) : (
           <input
@@ -829,11 +828,11 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             value={typeof val === "string" ? val : ""}
             onChange={(e) => updateInputValue(key, e.target.value)}
             placeholder={prop.description || ""}
-            className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+            className="glass-input w-full rounded-xl px-3 py-2 text-xs placeholder:text-hub-textMuted"
           />
         )}
         {prop.description && (
-          <p className="text-[11px] text-slate-400">{prop.description}</p>
+          <p className="text-[11px] text-hub-textMuted">{prop.description}</p>
         )}
       </div>
     );
@@ -862,15 +861,15 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
     : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-hub-bg lg:flex-row">
-      {/* Left Column: 7 Pipeline Templates + Run History */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-hub-border bg-hub-panel lg:w-80 xl:w-96 lg:border-b-0 lg:border-r">
-        <div className="border-b border-hub-border p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent lg:flex-row">
+      {/* Left Column: Pipeline Templates + Run History */}
+      <aside className="flex w-full shrink-0 flex-col border-b border-[#B8A898]/25 bg-white/25 lg:w-80 xl:w-96 lg:border-b-0 lg:border-r">
+        <div className="border-b border-[#B8A898]/25 p-3.5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-hub-accent" />
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-100">
-                Шаблоны пайплайнов ({manifests.length})
+              <Layers className="h-4 w-4 text-[#8C4A28]" />
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-hub-text">
+                Шаблоны ({manifests.length})
               </h2>
             </div>
             <button
@@ -883,9 +882,9 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                 ])
               }
               title="Обновить каталоги и артефакты"
-              className="rounded-md border border-hub-border p-1 text-slate-400 hover:bg-hub-elevated hover:text-white"
+              className="topbar-glass-pill tactile-btn rounded-xl p-1.5 text-hub-textSecondary hover:text-hub-text"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5 text-[#8C4A28]" />
             </button>
           </div>
 
@@ -894,27 +893,24 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             value={catalogSearch}
             onChange={(e) => setCatalogSearch(e.target.value)}
             placeholder="Поиск шаблона (слайды, TTS, ASR...)"
-            className="mb-2 w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+            className="glass-input mb-2.5 w-full rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
           />
 
-          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
-            <input
-              type="checkbox"
-              checked={localOnlyFilter}
-              onChange={(e) => setLocalOnlyFilter(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-600 bg-hub-bg text-hub-accent"
-            />
-            <span>Только офлайн-совместимые (`supports_local_only`)</span>
-          </label>
+          <GlassCheckbox
+            checked={localOnlyFilter}
+            onChange={setLocalOnlyFilter}
+            label="Только офлайн-шаблоны"
+            title="Показывать только шаблоны с поддержкой офлайн-режима (supports_local_only)"
+          />
         </div>
 
-        <div className="max-h-[44%] space-y-1.5 overflow-y-auto border-b border-hub-border p-2.5">
+        <div className="max-h-[44%] space-y-2 overflow-y-auto border-b border-[#B8A898]/25 p-3">
           {manifestsQuery.isLoading ? (
-            <div className="py-6 text-center text-xs text-slate-400">
+            <div className="py-6 text-center text-xs text-hub-textMuted">
               Загрузка шаблонов пайплайнов...
             </div>
           ) : filteredManifests.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-hub-border p-4 text-center text-xs text-slate-500">
+            <div className="glass-code-surface rounded-xl p-4 text-center text-xs text-hub-textMuted">
               Шаблоны не найдены.
             </div>
           ) : (
@@ -928,37 +924,39 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                     setActivePipelineId(manifest.pipeline_id);
                     setFormError(null);
                   }}
-                  className={`w-full rounded-xl border p-2.5 text-left transition ${
+                  className={`w-full rounded-2xl border p-3 text-left transition ${
                     isSelected
-                      ? "border-hub-accent bg-hub-accent/15 text-white"
-                      : "border-hub-border/70 bg-hub-bg/70 text-slate-200 hover:border-slate-600 hover:bg-hub-elevated/60"
+                      ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] ring-1 ring-[#B56840]/20"
+                      : "border-white/60 bg-white/45 hover:border-[#B56840]/35 hover:bg-white/65"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-semibold leading-snug">
+                    <span className="text-xs font-semibold leading-snug text-hub-text">
                       {manifest.display_name}
                     </span>
                     <span
-                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                         manifest.supports_local_only
-                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                          : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                          ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                          : "border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]"
                       }`}
                     >
                       {manifest.supports_local_only ? "Локально" : "Гибрид"}
                     </span>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-hub-textSecondary">
                     {manifest.description}
                   </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                    <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-slate-300">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-hub-textSecondary">
+                    <span className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/75 px-2 py-0.5">
                       {CATEGORY_LABELS[manifest.category_id] ?? `Категория ${manifest.category_id}`}
                     </span>
-                    <span className="rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-sky-300">
+                    <span className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.1)] px-2 py-0.5 font-mono font-medium text-[#8C4A28]">
                       → {manifest.output_artifact_type}
                     </span>
-                    <span>{manifest.stages.length} ст.</span>
+                    <span className="tabular-nums text-hub-textMuted">
+                      {manifest.stages.length} ст.
+                    </span>
                   </div>
                 </button>
               );
@@ -968,15 +966,15 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
 
         {/* Run History */}
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-hub-border px-3 py-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <div className="flex items-center justify-between border-b border-[#B8A898]/25 px-3.5 py-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-hub-textMuted">
               История прогонов ({runs.length})
             </span>
           </div>
-          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
+          <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
             {runs.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-hub-border p-4 text-center text-xs text-slate-500">
-                Пока нет запусков. Выберите шаблон и нажмите «Запустить пайплайн».
+              <div className="glass-code-surface rounded-xl p-4 text-center text-xs text-hub-textMuted">
+                Пока нет запусков. Выберите шаблон и нажмите «Запустить».
               </div>
             ) : (
               runs.map((run) => {
@@ -996,23 +994,23 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                         setActivePipelineId(run.resolved_pipeline_id || run.pipeline_id);
                       }
                     }}
-                    className={`w-full rounded-lg border p-2 text-left transition ${
+                    className={`w-full rounded-xl border p-2.5 text-left transition ${
                       isSelected
-                        ? "border-hub-accent bg-hub-elevated text-white"
-                        : "border-hub-border/70 bg-hub-bg/60 text-slate-300 hover:border-slate-600"
+                        ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)]"
+                        : "border-white/55 bg-white/40 hover:border-[#B56840]/35 hover:bg-white/60"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[11px] font-medium text-slate-100">
+                      <span className="truncate font-mono text-[11px] font-semibold text-hub-text">
                         {run.resolved_pipeline_id || run.pipeline_id}
                       </span>
                       <span
-                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${meta.badgeClass}`}
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-semibold ${meta.badgeClass}`}
                       >
                         {meta.label}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                    <div className="tabular-nums mt-1 flex items-center justify-between text-[10px] text-hub-textMuted">
                       <span>
                         #{run.id.slice(0, 8)} · {effectivePct}%
                       </span>
@@ -1024,15 +1022,15 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                         })}
                       </span>
                     </div>
-                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#DDD4CA]">
                       <div
                         className={`h-full transition-all ${
                           effectiveStatus === "COMPLETED"
-                            ? "bg-emerald-500"
+                            ? "bg-emerald-600"
                             : effectiveStatus === "FAILED" ||
                                 effectiveStatus === "QUALITY_GATE_FAILED"
-                              ? "bg-rose-500"
-                              : "bg-sky-500"
+                              ? "bg-rose-600"
+                              : "bg-[#B56840]"
                         }`}
                         style={{ width: `${Math.min(100, Math.max(0, effectivePct))}%` }}
                       />
@@ -1046,20 +1044,20 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
       </aside>
 
       {/* Main Workspace: Dynamic Form + Live Stages + Artifact Gallery */}
-      <main className="min-w-0 flex-1 space-y-5 overflow-y-auto p-5">
+      <div className="min-w-0 flex-1 space-y-5 overflow-y-auto p-6">
         {actionFeedback && (
           <div
             className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
               actionFeedback.kind === "ok"
-                ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
-                : "border-rose-500/40 bg-rose-950/30 text-rose-200"
+                ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                : "border-hub-err/30 bg-hub-errBg text-hub-err"
             }`}
           >
             <span>{actionFeedback.text}</span>
             <button
               type="button"
               onClick={() => setActionFeedback(null)}
-              className="text-slate-400 hover:text-white"
+              className="text-hub-textMuted hover:text-hub-text"
             >
               ✕
             </button>
@@ -1069,34 +1067,37 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
         {/* Top Grid: Launch Form (Left) & Live Stage Progress (Right) */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
           {/* Dynamic Form Card */}
-          <section className="rounded-2xl border border-hub-border bg-hub-panel p-4 xl:col-span-6">
+          <section className="glass-inner-card rounded-[20px] p-5 xl:col-span-6">
             {selectedManifest ? (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hub-border pb-3">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#B8A898]/25 pb-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Sparkles className="h-4 w-4 text-hub-accent" />
-                      <h3 className="text-sm font-semibold text-white">
+                      <Sparkles className="h-4 w-4 text-[#8C4A28]" />
+                      <h3 className="text-sm font-semibold text-hub-text">
                         {selectedManifest.display_name}
                       </h3>
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                        title={`supports_local_only: ${String(selectedManifest.supports_local_only)}`}
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
                           selectedManifest.supports_local_only
-                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                            : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                            : "border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]"
                         }`}
                       >
-                        supports_local_only: {String(selectedManifest.supports_local_only)}
+                        {selectedManifest.supports_local_only
+                          ? "Офлайн-режим"
+                          : "Гибридный режим"}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-400">
+                    <p className="mt-1 text-xs leading-relaxed text-hub-textSecondary">
                       {selectedManifest.description}
                     </p>
                   </div>
                 </div>
 
                 {formError && (
-                  <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+                  <div className="rounded-xl border border-hub-err/30 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
                     {formError}
                   </div>
                 )}
@@ -1118,33 +1119,31 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                   )}
 
                   {activeProject && (
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={attachActiveProject}
-                        onChange={(e) => setAttachActiveProject(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-slate-600 bg-hub-bg text-hub-accent"
-                      />
-                      <span>
-                        Привязать к активному проекту:{" "}
-                        <strong className="text-slate-100">{activeProject.name}</strong>
-                      </span>
-                    </label>
+                    <GlassCheckbox
+                      checked={attachActiveProject}
+                      onChange={setAttachActiveProject}
+                      label={`Привязать к проекту «${activeProject.name}»`}
+                    />
                   )}
 
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <div className="text-[11px] text-slate-400">
-                      Алиасы:{" "}
-                      <span className="font-mono text-slate-300">
-                        {selectedManifest.aliases.length > 0
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div
+                      title={`Алиасы: ${
+                        selectedManifest.aliases.length > 0
                           ? selectedManifest.aliases.join(", ")
-                          : selectedManifest.pipeline_id}
+                          : selectedManifest.pipeline_id
+                      }`}
+                      className="truncate text-[11px] text-hub-textMuted"
+                    >
+                      Команда:{" "}
+                      <span className="font-mono text-hub-textSecondary">
+                        {selectedManifest.aliases[0] ?? selectedManifest.pipeline_id}
                       </span>
                     </div>
                     <button
                       type="submit"
                       disabled={runMutation.isPending}
-                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                      className="btn-amber-glass tactile-btn inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs disabled:opacity-50"
                     >
                       {runMutation.isPending ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1161,24 +1160,32 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                 </form>
               </div>
             ) : (
-              <div className="py-12 text-center text-xs text-slate-400">
+              <div className="py-12 text-center text-xs text-hub-textMuted">
                 Выберите шаблон пайплайна из каталога слева.
               </div>
             )}
           </section>
 
-          {/* Live Progress Card (Stage -> Transform -> Quality Gate -> Artifact Store) */}
-          <section className="rounded-2xl border border-hub-border bg-hub-panel p-4 xl:col-span-6">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-hub-border pb-3">
+          {/* Live Progress Card */}
+          <section className="glass-inner-card rounded-[20px] p-5 xl:col-span-6">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8A898]/25 pb-3">
               <div>
-                <h3 className="text-sm font-semibold text-white">
-                  Выполнение стадий (Stage → Transform → Quality Gate → Artifact Store)
+                <h3
+                  title="Stage → Transform → Quality Gate → Artifact Store"
+                  className="text-sm font-semibold text-hub-text"
+                >
+                  Этапы выполнения
                 </h3>
-                <p className="text-[11px] text-slate-400">
+                <p
+                  title={
+                    selectedRun
+                      ? `Движок: ${String(selectedRun.stage_outputs?.engine_mode ?? "mock_pipeline_runner")}`
+                      : undefined
+                  }
+                  className="tabular-nums text-[11px] text-hub-textMuted"
+                >
                   {selectedRun
-                    ? `Прогон #${selectedRun.id.slice(0, 8)} · режим: ${String(
-                        selectedRun.stage_outputs?.engine_mode ?? "mock_pipeline_runner",
-                      )}`
+                    ? `Запуск #${selectedRun.id.slice(0, 8)}`
                     : "Выберите или запустите пайплайн для отслеживания этапов"}
                 </p>
               </div>
@@ -1186,7 +1193,7 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
               {selectedRun && (
                 <div className="flex items-center gap-2">
                   <span
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                    className={`tabular-nums rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                       runStatusMeta(selectedRun.status).badgeClass
                     }`}
                   >
@@ -1199,7 +1206,7 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                       type="button"
                       disabled={cancelMutation.isPending}
                       onClick={() => cancelMutation.mutate(selectedRun.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-950/60 disabled:opacity-50"
+                      className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1 text-[11px] font-medium text-hub-err hover:opacity-90 disabled:opacity-50"
                     >
                       <Square className="h-3 w-3" />
                       <span>Отмена</span>
@@ -1210,18 +1217,18 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             </div>
 
             {selectedRun && (
-              <div className="mb-3 space-y-2">
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="mb-3.5 space-y-2.5">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#DDD4CA]">
                   <div
                     className={`h-full transition-all duration-300 ${
                       selectedRun.status === "COMPLETED"
-                        ? "bg-emerald-500"
+                        ? "bg-emerald-600"
                         : selectedRun.status === "FAILED" ||
                             selectedRun.status === "QUALITY_GATE_FAILED"
-                          ? "bg-rose-500"
+                          ? "bg-rose-600"
                           : selectedRun.status === "AWAITING_HANDOFF"
-                            ? "bg-amber-500"
-                            : "bg-sky-500"
+                            ? "bg-amber-600"
+                            : "bg-[#B56840]"
                     }`}
                     style={{
                       width: `${Math.min(100, Math.max(0, selectedRun.progress_pct))}%`,
@@ -1229,21 +1236,21 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                   />
                 </div>
                 {selectedRun.error_message && (
-                  <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+                  <div className="rounded-xl border border-hub-err/30 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
                     {selectedRun.error_message}
                   </div>
                 )}
                 {selectedRun.status === "AWAITING_HANDOFF" && (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+                  <div className="rounded-xl border border-amber-700/30 bg-hub-warnBg px-3 py-2 text-xs text-hub-warn">
                     Пайплайн ожидает подтверждения пользователя через браузерное
                     расширение (Контур D).
                     {selectedRunHandoffSessions.length > 0 && (
-                      <div className="mt-1 space-y-1 text-[11px] text-amber-100/90">
+                      <div className="mt-1.5 space-y-1 text-[11px]">
                         {selectedRunHandoffSessions.map((hs) => {
                           const liveHs = handoffStatusUpdates[hs.id];
                           return (
                             <div key={hs.id} className="font-mono">
-                              • Session {hs.id.slice(0, 8)} ({hs.target_site}):{" "}
+                              • Сессия {hs.id.slice(0, 8)} ({hs.target_site}):{" "}
                               {liveHs?.status ?? hs.status}
                               {liveHs?.detail ? ` — ${liveHs.detail}` : ""}
                             </div>
@@ -1277,65 +1284,64 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                 return (
                   <div
                     key={stage.stage_id}
-                    className={`rounded-xl border px-3 py-2.5 text-xs transition ${
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs transition ${
                       isFailed
-                        ? "border-rose-500/40 bg-rose-950/20"
+                        ? "border-hub-err/35 bg-hub-errBg/80"
                         : isDone
-                          ? "border-emerald-500/35 bg-emerald-950/15"
+                          ? "border-hub-ok/25 bg-hub-okBg/70"
                           : isActive
-                            ? "border-sky-500/45 bg-sky-950/25"
-                            : "border-hub-border/70 bg-[#0b1019]"
+                            ? "border-[#B56840]/55 bg-[rgba(181,104,64,0.1)]"
+                            : "glass-code-surface"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         {isFailed ? (
-                          <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                          <XCircle className="h-4 w-4 shrink-0 text-hub-err" />
                         ) : isDone ? (
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-hub-ok" />
                         ) : isActive ? (
-                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#8C4A28]" />
                         ) : (
-                          <Clock className="h-4 w-4 shrink-0 text-slate-500" />
+                          <Clock className="h-4 w-4 shrink-0 text-hub-textMuted" />
                         )}
-                        <span className="font-semibold text-slate-100">
+                        <span className="font-semibold text-hub-text">
                           {index + 1}. {stage.title}
                         </span>
                       </div>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      <span className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 font-mono text-[10px] text-hub-textSecondary">
                         {stage.stage_type}
                       </span>
                     </div>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6 text-[10px]">
                       {stage.primary_target && (
-                        <span className="inline-flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 font-mono text-slate-300">
-                          <Cpu className="h-3 w-3 text-slate-400" />
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2 py-0.5 font-mono text-hub-textSecondary">
+                          <Cpu className="h-3 w-3 text-[#8C4A28]" />
                           {stage.primary_target}
                         </span>
                       )}
                       {stage.transform && stage.transform.engine !== "none" && (
-                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[#8C4A28]">
                           <Wrench className="h-3 w-3" />
-                          Transform: {stage.transform.engine}
+                          {stage.transform.engine}
                         </span>
                       )}
                       {stage.quality_gate && (
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-700/25 bg-hub-warnBg px-2 py-0.5 text-hub-warn">
                           <ShieldCheck className="h-3 w-3" />
-                          Gate: {stage.quality_gate.gate_type} (≥
-                          {stage.quality_gate.min_score})
+                          Gate ≥ {stage.quality_gate.min_score}
                         </span>
                       )}
                       {stage.save_as_artifact && (
-                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
-                          Artifact Store
+                        <span className="inline-flex items-center gap-1 rounded-full border border-hub-ok/25 bg-hub-okBg px-2 py-0.5 text-hub-ok">
+                          Артефакт
                         </span>
                       )}
                     </div>
 
                     {stageMeta !== undefined && (
-                      <div className="mt-1.5 pl-6 font-mono text-[10px] text-slate-400">
+                      <div className="mt-1.5 pl-6 font-mono text-[10px] text-hub-textMuted">
                         {typeof stageMeta === "string"
                           ? stageMeta
                           : JSON.stringify(stageMeta)}
@@ -1347,11 +1353,11 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             </div>
 
             {runLiveEvents.length > 0 && (
-              <div className="mt-3 rounded-lg border border-hub-border bg-[#0b1019] p-2.5">
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Live-события WebSocket ({runLiveEvents.length})
-                </div>
-                <div className="max-h-24 space-y-1 overflow-y-auto font-mono text-[10px] text-slate-300">
+              <details className="glass-code-surface mt-3 rounded-xl p-3">
+                <summary className="cursor-pointer text-[11px] font-semibold text-hub-textSecondary hover:text-hub-text">
+                  Журнал событий этапа ({runLiveEvents.length})
+                </summary>
+                <div className="mt-2 max-h-24 space-y-1 overflow-y-auto font-mono text-[10px] text-hub-textSecondary">
                   {runLiveEvents.map((ev, i) => (
                     <div key={`${ev.current_stage}-${i}`}>
                       [{ev.progress_pct ?? 0}%] {ev.status} · {ev.stage_title ?? ev.current_stage}
@@ -1359,61 +1365,52 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                     </div>
                   ))}
                 </div>
-              </div>
+              </details>
             )}
           </section>
         </div>
 
         {/* Artifact Gallery & Preview */}
-        <section className="rounded-2xl border border-hub-border bg-hub-panel p-4">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-hub-border pb-3">
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#B8A898]/25 pb-3">
             <div>
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-sm font-semibold text-hub-text">
                 Галерея артефактов ({filteredArtifacts.length} из {allArtifacts.length})
               </h3>
-              <p className="text-[11px] text-slate-400">
-                Безопасный предпросмотр через Bearer Blob-fetch, Pin/Unpin, скачивание и экспорт в Obsidian Vault.
+              <p className="mt-0.5 text-[11px] text-hub-textSecondary">
+                Предпросмотр, закрепление, скачивание и экспорт результатов в Obsidian Vault.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-2 py-1">
-                <Filter className="h-3.5 w-3.5 text-slate-400" />
-                <select
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1.5">
+                <Filter className="h-3.5 w-3.5 text-[#8C4A28]" />
+                <GlassSelect
+                  ariaLabel="Фильтр типа артефактов"
+                  size="sm"
+                  align="right"
                   value={artifactTypeFilter}
-                  onChange={(e) =>
-                    setArtifactTypeFilter(e.target.value as "all" | ArtifactType)
-                  }
-                  className="bg-transparent text-xs text-slate-200 focus:outline-none"
-                >
-                  {ARTIFACT_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id} className="bg-hub-panel">
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setArtifactTypeFilter}
+                  options={ARTIFACT_FILTER_OPTIONS}
+                />
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-300 hover:border-slate-500">
-                <input
-                  type="checkbox"
+              <div className="glass-code-surface rounded-xl px-2.5 py-1.5">
+                <GlassCheckbox
                   checked={pinnedOnlyFilter}
-                  onChange={(e) => setPinnedOnlyFilter(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-600 bg-hub-bg text-hub-accent"
+                  onChange={setPinnedOnlyFilter}
+                  label="Закреплённые"
                 />
-                <span>Pinned</span>
-              </label>
+              </div>
 
               {selectedRun && (
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-300 hover:border-slate-500">
-                  <input
-                    type="checkbox"
+                <div className="glass-code-surface rounded-xl px-2.5 py-1.5">
+                  <GlassCheckbox
                     checked={selectedRunArtifactsOnly}
-                    onChange={(e) => setSelectedRunArtifactsOnly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-600 bg-hub-bg text-hub-accent"
+                    onChange={setSelectedRunArtifactsOnly}
+                    label={`Запуск #${selectedRun.id.slice(0, 8)}`}
                   />
-                  <span>Только #{selectedRun.id.slice(0, 8)}</span>
-                </label>
+                </div>
               )}
             </div>
           </div>
@@ -1422,8 +1419,9 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             {/* Artifact List */}
             <div className="max-h-[540px] space-y-2 overflow-y-auto pr-1 xl:col-span-5">
               {filteredArtifacts.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hub-border p-8 text-center text-xs text-slate-500">
-                  Нет артефактов под текущие фильтры. Запустите любой пайплайн (например, слайды, озвучку или транскрибацию).
+                <div className="glass-code-surface rounded-xl p-8 text-center text-xs text-hub-textMuted">
+                  Нет артефактов под текущие фильтры. Запустите любой шаблон
+                  (слайды, озвучку или транскрибацию).
                 </div>
               ) : (
                 filteredArtifacts.map((art) => {
@@ -1440,27 +1438,27 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                           setSelectedArtifactId(art.id);
                         }
                       }}
-                      className={`cursor-pointer rounded-xl border p-3 transition ${
+                      className={`cursor-pointer rounded-2xl border p-3.5 transition ${
                         isActive
-                          ? "border-hub-accent bg-hub-accent/10"
-                          : "border-hub-border/80 bg-[#0b1019] hover:border-slate-600"
+                          ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] ring-1 ring-[#B56840]/20"
+                          : "border-white/55 bg-white/45 hover:border-[#B56840]/35 hover:bg-white/65"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
                           {artifactTypeIcon(art.artifact_type)}
                           <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-slate-100">
+                            <div className="truncate text-xs font-semibold text-hub-text">
                               {art.filename || art.id}
                             </div>
-                            <div className="text-[10px] text-slate-400">
+                            <div className="tabular-nums text-[10px] text-hub-textMuted">
                               {art.artifact_type} · {formatBytes(art.size_bytes)} ·{" "}
                               {new Date(art.created_at).toLocaleString("ru-RU")}
                             </div>
                           </div>
                         </div>
                         {art.pinned && (
-                          <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300">
+                          <span className="shrink-0 rounded-full border border-[#B56840]/35 bg-[rgba(181,104,64,0.14)] px-2 py-0.5 text-[9px] font-semibold text-[#8C4A28]">
                             PIN
                           </span>
                         )}
@@ -1473,9 +1471,9 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                         <button
                           type="button"
                           onClick={() => setSelectedArtifactId(art.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-200 hover:bg-hub-elevated"
+                          className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-hub-text"
                         >
-                          <Eye className="h-3 w-3" />
+                          <Eye className="h-3 w-3 text-[#8C4A28]" />
                           <span>Превью</span>
                         </button>
                         <button
@@ -1484,10 +1482,10 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                           onClick={() =>
                             pinMutation.mutate({ id: art.id, pinned: !art.pinned })
                           }
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
+                          className={`tactile-btn inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
                             art.pinned
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                              : "border-hub-border bg-hub-bg text-slate-300 hover:bg-hub-elevated"
+                              ? "border-[#B56840]/45 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]"
+                              : "topbar-glass-pill text-hub-textSecondary hover:text-hub-text"
                           }`}
                         >
                           {art.pinned ? (
@@ -1505,16 +1503,16 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                         <button
                           type="button"
                           onClick={() => void handleDownloadArtifact(art)}
-                          className="inline-flex items-center gap-1 rounded-md border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-200 hover:bg-hub-elevated"
+                          className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-hub-text"
                         >
-                          <Download className="h-3 w-3" />
+                          <Download className="h-3 w-3 text-[#8C4A28]" />
                           <span>Скачать</span>
                         </button>
                         <button
                           type="button"
                           disabled={obsidianSaveMutation.isPending}
                           onClick={() => obsidianSaveMutation.mutate(art)}
-                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-950/60"
+                          className="tactile-btn inline-flex items-center gap-1 rounded-lg border border-hub-ok/25 bg-hub-okBg px-2.5 py-1 text-[11px] font-medium text-hub-ok"
                         >
                           <BookOpen className="h-3 w-3" />
                           <span>В Obsidian</span>
@@ -1527,20 +1525,25 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             </div>
 
             {/* Preview Pane */}
-            <div className="rounded-xl border border-hub-border bg-[#0f141e] p-3.5 xl:col-span-7">
+            <div className="glass-code-surface rounded-[18px] p-4 xl:col-span-7">
               {selectedArtifact ? (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hub-border pb-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#B8A898]/25 pb-2.5">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         {artifactTypeIcon(selectedArtifact.artifact_type)}
-                        <h4 className="truncate text-xs font-semibold text-white">
+                        <h4
+                          title={`ID: ${selectedArtifact.id} · SHA-256: ${selectedArtifact.sha256}`}
+                          className="truncate text-xs font-semibold text-hub-text"
+                        >
                           {selectedArtifact.filename}
                         </h4>
                       </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                        ID: {selectedArtifact.id} · SHA-256:{" "}
-                        {selectedArtifact.sha256.slice(0, 14)}…
+                      <div
+                        title={`ID: ${selectedArtifact.id} · SHA-256: ${selectedArtifact.sha256}`}
+                        className="tabular-nums mt-0.5 text-[11px] text-hub-textMuted"
+                      >
+                        {selectedArtifact.mime_type} · {formatBytes(selectedArtifact.size_bytes)}
                       </div>
                     </div>
 
@@ -1548,16 +1551,16 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                       <button
                         type="button"
                         onClick={() => void handleDownloadArtifact(selectedArtifact)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1 text-[11px] text-slate-200 hover:bg-hub-elevated"
+                        className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-hub-text"
                       >
-                        <Download className="h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5 text-[#8C4A28]" />
                         <span>Скачать</span>
                       </button>
                       <button
                         type="button"
                         disabled={obsidianSaveMutation.isPending}
                         onClick={() => obsidianSaveMutation.mutate(selectedArtifact)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                        className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] disabled:opacity-50"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         <span>Сохранить в Obsidian</span>
@@ -1573,14 +1576,14 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
                   />
                 </div>
               ) : (
-                <div className="flex h-64 items-center justify-center text-xs text-slate-500">
+                <div className="flex h-64 items-center justify-center text-xs text-hub-textMuted">
                   Выберите артефакт слева для предпросмотра.
                 </div>
               )}
             </div>
           </div>
         </section>
-      </main>
+      </div>
     </div>
   );
 }

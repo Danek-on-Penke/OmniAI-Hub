@@ -1,4 +1,4 @@
-/** Settings modal: Keyring secret management (never echoed back), provider toggles, ping, and Geo-Drift checks. */
+/** Settings glass modal: Keyring secrets, proxy Geo-Drift checks, MV3 extension pairing, and Liquid Glass theme appearance. */
 
 import {
   Activity,
@@ -8,22 +8,32 @@ import {
   Copy,
   Globe,
   KeyRound,
+  Moon,
+  Palette,
   Puzzle,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Sun,
   Trash2,
   X,
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { SettingsTab } from "../store/useHubStore";
+import { GlassCheckbox } from "./GlassCheckbox";
 import type {
+  SettingsTab,
+  ThemeMode,
+  ThemeVariant,
+} from "../store/useHubStore";
+import type {
+  Contour,
   GeoCheckResult,
   HandoffClientInfo,
   PairingStartResponse,
   PingResult,
   ProviderStatus,
+  ProxyPolicy,
   ProxyProfileStatus,
 } from "../types/api";
 
@@ -33,6 +43,10 @@ interface SettingsModalProps {
   providers: ProviderStatus[];
   proxies: ProxyProfileStatus[];
   handoffClients: HandoffClientInfo[];
+  themeVariant: ThemeVariant;
+  themeMode: ThemeMode;
+  onChangeThemeVariant: (variant: ThemeVariant) => void;
+  onChangeThemeMode: (mode: ThemeMode) => void;
   onTabChange: (tab: SettingsTab) => void;
   onClose: () => void;
   onToggleProvider: (providerId: string, enabled: boolean) => Promise<void>;
@@ -46,12 +60,125 @@ interface SettingsModalProps {
   onRefreshHandoffClients: () => Promise<void>;
 }
 
+const CONTOUR_HUMAN: Record<Contour, string> = {
+  direct_api: "Direct API",
+  local_runtime: "Локальный рантайм",
+  cli_agent_bridge: "CLI-агент",
+  web_handoff: "Web Handoff",
+};
+
+const PROXY_HUMAN: Record<ProxyPolicy, string> = {
+  DIRECT: "Прямой канал",
+  STATIC_PINNED_PROXY: "Фиксированный прокси",
+  PROXY_POOL: "Пул прокси",
+};
+
+interface ThemeStyleCardSpec {
+  id: ThemeVariant;
+  name: string;
+  subtitle: string;
+  preview: Record<
+    ThemeMode,
+    {
+      canvas: string;
+      sidebar: string;
+      sidebarBorder: string;
+      surface: string;
+      surfaceBorder: string;
+      accent: string;
+      textLine: string;
+    }
+  >;
+}
+
+const THEME_STYLE_CARDS: ThemeStyleCardSpec[] = [
+  {
+    id: "alabaster",
+    name: "Alabaster Optics",
+    subtitle: "Перламутрово-алебастровое стекло и глубокий графитовый акцент",
+    preview: {
+      light: {
+        canvas: "#F7F4EE",
+        sidebar: "rgba(255,255,255,0.72)",
+        sidebarBorder: "#DED8CE",
+        surface: "rgba(255,255,255,0.82)",
+        surfaceBorder: "#DED8CE",
+        accent: "#1F1E1D",
+        textLine: "#D2CBC0",
+      },
+      dark: {
+        canvas: "#11100F",
+        sidebar: "rgba(36,33,30,0.78)",
+        sidebarBorder: "#38342F",
+        surface: "#1A1917",
+        surfaceBorder: "#38342F",
+        accent: "#E0D6C9",
+        textLine: "#47413B",
+      },
+    },
+  },
+  {
+    id: "smoked",
+    name: "Smoked Quartz & Amber",
+    subtitle: "Контраст материалов: светлый холст и дымчато-кварцевый сайдбар с медью",
+    preview: {
+      light: {
+        canvas: "#DED6CD",
+        sidebar: "rgba(38,28,24,0.88)",
+        sidebarBorder: "#B56840",
+        surface: "rgba(248,245,240,0.86)",
+        surfaceBorder: "#CCBEB0",
+        accent: "#B56840",
+        textLine: "#C8BBB0",
+      },
+      dark: {
+        canvas: "#12100E",
+        sidebar: "rgba(38,33,30,0.84)",
+        sidebarBorder: "#D98A42",
+        surface: "#1C1916",
+        surfaceBorder: "#3E342C",
+        accent: "#D98A42",
+        textLine: "#4F453C",
+      },
+    },
+  },
+  {
+    id: "aurora",
+    name: "Aurora Glaze",
+    subtitle: "Минерально-опаловый холст с ледяным стеклом и северным эвкалиптом",
+    preview: {
+      light: {
+        canvas: "#EDF3F6",
+        sidebar: "rgba(255,255,255,0.68)",
+        sidebarBorder: "#B4CAD6",
+        surface: "rgba(255,255,255,0.78)",
+        surfaceBorder: "#CCDAE4",
+        accent: "#1E4D45",
+        textLine: "#C8D5DE",
+      },
+      dark: {
+        canvas: "#0C1217",
+        sidebar: "rgba(26,36,46,0.78)",
+        sidebarBorder: "#314957",
+        surface: "#141C24",
+        surfaceBorder: "#2C3B49",
+        accent: "#4EA8A0",
+        textLine: "#364859",
+      },
+    },
+  },
+];
+
 export function SettingsModal({
   open,
   activeTab,
   providers,
   proxies,
   handoffClients,
+  themeVariant,
+  themeMode,
+  onChangeThemeVariant,
+  onChangeThemeMode,
   onTabChange,
   onClose,
   onToggleProvider,
@@ -81,6 +208,15 @@ export function SettingsModal({
   const [revokingClientId, setRevokingClientId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!open) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [open, onClose]);
+
+  useEffect(() => {
     if (!open || !pairingInfo) return;
     const expiresMs = Date.parse(pairingInfo.expires_at);
     const tick = () => {
@@ -106,7 +242,9 @@ export function SettingsModal({
       await onSaveSecret(providerId, val);
       setSecretDrafts((prev) => ({ ...prev, [providerId]: "" }));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка сохранения ключа");
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка сохранения ключа",
+      );
     } finally {
       setBusyProviderId(null);
     }
@@ -118,7 +256,9 @@ export function SettingsModal({
     try {
       await onDeleteSecret(providerId);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка удаления ключа");
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка удаления ключа",
+      );
     } finally {
       setBusyProviderId(null);
     }
@@ -131,7 +271,9 @@ export function SettingsModal({
       const res = await onPingProvider(providerId);
       setPingResults((prev) => ({ ...prev, [providerId]: res }));
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка проверки соединения");
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка проверки соединения",
+      );
     } finally {
       setBusyProviderId(null);
     }
@@ -144,7 +286,9 @@ export function SettingsModal({
       const results = await onCheckAllGeo(profileId);
       setGeoResults(results);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Ошибка проверки прокси");
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка проверки прокси",
+      );
     } finally {
       setGeoChecking(false);
     }
@@ -192,84 +336,128 @@ export function SettingsModal({
     }
   };
 
+  const tabs: {
+    id: SettingsTab;
+    label: string;
+    icon: typeof KeyRound;
+    count?: number;
+  }[] = [
+    {
+      id: "providers",
+      label: "Провайдеры и ключи",
+      icon: KeyRound,
+      count: providers.length,
+    },
+    {
+      id: "proxies",
+      label: "Прокси и Geo-Drift",
+      icon: Globe,
+      count: proxies.length,
+    },
+    {
+      id: "extension",
+      label: "Расширение (Контур D)",
+      icon: Puzzle,
+      count: handoffClients.length,
+    },
+    {
+      id: "appearance",
+      label: "Внешний вид",
+      icon: Palette,
+    },
+  ];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1510]/40 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-hub-border bg-hub-panel shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        className="glass-modal flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-[26px] text-hub-text"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-hub-border px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[#B8A898]/30 px-6 py-4">
           <div>
-            <h2 className="text-sm font-semibold text-white">
-              Настройки провайдеров, Keyring и Proxy
+            <h2
+              id="settings-modal-title"
+              className="text-sm font-semibold tracking-tight text-hub-text"
+            >
+              Настройки шлюза и интерфейса
             </h2>
-            <p className="text-[11px] text-slate-400">
-              API-ключи сохраняются в Windows Credential Manager (keyring) и
-              никогда не возвращаются в браузер.
+            <p className="mt-0.5 text-xs text-hub-textMuted">
+              Ключи провайдеров хранятся локально в Windows Credential Manager и
+              не передаются в браузер.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-hub-elevated hover:text-white"
+            aria-label="Закрыть настройки"
+            className="topbar-glass-pill tactile-btn rounded-full p-1.5 text-hub-textSecondary hover:text-hub-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B56840]/35"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex gap-1 border-b border-hub-border bg-[#0e131d] px-5 pt-2">
-          <button
-            type="button"
-            onClick={() => onTabChange("providers")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-3.5 py-2 text-xs font-medium transition ${
-              activeTab === "providers"
-                ? "border border-b-0 border-hub-border bg-hub-panel text-white"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
+        {/* Segmented Tabs */}
+        <div className="border-b border-[#B8A898]/25 px-6 py-2.5">
+          <div
+            role="tablist"
+            aria-label="Разделы настроек"
+            className="glass-segmented inline-flex flex-wrap gap-1 rounded-2xl p-1"
           >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Провайдеры и ключи ({providers.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange("proxies")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-3.5 py-2 text-xs font-medium transition ${
-              activeTab === "proxies"
-                ? "border border-b-0 border-hub-border bg-hub-panel text-white"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Globe className="h-3.5 w-3.5" />
-            <span>Прокси и Geo-Drift ({proxies.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange("extension")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-3.5 py-2 text-xs font-medium transition ${
-              activeTab === "extension"
-                ? "border border-b-0 border-hub-border bg-hub-panel text-white"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Puzzle className="h-3.5 w-3.5" />
-            <span>Расширение (Контур D) ({handoffClients.length})</span>
-          </button>
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onTabChange(tab.id)}
+                  className={`tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B56840]/35 ${
+                    active
+                      ? "glass-segmented-tab-active"
+                      : "text-hub-textSecondary hover:text-hub-text"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${
+                      active ? "text-[#8C4A28]" : "text-hub-textMuted"
+                    }`}
+                  />
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span
+                      className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        active
+                          ? "bg-[rgba(181,104,64,0.14)] text-[#8C4A28]"
+                          : "bg-white/45 text-hub-textMuted"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {actionError && (
-          <div className="border-b border-rose-500/30 bg-rose-950/30 px-5 py-2 text-xs text-rose-300">
+          <div className="border-b border-hub-err/25 bg-hub-errBg/90 px-6 py-2 text-xs text-hub-err">
             {actionError}
           </div>
         )}
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {activeTab === "providers" ? (
+        {/* Body (strictly mutually exclusive per activeTab) */}
+        <div className="flex-1 overflow-y-auto bg-transparent p-6">
+          {activeTab === "providers" && (
             <div className="space-y-3">
               {providers.map((prov) => {
                 const draft = secretDrafts[prov.id] ?? "";
@@ -281,34 +469,48 @@ export function SettingsModal({
                 return (
                   <div
                     key={prov.id}
-                    className="rounded-xl border border-hub-border bg-hub-bg/70 p-3.5"
+                    className="glass-inner-card rounded-[18px] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="checkbox"
+                      <div className="flex items-center gap-3">
+                        <GlassCheckbox
                           checked={prov.enabled}
-                          onChange={(e) =>
-                            void onToggleProvider(prov.id, e.target.checked)
+                          onChange={(checked) =>
+                            void onToggleProvider(prov.id, checked)
                           }
-                          className="h-4 w-4 rounded border-hub-border bg-hub-panel accent-hub-accent"
-                          title="Включить / отключить провайдера"
+                          ariaLabel={`Включить провайдера ${prov.display_name}`}
+                          title="Включить или отключить провайдера"
                         />
                         <div>
-                          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-hub-text">
                             <span>{prov.display_name}</span>
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-normal text-slate-300">
-                              {prov.contour}
+                            <span
+                              title={`Технический контур: ${prov.contour}`}
+                              className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2 py-0.5 text-[11px] font-normal text-hub-textSecondary"
+                            >
+                              {CONTOUR_HUMAN[prov.contour]}
                             </span>
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-normal text-sky-300">
-                              {prov.proxy_policy}
+                            <span
+                              title={`Политика прокси: ${prov.proxy_policy}`}
+                              className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2 py-0.5 text-[11px] font-normal text-hub-textSecondary"
+                            >
+                              {PROXY_HUMAN[prov.proxy_policy]}
                               {prov.geo_pin_country
                                 ? ` · ${prov.geo_pin_country}`
                                 : ""}
                             </span>
                           </div>
-                          <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                            {prov.base_url ?? prov.runtime_endpoint ?? "—"}
+                          <div
+                            title={
+                              prov.base_url ??
+                              prov.runtime_endpoint ??
+                              "Локальный адаптер"
+                            }
+                            className="mt-0.5 truncate font-mono text-[11px] text-hub-textMuted"
+                          >
+                            {prov.base_url ??
+                              prov.runtime_endpoint ??
+                              "Локальный адаптер"}
                           </div>
                         </div>
                       </div>
@@ -318,20 +520,20 @@ export function SettingsModal({
                           <button
                             type="button"
                             onClick={() => void onResetCircuit(prov.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                            className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-warn/30 bg-hub-warnBg px-2.5 py-1.5 text-xs font-medium text-hub-warn hover:opacity-90"
                           >
                             <RotateCcw className="h-3 w-3" />
-                            <span>Сбросить {prov.circuit_state}</span>
+                            <span>Сбросить паузу ({prov.circuit_state})</span>
                           </button>
                         )}
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handlePing(prov.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-hub-border bg-hub-panel px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-slate-500 hover:bg-hub-elevated disabled:opacity-50"
+                          className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <Activity className="h-3 w-3 text-sky-400" />
-                          <span>Проверить соединение / Прокси</span>
+                          <Activity className="h-3.5 w-3.5 text-[#8C4A28]" />
+                          <span>Проверить соединение</span>
                         </button>
                       </div>
                     </div>
@@ -339,15 +541,13 @@ export function SettingsModal({
                     {supportsSecret && (
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <span
-                          className={`rounded-md px-2 py-1 text-[11px] font-medium ${
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                             prov.has_secret
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-slate-800 text-slate-400"
+                              ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                              : "border-[#B8A898]/40 bg-[#EAE3DA]/70 text-hub-textMuted"
                           }`}
                         >
-                          {prov.has_secret
-                            ? "Ключ в Keyring задан"
-                            : "Ключ не задан"}
+                          {prov.has_secret ? "Ключ задан" : "Ключ не задан"}
                         </span>
                         <input
                           type="password"
@@ -360,16 +560,16 @@ export function SettingsModal({
                           }
                           placeholder={
                             prov.has_secret
-                              ? "Введите новый ключ для обновления..."
+                              ? "Введите новый ключ для замены..."
                               : "Вставьте API-ключ..."
                           }
-                          className="min-w-[220px] flex-1 rounded-lg border border-hub-border bg-hub-panel px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-hub-accent"
+                          className="glass-input min-w-[220px] flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
                         />
                         <button
                           type="button"
                           disabled={!draft.trim() || isBusy}
                           onClick={() => void handleSaveKey(prov.id)}
-                          className="rounded-lg bg-hub-accent px-3 py-1 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:opacity-40"
+                          className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           Сохранить в Keyring
                         </button>
@@ -379,7 +579,7 @@ export function SettingsModal({
                             disabled={isBusy}
                             onClick={() => void handleDeleteKey(prov.id)}
                             title="Удалить ключ из Windows Credential Manager"
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+                            className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1.5 text-xs font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             <span>Удалить</span>
@@ -390,10 +590,10 @@ export function SettingsModal({
 
                     {ping && (
                       <div
-                        className={`mt-2.5 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                        className={`mt-2.5 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
                           ping.ok
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                            : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                            ? "border-hub-ok/25 bg-hub-okBg/90 text-hub-ok"
+                            : "border-hub-err/25 bg-hub-errBg/90 text-hub-err"
                         }`}
                       >
                         {ping.ok ? (
@@ -401,10 +601,10 @@ export function SettingsModal({
                         ) : (
                           <XCircle className="h-3.5 w-3.5 shrink-0" />
                         )}
-                        <span>
-                          <strong>{ping.health}</strong> ({ping.latency_ms} ms)
+                        <span className="tabular-nums">
+                          <strong>{ping.health}</strong> ({ping.latency_ms} мс)
                           {ping.egress_country
-                            ? ` · Egress: ${ping.egress_country} (${ping.egress_ip ?? "—"})`
+                            ? ` · Выход: ${ping.egress_country} (${ping.egress_ip ?? "—"})`
                             : ""}
                           {" — "}
                           {ping.detail}
@@ -415,19 +615,21 @@ export function SettingsModal({
                 );
               })}
             </div>
-          ) : (
+          )}
+
+          {activeTab === "proxies" && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-400">
-                  Проверка Geo-Drift гарантирует, что запросы к чувствительным
-                  провайдерам (например, Gemini) никогда не уйдут без
-                  совпадения страны выхода.
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="max-w-xl text-xs text-hub-textSecondary">
+                  Контроль Geo-Drift гарантирует, что запросы к провайдерам с
+                  географическими ограничениями не уйдут без совпадения страны
+                  выхода.
                 </p>
                 <button
                   type="button"
                   disabled={geoChecking}
                   onClick={() => void handleCheckGeo()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:opacity-50"
+                  className="btn-amber-glass tactile-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Globe className="h-3.5 w-3.5" />
                   <span>
@@ -439,19 +641,22 @@ export function SettingsModal({
               {proxies.map((px) => (
                 <div
                   key={px.id}
-                  className="rounded-xl border border-hub-border bg-hub-bg/70 p-3.5 text-xs"
+                  className="glass-inner-card rounded-[18px] p-4 text-xs"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2 font-semibold text-white">
+                      <div className="flex items-center gap-2 font-semibold text-hub-text">
                         <span>{px.name}</span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                          {px.proxy_policy}
+                        <span
+                          title={`Политика: ${px.proxy_policy}`}
+                          className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2 py-0.5 text-[11px] font-normal text-hub-textSecondary"
+                        >
+                          {PROXY_HUMAN[px.proxy_policy]}
                         </span>
                       </div>
-                      <div className="mt-1 font-mono text-[11px] text-slate-400">
+                      <div className="mt-1 font-mono text-[11px] text-hub-textMuted">
                         {px.proxy_policy === "DIRECT"
-                          ? "Прямое соединение (trust_env=False)"
+                          ? "Прямое соединение без системных переменных прокси"
                           : px.proxy_policy === "PROXY_POOL"
                             ? `Нод в пуле: ${px.pool_nodes_count}`
                             : `${px.scheme ?? "socks5h"}://${px.host ?? "?"}:${px.port ?? "?"}`}
@@ -462,8 +667,8 @@ export function SettingsModal({
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                           px.is_healthy
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-rose-500/15 text-rose-300"
+                            ? "bg-hub-okBg text-hub-ok"
+                            : "bg-hub-errBg text-hub-err"
                         }`}
                       >
                         {px.is_healthy ? (
@@ -471,20 +676,24 @@ export function SettingsModal({
                         ) : (
                           <ShieldAlert className="h-3 w-3" />
                         )}
-                        <span>{px.is_healthy ? "Healthy" : "Blocked / Unhealthy"}</span>
+                        <span>
+                          {px.is_healthy ? "Исправен" : "Ошибка / Geo-блок"}
+                        </span>
                       </span>
                       <button
                         type="button"
                         disabled={geoChecking}
                         onClick={() => void handleCheckGeo(px.id)}
-                        className="rounded-lg border border-hub-border bg-hub-panel px-2.5 py-1 text-[11px] text-slate-200 hover:bg-hub-elevated disabled:opacity-50"
+                        className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1 text-xs font-medium text-hub-text disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Проверить
                       </button>
                     </div>
                   </div>
-                  {(px.expected_country || px.last_egress_country || px.last_egress_ip) && (
-                    <div className="mt-2 font-mono text-[11px] text-slate-400">
+                  {(px.expected_country ||
+                    px.last_egress_country ||
+                    px.last_egress_ip) && (
+                    <div className="mt-2 font-mono text-[11px] text-hub-textMuted">
                       Ожидаемая страна: {px.expected_country ?? "—"} · Последний
                       IP: {px.last_egress_ip ?? "—"} (
                       {px.last_egress_country ?? "—"})
@@ -494,20 +703,18 @@ export function SettingsModal({
               ))}
 
               {geoResults && (
-                <div className="rounded-xl border border-hub-border bg-hub-bg p-3 text-xs">
-                  <div className="mb-1.5 font-semibold text-slate-200">
-                    Результаты последней проверки:
+                <div className="glass-code-surface rounded-[18px] p-4 text-xs">
+                  <div className="mb-1.5 font-semibold text-hub-text">
+                    Результаты последней проверки
                   </div>
                   <ul className="space-y-1 font-mono text-[11px]">
                     {geoResults.map((r) => (
                       <li
                         key={r.proxy_profile_id}
-                        className={
-                          r.is_healthy ? "text-emerald-300" : "text-rose-300"
-                        }
+                        className={r.is_healthy ? "text-hub-ok" : "text-hub-err"}
                       >
                         {r.proxy_profile_id}: {r.is_healthy ? "OK" : "FAIL"} ·
-                        country={r.actual_country ?? "—"} (expected{" "}
+                        страна {r.actual_country ?? "—"} (ожидалась{" "}
                         {r.expected_country ?? "—"}) · {r.detail}
                       </li>
                     ))}
@@ -519,22 +726,27 @@ export function SettingsModal({
 
           {activeTab === "extension" && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-hub-border bg-[#0f141e] p-4">
+              <div className="glass-inner-card rounded-[18px] p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+                    <h3 className="text-xs font-semibold text-hub-text">
                       Сопряжение браузерного расширения MV3 (Контур D)
                     </h3>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      Установите расширение из папки <code className="text-slate-200">extension/</code> (Chrome / Яндекс Браузер →
-                      Режим разработчика → Загрузить распакованное), затем сгенерируйте одноразовый код и введите его в popup-окне расширения.
+                    <p className="mt-1 max-w-xl text-xs text-hub-textSecondary">
+                      Установите расширение из папки{" "}
+                      <code className="rounded bg-[#EAE3DA] px-1.5 py-0.5 font-mono text-[11px] text-hub-text">
+                        extension/
+                      </code>{" "}
+                      (Chrome / Яндекс Браузер → Режим разработчика → Загрузить
+                      распакованное), затем сгенерируйте одноразовый код и
+                      введите его в popup-окне расширения.
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={pairingBusy}
                     onClick={() => void handleStartPairing()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                    className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Puzzle className="h-3.5 w-3.5" />
                     <span>
@@ -542,42 +754,42 @@ export function SettingsModal({
                         ? "Генерация..."
                         : pairingInfo && pairingSecondsLeft > 0
                           ? "Новый код"
-                          : "Сгенерировать pairing code"}
+                          : "Сгенерировать код сопряжения"}
                     </span>
                   </button>
                 </div>
 
                 {pairingInfo && (
-                  <div className="mt-3 rounded-lg border border-hub-border bg-hub-bg/70 p-3">
+                  <div className="glass-code-surface mt-3 rounded-2xl p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-xs text-hub-textSecondary">
                           Код сопряжения:
                         </span>
-                        <code className="rounded border border-emerald-500/40 bg-emerald-950/30 px-3 py-1 font-mono text-base font-bold tracking-widest text-emerald-300">
+                        <code className="tabular-nums rounded-xl border border-hub-ok/30 bg-hub-okBg px-3 py-1 font-mono text-base font-bold tracking-widest text-hub-ok">
                           {pairingInfo.pairing_code}
                         </code>
                         <button
                           type="button"
                           onClick={() => void handleCopyCode()}
-                          className="inline-flex items-center gap-1 rounded-md border border-hub-border px-2 py-1 text-[11px] text-slate-300 hover:bg-hub-elevated"
+                          className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs text-hub-text"
                         >
                           {copiedCode ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <Check className="h-3.5 w-3.5 text-hub-ok" />
                           ) : (
-                            <Copy className="h-3.5 w-3.5" />
+                            <Copy className="h-3.5 w-3.5 text-[#8C4A28]" />
                           )}
                           <span>{copiedCode ? "Скопировано" : "Копировать"}</span>
                         </button>
                       </div>
 
                       <div
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        className={`tabular-nums inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                           pairingSecondsLeft > 15
-                            ? "bg-emerald-500/15 text-emerald-300"
+                            ? "bg-hub-okBg text-hub-ok"
                             : pairingSecondsLeft > 0
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-rose-500/15 text-rose-300"
+                              ? "bg-hub-warnBg text-hub-warn"
+                              : "bg-hub-errBg text-hub-err"
                         }`}
                       >
                         <Clock className="h-3 w-3" />
@@ -589,14 +801,14 @@ export function SettingsModal({
                       </div>
                     </div>
 
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#DED5CB]">
                       <div
                         className={`h-full transition-all duration-200 ${
                           pairingSecondsLeft > 15
-                            ? "bg-emerald-500"
+                            ? "bg-hub-ok"
                             : pairingSecondsLeft > 0
-                              ? "bg-amber-500"
-                              : "bg-rose-500"
+                              ? "bg-hub-warn"
+                              : "bg-hub-err"
                         }`}
                         style={{
                           width: `${Math.min(
@@ -617,75 +829,88 @@ export function SettingsModal({
                 )}
               </div>
 
-              <div className="rounded-xl border border-hub-border bg-[#0f141e] p-4">
+              <div className="glass-inner-card rounded-[18px] p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+                    <h3 className="text-xs font-semibold text-hub-text">
                       Сопряжённые клиенты ({handoffClients.length})
                     </h3>
-                    <p className="text-[11px] text-slate-400">
-                      Привязка по HMAC-SHA256 и закреплённому Chrome Extension ID.
+                    <p className="text-xs text-hub-textMuted">
+                      Защищённая привязка расширения браузера по ID.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void onRefreshHandoffClients()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-hub-elevated"
+                    className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <RefreshCw className="h-3.5 w-3.5 text-[#8C4A28]" />
                     <span>Обновить список</span>
                   </button>
                 </div>
 
                 {handoffClients.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-hub-border px-4 py-6 text-center text-xs text-slate-400">
+                  <div className="rounded-xl border border-dashed border-[#B8A898]/50 bg-white/25 px-4 py-6 text-center text-xs text-hub-textMuted">
                     Пока нет сопряжённых расширений браузера.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-hub-border">
+                  <div className="glass-code-surface overflow-x-auto rounded-2xl">
                     <table className="w-full border-collapse text-left text-xs">
-                      <thead className="bg-hub-bg/80 text-[11px] text-slate-400">
+                      <thead className="border-b border-[#B8A898]/30 bg-[#EAE3DA]/50 text-[11px] text-hub-textSecondary">
                         <tr>
-                          <th className="px-3 py-2 font-medium">Клиент</th>
-                          <th className="px-3 py-2 font-medium">Extension ID</th>
-                          <th className="px-3 py-2 font-medium">Последняя активность</th>
-                          <th className="px-3 py-2 font-medium">Статус</th>
-                          <th className="px-3 py-2 text-right font-medium">Действие</th>
+                          <th className="px-3.5 py-2.5 font-medium">Клиент</th>
+                          <th className="px-3.5 py-2.5 font-medium">
+                            Extension ID
+                          </th>
+                          <th className="px-3.5 py-2.5 font-medium">
+                            Последняя активность
+                          </th>
+                          <th className="px-3.5 py-2.5 font-medium">Статус</th>
+                          <th className="px-3.5 py-2.5 text-right font-medium">
+                            Действие
+                          </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-hub-border/70">
+                      <tbody className="divide-y divide-[#B8A898]/25">
                         {handoffClients.map((client) => (
-                          <tr key={client.id} className="hover:bg-hub-bg/40">
-                            <td className="px-3 py-2">
-                              <div className="font-medium text-slate-100">
+                          <tr
+                            key={client.id}
+                            className="transition hover:bg-white/35"
+                          >
+                            <td className="px-3.5 py-2.5">
+                              <div
+                                title={`ID клиента: ${client.id}`}
+                                className="font-medium text-hub-text"
+                              >
                                 {client.name}
                               </div>
-                              <div className="font-mono text-[10px] text-slate-500">
-                                {client.id}
-                              </div>
                             </td>
-                            <td className="px-3 py-2 font-mono text-[11px] text-slate-300">
+                            <td className="px-3.5 py-2.5 font-mono text-[11px] text-hub-textSecondary">
                               {client.pinned_extension_id}
                             </td>
-                            <td className="px-3 py-2 text-[11px] text-slate-400">
+                            <td className="tabular-nums px-3.5 py-2.5 text-[11px] text-hub-textMuted">
                               {client.last_seen_at
-                                ? new Date(client.last_seen_at).toLocaleString("ru-RU")
-                                : new Date(client.created_at).toLocaleString("ru-RU")}
+                                ? new Date(client.last_seen_at).toLocaleString(
+                                    "ru-RU",
+                                  )
+                                : new Date(client.created_at).toLocaleString(
+                                    "ru-RU",
+                                  )}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-3.5 py-2.5">
                               {client.is_revoked ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] text-rose-300">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-hub-errBg px-2 py-0.5 text-[11px] font-medium text-hub-err">
                                   <XCircle className="h-3 w-3" />
                                   Отозван
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-hub-okBg px-2 py-0.5 text-[11px] font-medium text-hub-ok">
                                   <CheckCircle2 className="h-3 w-3" />
                                   Активен
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="px-3.5 py-2.5 text-right">
                               <button
                                 type="button"
                                 disabled={
@@ -693,13 +918,13 @@ export function SettingsModal({
                                   revokingClientId === client.id
                                 }
                                 onClick={() => void handleRevokeClient(client.id)}
-                                className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-950/50 disabled:cursor-not-allowed disabled:opacity-40"
+                                className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1 text-[11px] font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 <Trash2 className="h-3 w-3" />
                                 <span>
                                   {revokingClientId === client.id
                                     ? "Отзыв..."
-                                    : "Revoke"}
+                                    : "Отозвать"}
                                 </span>
                               </button>
                             </td>
@@ -709,6 +934,181 @@ export function SettingsModal({
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "appearance" && (
+            <div className="space-y-5">
+              {/* Light / Dark Mode Switch (Dark temporarily frozen while polishing Smoked Quartz Light) */}
+              <div className="glass-inner-card flex flex-wrap items-center justify-between gap-3 rounded-[18px] p-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-hub-text">
+                    Режим освещения
+                  </h3>
+                  <p className="mt-0.5 text-xs text-hub-textMuted">
+                    Активен эталонный светлый режим. Тёмный режим и остальные
+                    стили будут возвращены после полировки всех экранов.
+                  </p>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Выбор светлой или тёмной темы"
+                  className="glass-segmented inline-flex items-center gap-1 rounded-xl p-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeThemeMode("light")}
+                    aria-pressed={themeMode === "light"}
+                    className="glass-segmented-tab-active tactile-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+                  >
+                    <Sun className="h-3.5 w-3.5 text-[#8C4A28]" />
+                    <span>Светлая</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    title="Временно заморожено до завершения полировки эталона Smoked Quartz & Amber (Light)"
+                    onClick={() => onChangeThemeMode("dark")}
+                    className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-hub-textMuted opacity-55"
+                  >
+                    <Moon className="h-3.5 w-3.5" />
+                    <span>Тёмная (скоро)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3 Visual Style Cards */}
+              <div>
+                <h3 className="mb-2.5 text-xs font-semibold text-hub-text">
+                  Оптический стиль (Liquid Glass)
+                </h3>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                  {THEME_STYLE_CARDS.map((card) => {
+                    const isFrozen = card.id !== "smoked";
+                    const selected = themeVariant === card.id;
+                    const p = card.preview[themeMode];
+
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        disabled={isFrozen}
+                        onClick={() => {
+                          if (!isFrozen) onChangeThemeVariant(card.id);
+                        }}
+                        aria-pressed={selected}
+                        className={`glass-inner-card tactile-card group flex flex-col rounded-[18px] p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B56840]/40 ${
+                          selected
+                            ? "border-[#B56840]/70 ring-1 ring-[#B56840]/35"
+                            : isFrozen
+                              ? "cursor-not-allowed opacity-60"
+                              : ""
+                        }`}
+                      >
+                        {/* Mini live-palette preview */}
+                        <div
+                          className="relative mb-3 flex h-24 w-full gap-1.5 overflow-hidden rounded-xl border p-2"
+                          style={{
+                            backgroundColor: p.canvas,
+                            borderColor: p.surfaceBorder,
+                          }}
+                        >
+                          {/* Mini Sidebar */}
+                          <div
+                            className="flex w-10 shrink-0 flex-col justify-between rounded-lg border p-1.5"
+                            style={{
+                              backgroundColor: p.sidebar,
+                              borderColor: p.sidebarBorder,
+                            }}
+                          >
+                            <div className="space-y-1">
+                              <div
+                                className="h-1.5 w-full rounded-full"
+                                style={{ backgroundColor: p.accent }}
+                              />
+                              <div
+                                className="h-1 w-4/5 rounded-full opacity-55"
+                                style={{ backgroundColor: p.textLine }}
+                              />
+                              <div
+                                className="h-1 w-3/4 rounded-full opacity-40"
+                                style={{ backgroundColor: p.textLine }}
+                              />
+                            </div>
+                            <div
+                              className="h-1.5 w-4 rounded-full opacity-60"
+                              style={{ backgroundColor: p.accent }}
+                            />
+                          </div>
+
+                          {/* Mini TopBar + Content Plane */}
+                          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                            <div
+                              className="flex h-4 items-center justify-between rounded-md border px-1.5"
+                              style={{
+                                backgroundColor: p.surface,
+                                borderColor: p.surfaceBorder,
+                              }}
+                            >
+                              <div
+                                className="h-1 w-8 rounded-full"
+                                style={{ backgroundColor: p.textLine }}
+                              />
+                              <div
+                                className="h-1.5 w-3 rounded-full"
+                                style={{ backgroundColor: p.accent }}
+                              />
+                            </div>
+                            <div
+                              className="flex flex-1 flex-col justify-between rounded-lg border p-2"
+                              style={{
+                                backgroundColor: p.surface,
+                                borderColor: p.surfaceBorder,
+                              }}
+                            >
+                              <div className="space-y-1">
+                                <div
+                                  className="h-1.5 w-3/4 rounded-full"
+                                  style={{ backgroundColor: p.textLine }}
+                                />
+                                <div
+                                  className="h-1.5 w-1/2 rounded-full opacity-70"
+                                  style={{ backgroundColor: p.textLine }}
+                                />
+                              </div>
+                              <div className="flex justify-end">
+                                <div
+                                  className="h-2.5 w-8 rounded"
+                                  style={{ backgroundColor: p.accent }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-hub-text">
+                            {card.name}
+                          </span>
+                          {selected ? (
+                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-b from-[#D9956E] to-[#B56840] text-[#1C100A] shadow-sm">
+                              <Check className="h-3 w-3" strokeWidth={2.5} />
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-[#EAE3DA]/85 px-2 py-0.5 text-[10px] font-medium text-hub-textMuted">
+                              Заморожено
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-hub-textMuted">
+                          {card.subtitle}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

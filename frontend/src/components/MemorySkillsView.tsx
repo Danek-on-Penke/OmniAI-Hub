@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { GlassCheckbox } from "./GlassCheckbox";
+import { GlassSelect } from "./GlassSelect";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import {
   AlertTriangle,
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   FileCode,
@@ -53,9 +57,47 @@ interface MemorySkillsViewProps {
 
 const TAB_ITEMS: { id: MemoryTab; label: string }[] = [
   { id: "obsidian", label: "Obsidian RAG" },
-  { id: "skills", label: "Скиллы (.agents)" },
+  { id: "skills", label: "Скиллы" },
   { id: "projects", label: "Проекты и AGENTS.md" },
   { id: "mcp", label: "MCP и Approvals" },
+];
+
+const EMBEDDING_MODE_OPTIONS: {
+  value: ObsidianEmbeddingMode;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "local_deterministic",
+    label: "Локальный (офлайн)",
+    description: "Детерминированные векторы без сети",
+  },
+  {
+    value: "ollama",
+    label: "Ollama (локальный)",
+    description: "Семантические эмбеддинги через Ollama",
+  },
+  {
+    value: "fts_only",
+    label: "Только полнотекст",
+    description: "Поиск по индексу FTS5 без векторов",
+  },
+];
+
+const SEARCH_MODE_OPTIONS: {
+  value: "hybrid" | "fts" | "vec";
+  label: string;
+  description: string;
+}[] = [
+  { value: "hybrid", label: "Гибридный", description: "Сочетание текста и смысла (RRF)" },
+  { value: "fts", label: "Текстовый", description: "Точный поиск BM25" },
+  { value: "vec", label: "Смысловой", description: "Ближайшие векторы" },
+];
+
+const TRANSPORT_OPTIONS: { value: McpTransport; label: string }[] = [
+  { value: "stdio", label: "stdio (процесс)" },
+  { value: "streamable_http", label: "Streamable HTTP" },
+  { value: "sse", label: "SSE" },
 ];
 
 function extractErrorMessage(err: unknown): string {
@@ -75,16 +117,16 @@ function CopyButton({ text, label = "Копировать" }: { text: string; la
           window.setTimeout(() => setCopied(false), 1800);
         });
       }}
-      className="inline-flex items-center gap-1 rounded border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-300 transition hover:border-slate-500 hover:text-white"
+      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text"
     >
       {copied ? (
         <>
-          <Check className="h-3 w-3 text-emerald-400" />
-          <span className="text-emerald-300">Скопировано</span>
+          <Check className="h-3 w-3 text-emerald-700" />
+          <span className="text-emerald-800">Скопировано</span>
         </>
       ) : (
         <>
-          <Copy className="h-3 w-3" />
+          <Copy className="h-3 w-3 text-[#8C4A28]" />
           <span>{label}</span>
         </>
       )}
@@ -138,6 +180,7 @@ function ObsidianTab({
 
   const [openedNote, setOpenedNote] = useState<ObsidianNoteDetail | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [techDetailsOpen, setTechDetailsOpen] = useState(false);
 
   // Sync config inputs when status first loads
   useEffect(() => {
@@ -233,33 +276,42 @@ function ObsidianTab({
 
   const status = statusQuery.data;
   const syncState = obsidianProgress?.sync_status ?? status?.sync_status ?? "IDLE";
+  const syncLabel =
+    syncState === "ERROR"
+      ? "Ошибка"
+      : syncState === "SCANNING"
+        ? "Сканирование..."
+        : syncState === "EMBEDDING"
+          ? "Индексация..."
+          : "Готов";
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left Column: Config + Status + Notes List */}
       <div className="space-y-4 lg:col-span-5">
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+        <section className="glass-inner-card rounded-[20px] p-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Database className="h-4 w-4 text-amber-400" />
-              <span>Obsidian Vault & Индексатор</span>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <Database className="h-4 w-4 text-[#8C4A28]" />
+              <span>Obsidian Vault и индекс</span>
             </h3>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              title={`Статус индексатора: ${syncState}`}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                 syncState === "ERROR"
-                  ? "bg-red-500/20 text-red-300"
+                  ? "border-hub-err/25 bg-hub-errBg text-hub-err"
                   : syncState === "SCANNING" || syncState === "EMBEDDING"
-                    ? "bg-sky-500/20 text-sky-300"
-                    : "bg-emerald-500/20 text-emerald-300"
+                    ? "border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]"
+                    : "border-hub-ok/25 bg-hub-okBg text-hub-ok"
               }`}
             >
-              {syncState}
+              {syncLabel}
             </span>
           </div>
 
-          <div className="mt-3 space-y-2.5 text-xs">
+          <div className="mt-3.5 space-y-3 text-xs">
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
+              <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                 Путь к Obsidian Vault
               </label>
               <input
@@ -267,39 +319,30 @@ function ObsidianTab({
                 value={vaultPathInput}
                 onChange={(e) => setVaultPathInput(e.target.value)}
                 placeholder="C:\Users\...\ObsidianVault или f:\vault"
-                className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs placeholder:text-hub-textMuted"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  Режим эмбеддингов
+                <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                  Режим индексации
                 </label>
-                <select
+                <GlassSelect
+                  ariaLabel="Режим индексации Obsidian"
+                  size="sm"
                   value={embeddingMode}
-                  onChange={(e) =>
-                    setEmbeddingMode(e.target.value as ObsidianEmbeddingMode)
-                  }
-                  className="w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
-                >
-                  <option value="local_deterministic">
-                    local_deterministic (офлайн)
-                  </option>
-                  <option value="ollama">ollama (локальный)</option>
-                  <option value="fts_only">fts_only (только FTS5)</option>
-                </select>
+                  onChange={setEmbeddingMode}
+                  options={EMBEDDING_MODE_OPTIONS}
+                  className="w-full"
+                />
               </div>
               <div className="flex items-end pb-1">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={autoReindex}
-                    onChange={(e) => setAutoReindex(e.target.checked)}
-                    className="rounded border-hub-border bg-hub-bg text-hub-accent"
-                  />
-                  <span>Автоиндексация при сохранении</span>
-                </label>
+                <GlassCheckbox
+                  checked={autoReindex}
+                  onChange={setAutoReindex}
+                  label="Автоиндексация"
+                />
               </div>
             </div>
 
@@ -308,7 +351,7 @@ function ObsidianTab({
                 type="button"
                 disabled={!vaultPathInput.trim() || saveConfigMutation.isPending}
                 onClick={() => saveConfigMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:opacity-50"
+                className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {saveConfigMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -322,10 +365,10 @@ function ObsidianTab({
                 type="button"
                 disabled={!status?.vault_configured || reindexMutation.isPending}
                 onClick={() => reindexMutation.mutate(false)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 disabled:opacity-40"
+                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${
+                  className={`h-3.5 w-3.5 text-[#8C4A28] ${
                     reindexMutation.isPending ? "animate-spin" : ""
                   }`}
                 />
@@ -336,90 +379,106 @@ function ObsidianTab({
                 type="button"
                 disabled={!status?.vault_configured || reindexMutation.isPending}
                 onClick={() => reindexMutation.mutate(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-slate-500 disabled:opacity-40"
+                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs text-hub-textSecondary hover:text-hub-text disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span>Полный сброс</span>
               </button>
             </div>
           </div>
 
-          {/* Live Index Status Metrics */}
+          {/* Clean Index Summary + Collapsible Technical Details */}
           {status && (
-            <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-hub-border/70 bg-hub-bg p-2.5 text-[11px]">
-              <div>
-                <span className="text-slate-400">Заметок / Чанков: </span>
-                <span className="font-semibold text-white">
-                  {status.notes_count} / {status.chunks_count}
-                </span>
+            <div className="glass-code-surface mt-3.5 rounded-xl p-3 text-xs">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <div className="text-[11px] text-hub-textMuted">Заметок</div>
+                  <div className="tabular-nums font-semibold text-hub-text">
+                    {status.notes_count}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-hub-textMuted">Фрагментов</div>
+                  <div className="tabular-nums font-semibold text-hub-text">
+                    {status.chunks_count}
+                  </div>
+                </div>
+                <div className="truncate">
+                  <div className="text-[11px] text-hub-textMuted">Обновлён</div>
+                  <div className="tabular-nums font-medium text-hub-text">
+                    {status.last_indexed_at
+                      ? new Date(status.last_indexed_at).toLocaleTimeString("ru-RU")
+                      : "—"}
+                  </div>
+                </div>
               </div>
-              <div>
-                <span className="text-slate-400">Watcher: </span>
-                <span
-                  className={
-                    status.watcher_active ? "text-emerald-300" : "text-slate-400"
-                  }
-                >
-                  {status.watcher_active ? "активен" : "выключен"}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400">sqlite-vec: </span>
-                <span
-                  className={
-                    status.sqlite_vec_available
-                      ? "text-emerald-300"
-                      : "text-amber-300"
-                  }
-                >
-                  {status.sqlite_vec_available
-                    ? `ok (${status.embedding_dim}d)`
-                    : "fallback"}
-                </span>
-              </div>
-              <div className="truncate">
-                <span className="text-slate-400">Индекс: </span>
-                <span className="text-slate-200">
-                  {status.last_indexed_at
-                    ? new Date(status.last_indexed_at).toLocaleTimeString()
-                    : "—"}
-                </span>
-              </div>
+
               {obsidianProgress &&
                 obsidianProgress.total_notes > 0 &&
                 (syncState === "SCANNING" || syncState === "EMBEDDING") && (
-                  <div className="col-span-2 mt-1">
-                    <div className="flex justify-between text-[10px] text-sky-300">
-                      <span>
-                        Прогресс: {obsidianProgress.indexed_notes}/
-                        {obsidianProgress.total_notes}
+                  <div className="mt-2 flex justify-between border-t border-[#B8A898]/25 pt-2 text-[11px] text-[#8C4A28]">
+                    <span className="tabular-nums">
+                      Прогресс: {obsidianProgress.indexed_notes}/
+                      {obsidianProgress.total_notes}
+                    </span>
+                    {obsidianProgress.last_note_path && (
+                      <span className="max-w-[180px] truncate font-mono">
+                        {obsidianProgress.last_note_path}
                       </span>
-                      {obsidianProgress.last_note_path && (
-                        <span className="max-w-[180px] truncate">
-                          {obsidianProgress.last_note_path}
-                        </span>
-                      )}
-                    </div>
+                    )}
                   </div>
                 )}
+
+              <button
+                type="button"
+                onClick={() => setTechDetailsOpen((prev) => !prev)}
+                aria-expanded={techDetailsOpen}
+                className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-hub-textMuted transition hover:text-hub-text"
+              >
+                <span>Технические детали</span>
+                {techDetailsOpen ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </button>
+
+              {techDetailsOpen && (
+                <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#B8A898]/25 pt-2 font-mono text-[11px] text-hub-textSecondary">
+                  <div>
+                    Watcher:{" "}
+                    <span className={status.watcher_active ? "text-hub-ok" : "text-hub-textMuted"}>
+                      {status.watcher_active ? "активен" : "выключен"}
+                    </span>
+                  </div>
+                  <div>
+                    sqlite-vec:{" "}
+                    <span className={status.sqlite_vec_available ? "text-hub-ok" : "text-hub-warn"}>
+                      {status.sqlite_vec_available
+                        ? `ok (${status.embedding_dim}d)`
+                        : "fallback"}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {configNotice && (
-            <div className="mt-2.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+            <div className="mt-2.5 rounded-xl border border-hub-ok/25 bg-hub-okBg px-3 py-2 text-xs text-hub-ok">
               {configNotice}
             </div>
           )}
           {(configError || status?.last_error) && (
-            <div className="mt-2.5 rounded-lg border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+            <div className="mt-2.5 rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
               {configError ?? status?.last_error}
             </div>
           )}
         </section>
 
         {/* Indexed Notes Browser */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-hub-textMuted">
               Индексированные заметки ({notesQuery.data?.length ?? 0})
             </h4>
           </div>
@@ -429,29 +488,29 @@ function ObsidianTab({
                 key={note.id}
                 type="button"
                 onClick={() => void openNote(note.rel_path)}
-                className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition ${
+                className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition ${
                   openedNote?.rel_path === note.rel_path
-                    ? "border-hub-accent bg-hub-accent/15"
-                    : "border-hub-border/70 bg-hub-bg hover:border-slate-500"
+                    ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] ring-1 ring-[#B56840]/20"
+                    : "border-transparent bg-white/35 hover:border-[#B8A898]/45 hover:bg-white/60"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-slate-100">
+                  <span className="truncate font-medium text-hub-text">
                     {note.title || note.rel_path}
                   </span>
-                  <span className="shrink-0 text-[10px] text-slate-500">
+                  <span className="tabular-nums shrink-0 text-[10px] text-hub-textMuted">
                     {note.word_count} сл.
                   </span>
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                <div className="mt-0.5 truncate font-mono text-[10px] text-hub-textMuted">
                   {note.rel_path}
                 </div>
                 {note.tags.length > 0 && (
-                  <div className="mt-1 flex flex-wrap gap-1">
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     {note.tags.slice(0, 4).map((tag) => (
                       <span
                         key={tag}
-                        className="rounded bg-hub-elevated px-1.5 py-0.5 text-[10px] text-amber-300"
+                        className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#8C4A28]"
                       >
                         #{tag}
                       </span>
@@ -461,7 +520,7 @@ function ObsidianTab({
               </button>
             ))}
             {notesQuery.data?.length === 0 && (
-              <div className="py-6 text-center text-xs text-slate-500">
+              <div className="py-6 text-center text-xs text-hub-textMuted">
                 Заметки ещё не проиндексированы. Укажите Vault выше и нажмите
                 «Сохранить Vault».
               </div>
@@ -470,13 +529,18 @@ function ObsidianTab({
         </section>
       </div>
 
-      {/* Right Column: RAG Playground & Note Reader */}
+      {/* Right Column: Search & Note Reader */}
       <div className="space-y-4 lg:col-span-7">
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Search className="h-4 w-4 text-sky-400" />
-            <span>RAG Playground (FTS5 + sqlite-vec + RRF)</span>
-          </h3>
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3
+              title="Гибридный поиск RRF объединяет полнотекст FTS5 и векторное сходство sqlite-vec"
+              className="flex items-center gap-2 text-sm font-semibold text-hub-text"
+            >
+              <Search className="h-4 w-4 text-[#8C4A28]" />
+              <span>Поиск по заметкам</span>
+            </h3>
+          </div>
 
           <form
             onSubmit={(e) => {
@@ -490,24 +554,22 @@ function ObsidianTab({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Запрос к базе знаний (например: архитектура контуров, proxy geo, RAG)..."
-                className="min-w-[220px] flex-1 rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                placeholder="Запрос к базе знаний (например: архитектура, прокси, RAG)..."
+                className="glass-input min-w-[220px] flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
               />
-              <select
+              <GlassSelect
+                ariaLabel="Режим поиска по заметкам"
+                size="sm"
+                align="right"
                 value={searchMode}
-                onChange={(e) =>
-                  setSearchMode(e.target.value as "hybrid" | "fts" | "vec")
-                }
-                className="rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
-              >
-                <option value="hybrid">hybrid (RRF)</option>
-                <option value="fts">fts (BM25)</option>
-                <option value="vec">vec (vector)</option>
-              </select>
+                onChange={setSearchMode}
+                options={SEARCH_MODE_OPTIONS}
+                className="min-w-[138px]"
+              />
               <button
                 type="submit"
                 disabled={!searchQuery.trim() || searchMutation.isPending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:opacity-50"
+                className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {searchMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -518,35 +580,34 @@ function ObsidianTab({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
                 value={searchTags}
                 onChange={(e) => setSearchTags(e.target.value)}
                 placeholder="Фильтр тегов (через запятую)"
-                className="rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                className="glass-input rounded-xl px-3 py-1.5 text-[11px] placeholder:text-hub-textMuted"
               />
               <input
                 type="text"
                 value={searchFolder}
                 onChange={(e) => setSearchFolder(e.target.value)}
                 placeholder="Папка (например: Architecture)"
-                className="rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                className="glass-input rounded-xl px-3 py-1.5 text-[11px] placeholder:text-hub-textMuted"
               />
             </div>
           </form>
 
           {searchResults && (
             <div className="mt-4 space-y-2.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>
-                  Найдено фрагментов: {searchResults.length} (режим:{" "}
-                  <code className="text-sky-300">{searchModeUsed}</code>)
+              <div className="flex items-center justify-between text-[11px] text-hub-textMuted">
+                <span title={searchModeUsed ? `Режим ранжирования: ${searchModeUsed}` : undefined}>
+                  Найдено фрагментов: {searchResults.length}
                 </span>
               </div>
 
               {searchResults.length === 0 ? (
-                <div className="rounded-lg border border-hub-border/70 bg-hub-bg p-4 text-center text-xs text-slate-400">
+                <div className="glass-code-surface rounded-xl p-4 text-center text-xs text-hub-textMuted">
                   Совпадений не найдено. Попробуйте другой запрос или режим
                   поиска.
                 </div>
@@ -555,30 +616,25 @@ function ObsidianTab({
                   {searchResults.map((chunk) => (
                     <div
                       key={chunk.chunk_id}
-                      className="rounded-lg border border-hub-border bg-hub-bg p-3 text-xs"
+                      className="glass-code-surface rounded-xl p-3 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => void openNote(chunk.rel_path)}
-                          className="inline-flex items-center gap-1.5 font-medium text-amber-300 hover:underline"
+                          className="inline-flex items-center gap-1.5 font-semibold text-[#8C4A28] hover:underline"
                         >
                           <BookOpen className="h-3.5 w-3.5" />
                           <span>{chunk.citation}</span>
                         </button>
-                        <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
-                          <span className="rounded bg-hub-elevated px-1.5 py-0.5 text-sky-300">
-                            RRF {chunk.rrf_score.toFixed(4)}
-                          </span>
-                          {chunk.fts_rank != null && (
-                            <span>FTS #{chunk.fts_rank}</span>
-                          )}
-                          {chunk.vec_rank != null && (
-                            <span>Vec #{chunk.vec_rank}</span>
-                          )}
-                        </div>
+                        <span
+                          title={`RRF: ${chunk.rrf_score.toFixed(4)}${chunk.fts_rank != null ? ` · FTS #${chunk.fts_rank}` : ""}${chunk.vec_rank != null ? ` · Vec #${chunk.vec_rank}` : ""}`}
+                          className="tabular-nums rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 font-mono text-[10px] font-medium text-[#8C4A28]"
+                        >
+                          {Math.min(99, Math.round(chunk.rrf_score * 1000))}%
+                        </span>
                       </div>
-                      <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-300">
+                      <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-hub-textSecondary">
                         {chunk.content}
                       </p>
                     </div>
@@ -591,14 +647,14 @@ function ObsidianTab({
 
         {/* Note Reader Panel */}
         {(openedNote || noteError) && (
-          <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-            <div className="flex items-start justify-between gap-3 border-b border-hub-border pb-2.5">
+          <section className="glass-inner-card rounded-[20px] p-5">
+            <div className="flex items-start justify-between gap-3 border-b border-[#B8A898]/30 pb-3">
               <div>
-                <h4 className="text-sm font-semibold text-white">
+                <h4 className="text-sm font-semibold text-hub-text">
                   {openedNote?.title ?? "Ошибка открытия заметки"}
                 </h4>
                 {openedNote && (
-                  <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                  <div className="mt-0.5 font-mono text-[11px] text-hub-textMuted">
                     {openedNote.rel_path}
                   </div>
                 )}
@@ -609,14 +665,15 @@ function ObsidianTab({
                   setOpenedNote(null);
                   setNoteError(null);
                 }}
-                className="rounded p-1 text-slate-400 hover:bg-hub-elevated hover:text-white"
+                aria-label="Закрыть заметку"
+                className="topbar-glass-pill tactile-btn rounded-full p-1 text-hub-textMuted hover:text-hub-text"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {noteError ? (
-              <div className="mt-3 text-xs text-red-300">{noteError}</div>
+              <div className="mt-3 text-xs text-hub-err">{noteError}</div>
             ) : (
               openedNote && (
                 <div className="mt-3 space-y-3">
@@ -626,7 +683,7 @@ function ObsidianTab({
                       {openedNote.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200"
+                          className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[#8C4A28]"
                         >
                           #{tag}
                         </span>
@@ -634,7 +691,7 @@ function ObsidianTab({
                       {openedNote.outgoing_links.map((link) => (
                         <span
                           key={link}
-                          className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-200"
+                          className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 text-[#4A423B]"
                         >
                           [[{link}]]
                         </span>
@@ -642,7 +699,7 @@ function ObsidianTab({
                     </div>
                   )}
 
-                  <div className="max-h-96 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3">
+                  <div className="glass-code-surface max-h-96 overflow-y-auto rounded-xl p-4">
                     <MarkdownRenderer content={openedNote.content} />
                   </div>
                 </div>
@@ -801,16 +858,16 @@ function SkillsTab({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left: Skills List */}
       <div className="space-y-3 lg:col-span-4">
-        <div className="rounded-xl border border-hub-border bg-hub-panel p-4">
+        <div className="glass-inner-card rounded-[20px] p-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Sparkles className="h-4 w-4 text-violet-400" />
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <Sparkles className="h-4 w-4 text-[#8C4A28]" />
               <span>Скиллы ({skillsQuery.data?.length ?? 0})</span>
             </h3>
             <button
               type="button"
               onClick={() => void startCreateSkill()}
-              className="inline-flex items-center gap-1 rounded-lg bg-hub-accent px-2.5 py-1 text-[11px] font-medium text-white hover:bg-hub-accentHover"
+              className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Новый</span>
@@ -822,7 +879,7 @@ function SkillsTab({
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             placeholder="Фильтр по имени или триггеру..."
-            className="mt-3 w-full rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+            className="glass-input mt-3 w-full rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
           />
 
           <div className="mt-3 max-h-[520px] space-y-1.5 overflow-y-auto pr-1">
@@ -836,35 +893,37 @@ function SkillsTab({
                   setSkillMessage(null);
                   setSkillError(null);
                 }}
-                className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
+                className={`w-full rounded-xl border px-3 py-2.5 text-left text-xs transition ${
                   !creating && selectedName === skill.name
-                    ? "border-violet-500 bg-violet-500/15"
-                    : "border-hub-border/70 bg-hub-bg hover:border-slate-500"
+                    ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] ring-1 ring-[#B56840]/25"
+                    : "border-transparent bg-white/35 hover:border-[#B8A898]/45 hover:bg-white/60"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-semibold text-white">
+                  <span className="truncate font-semibold text-hub-text">
                     {skill.name}
                   </span>
-                  <span className="shrink-0 rounded bg-hub-elevated px-1.5 py-0.5 text-[10px] text-slate-300">
+                  <span className="shrink-0 rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/75 px-2 py-0.5 text-[10px] text-hub-textSecondary">
                     {skill.source}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-hub-textSecondary">
                   {skill.description}
                 </p>
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {skill.is_meta_skill && (
-                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
-                      meta-skill
-                    </span>
-                  )}
-                  {skill.has_references && (
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
-                      references
-                    </span>
-                  )}
-                </div>
+                {(skill.is_meta_skill || skill.has_references) && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {skill.is_meta_skill && (
+                      <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#8C4A28]">
+                        meta-skill
+                      </span>
+                    )}
+                    {skill.has_references && (
+                      <span className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 text-[10px] font-medium text-hub-textSecondary">
+                        references
+                      </span>
+                    )}
+                  </div>
+                )}
               </button>
             ))}
           </div>
@@ -874,47 +933,47 @@ function SkillsTab({
       {/* Right: Editor or Create Form */}
       <div className="lg:col-span-8">
         {skillMessage && (
-          <div className="mb-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+          <div className="mb-3 rounded-xl border border-hub-ok/25 bg-hub-okBg px-3.5 py-2 text-xs text-hub-ok">
             {skillMessage}
           </div>
         )}
         {skillError && (
-          <div className="mb-3 rounded-lg border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+          <div className="mb-3 rounded-xl border border-hub-err/25 bg-hub-errBg px-3.5 py-2 text-xs text-hub-err">
             {skillError}
           </div>
         )}
 
         {creating ? (
-          <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-            <div className="flex items-center justify-between border-b border-hub-border pb-3">
-              <h3 className="text-sm font-semibold text-white">
-                Создание нового скилла из шаблона (`_template`)
+          <section className="glass-inner-card rounded-[20px] p-5">
+            <div className="flex items-center justify-between border-b border-[#B8A898]/30 pb-3">
+              <h3 className="text-sm font-semibold text-hub-text">
+                Создание нового скилла из шаблона
               </h3>
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="topbar-glass-pill tactile-btn rounded-xl px-2.5 py-1 text-xs text-hub-textSecondary hover:text-hub-text"
               >
                 Отмена
               </button>
             </div>
 
-            <div className="mt-3 space-y-3 text-xs">
+            <div className="mt-3.5 space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
-                    Имя скилла (slug, напр. `my-audit-skill`)
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    Имя скилла (slug)
                   </label>
                   <input
                     type="text"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="code-audit-helper"
-                    className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                    className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                     Триггеры (через запятую)
                   </label>
                   <input
@@ -922,33 +981,33 @@ function SkillsTab({
                     value={newTriggers}
                     onChange={(e) => setNewTriggers(e.target.value)}
                     placeholder="audit, security, review"
-                    className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                    className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  Краткое описание (Header для Progressive Disclosure)
+                <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                  Краткое описание (для автоподбора)
                 </label>
                 <input
                   type="text"
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   placeholder="Автоматический аудит архитектуры и границ модулей"
-                  className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                  className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                   Содержимое SKILL.md
                 </label>
                 <textarea
                   rows={14}
                   value={newMarkdown}
                   onChange={(e) => setNewMarkdown(e.target.value)}
-                  className="w-full rounded-lg border border-hub-border bg-hub-bg p-3 font-mono text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                  className="glass-input w-full rounded-xl p-3 font-mono text-xs leading-relaxed"
                 />
               </div>
 
@@ -956,7 +1015,7 @@ function SkillsTab({
                 <button
                   type="button"
                   onClick={() => setCreating(false)}
-                  className="rounded-lg border border-hub-border px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+                  className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1.5 text-xs text-hub-textSecondary hover:text-hub-text"
                 >
                   Отмена
                 </button>
@@ -968,7 +1027,7 @@ function SkillsTab({
                     createSkillMutation.isPending
                   }
                   onClick={() => createSkillMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-4 py-1.5 text-xs font-medium text-white hover:bg-hub-accentHover disabled:opacity-50"
+                  className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {createSkillMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -981,30 +1040,30 @@ function SkillsTab({
             </div>
           </section>
         ) : detail ? (
-          <section className="space-y-4 rounded-xl border border-hub-border bg-hub-panel p-4">
-            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-hub-border pb-3">
+          <section className="glass-inner-card space-y-4 rounded-[20px] p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#B8A898]/30 pb-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-semibold text-white">
+                  <h3 className="text-base font-semibold text-hub-text">
                     {detail.header.name}
                   </h3>
-                  <span className="rounded bg-hub-elevated px-2 py-0.5 text-[10px] text-slate-300">
+                  <span
+                    title={`Файл: ${detail.header.file_path}`}
+                    className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2.5 py-0.5 text-[11px] font-medium text-hub-textSecondary"
+                  >
                     v{detail.header.version}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-hub-textSecondary">
                   {detail.header.description}
                 </p>
-                <div className="mt-1.5 font-mono text-[10px] text-slate-500">
-                  {detail.header.file_path}
-                </div>
               </div>
 
               <button
                 type="button"
                 disabled={!dirty || saveSkillMutation.isPending}
                 onClick={() => saveSkillMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-hub-accentHover disabled:opacity-40"
+                className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {saveSkillMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1015,11 +1074,11 @@ function SkillsTab({
               </button>
             </div>
 
-            {/* Progressive Disclosure Reference & Script Files (Level 3) */}
+            {/* Progressive Disclosure Reference & Script Files */}
             {(detail.references.length > 0 || detail.scripts.length > 0) && (
-              <div className="space-y-2 rounded-lg border border-hub-border/70 bg-hub-bg p-3">
-                <div className="text-[11px] font-medium text-slate-300">
-                  Ресурсы 3-го уровня (`references/` и `scripts/`, ленивая загрузка):
+              <div className="glass-code-surface space-y-2 rounded-xl p-3">
+                <div className="text-[11px] font-medium text-hub-textSecondary">
+                  Вложенные ресурсы и скрипты скилла:
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {detail.references.map((refPath) => (
@@ -1027,10 +1086,10 @@ function SkillsTab({
                       key={refPath}
                       type="button"
                       onClick={() => void openReference(refPath)}
-                      className={`rounded border px-2 py-1 text-[11px] transition ${
+                      className={`tactile-btn rounded-lg border px-2.5 py-1 text-[11px] ${
                         selectedRefPath === refPath
-                          ? "border-sky-500 bg-sky-500/20 text-sky-200"
-                          : "border-hub-border bg-hub-panel text-slate-300 hover:border-slate-500"
+                          ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.14)] font-medium text-[#8C4A28]"
+                          : "border-[#B8A898]/40 bg-white/55 text-hub-textSecondary hover:border-[#B56840]/45 hover:text-hub-text"
                       }`}
                     >
                       {refPath}
@@ -1039,7 +1098,7 @@ function SkillsTab({
                   {detail.scripts.map((sc) => (
                     <span
                       key={sc}
-                      className="rounded border border-hub-border/50 bg-hub-panel px-2 py-1 font-mono text-[11px] text-slate-400"
+                      className="rounded-lg border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2.5 py-1 font-mono text-[11px] text-hub-textSecondary"
                     >
                       script: {sc}
                     </span>
@@ -1047,8 +1106,8 @@ function SkillsTab({
                 </div>
 
                 {selectedRefPath && refContent !== null && (
-                  <div className="mt-2 rounded-lg border border-hub-border bg-hub-panel p-3">
-                    <div className="mb-2 flex items-center justify-between text-[11px] text-sky-300">
+                  <div className="mt-2 rounded-xl border border-[#B8A898]/35 bg-white/70 p-3">
+                    <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[#8C4A28]">
                       <span className="font-mono">{selectedRefPath}</span>
                       <button
                         type="button"
@@ -1056,12 +1115,12 @@ function SkillsTab({
                           setSelectedRefPath(null);
                           setRefContent(null);
                         }}
-                        className="text-slate-400 hover:text-white"
+                        className="text-hub-textMuted hover:text-hub-text"
                       >
                         Скрыть
                       </button>
                     </div>
-                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono text-xs text-slate-200">
+                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-hub-text">
                       {refContent}
                     </pre>
                   </div>
@@ -1070,8 +1129,8 @@ function SkillsTab({
             )}
 
             <div>
-              <label className="mb-1.5 block text-[11px] text-slate-400">
-                Редактор `SKILL.md` (уровни 1 + 2: Frontmatter + Инструкции)
+              <label className="mb-1.5 block text-[11px] font-medium text-hub-textSecondary">
+                Редактор SKILL.md
               </label>
               <textarea
                 rows={18}
@@ -1080,12 +1139,12 @@ function SkillsTab({
                   setEditorContent(e.target.value);
                   setDirty(true);
                 }}
-                className="w-full rounded-lg border border-hub-border bg-hub-bg p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-hub-accent focus:outline-none"
+                className="glass-input w-full rounded-xl p-3.5 font-mono text-xs leading-relaxed text-hub-text"
               />
             </div>
           </section>
         ) : (
-          <div className="rounded-xl border border-hub-border bg-hub-panel p-8 text-center text-xs text-slate-400">
+          <div className="glass-inner-card rounded-[20px] p-8 text-center text-xs text-hub-textMuted">
             Выберите скилл слева или создайте новый.
           </div>
         )}
@@ -1195,9 +1254,9 @@ function ProjectsTab({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left: Register + List */}
       <div className="space-y-4 lg:col-span-5">
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <FolderGit2 className="h-4 w-4 text-sky-400" />
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+            <FolderGit2 className="h-4 w-4 text-[#8C4A28]" />
             <span>Добавить проект</span>
           </h3>
           <div className="mt-3 space-y-2 text-xs">
@@ -1206,14 +1265,14 @@ function ProjectsTab({
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               placeholder="Название проекта (напр. OmniAI Hub)"
-              className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+              className="glass-input w-full rounded-xl px-3 py-1.5 placeholder:text-hub-textMuted"
             />
             <input
               type="text"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
               placeholder="Абсолютный путь (напр. f:\dev\omniai-hub)"
-              className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 font-mono text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+              className="glass-input w-full rounded-xl px-3 py-1.5 font-mono placeholder:text-hub-textMuted"
             />
             <div className="flex gap-2">
               <input
@@ -1221,7 +1280,7 @@ function ProjectsTab({
                 value={branchInput}
                 onChange={(e) => setBranchInput(e.target.value)}
                 placeholder="main"
-                className="w-32 rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 font-mono text-slate-100 focus:border-hub-accent focus:outline-none"
+                className="glass-input w-32 rounded-xl px-3 py-1.5 font-mono"
               />
               <button
                 type="button"
@@ -1231,7 +1290,7 @@ function ProjectsTab({
                   createProjectMutation.isPending
                 }
                 onClick={() => createProjectMutation.mutate()}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 font-medium text-white hover:bg-hub-accentHover disabled:opacity-50"
+                className="btn-amber-glass tactile-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {createProjectMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1244,19 +1303,19 @@ function ProjectsTab({
           </div>
 
           {projectNotice && (
-            <div className="mt-2.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+            <div className="mt-2.5 rounded-xl border border-hub-ok/25 bg-hub-okBg px-3 py-2 text-xs text-hub-ok">
               {projectNotice}
             </div>
           )}
           {projectError && (
-            <div className="mt-2.5 rounded-lg border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+            <div className="mt-2.5 rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
               {projectError}
             </div>
           )}
         </section>
 
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-          <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-hub-textMuted">
             Проекты ({projects.length})
           </h4>
           <div className="space-y-2">
@@ -1269,20 +1328,20 @@ function ProjectsTab({
                     setSelectedProjectId(proj.id);
                     setOpenedFilePath(null);
                   }}
-                  className={`cursor-pointer rounded-lg border p-3 text-xs transition ${
+                  className={`cursor-pointer rounded-xl border p-3 text-xs transition ${
                     selected
-                      ? "border-hub-accent bg-hub-accent/10"
-                      : "border-hub-border/70 bg-hub-bg hover:border-slate-500"
+                      ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] ring-1 ring-[#B56840]/20"
+                      : "border-transparent bg-white/35 hover:border-[#B8A898]/45 hover:bg-white/60"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
-                      <span className="font-semibold text-white">
+                      <FolderOpen className="h-3.5 w-3.5 text-[#8C4A28]" />
+                      <span className="font-semibold text-hub-text">
                         {proj.name}
                       </span>
                       {proj.is_active && (
-                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                        <span className="rounded-full border border-hub-ok/25 bg-hub-okBg px-2 py-0.5 text-[10px] font-medium text-hub-ok">
                           Активный
                         </span>
                       )}
@@ -1295,20 +1354,20 @@ function ProjectsTab({
                           e.stopPropagation();
                           activateMutation.mutate(proj.id);
                         }}
-                        className="rounded border border-hub-border bg-hub-panel px-2 py-0.5 text-[11px] text-slate-200 hover:border-hub-accent hover:text-white"
+                        className="topbar-glass-pill tactile-btn rounded-lg px-2.5 py-0.5 text-[11px] font-medium text-hub-text"
                       >
                         Активировать
                       </button>
                     )}
                   </div>
-                  <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                  <div className="mt-1 truncate font-mono text-[11px] text-hub-textMuted">
                     {proj.root_path}
                   </div>
                 </div>
               );
             })}
             {projects.length === 0 && (
-              <div className="py-5 text-center text-xs text-slate-500">
+              <div className="py-5 text-center text-xs text-hub-textMuted">
                 Нет зарегистрированных проектов. Добавьте папку репозитория
                 выше.
               </div>
@@ -1321,45 +1380,59 @@ function ProjectsTab({
       <div className="space-y-4 lg:col-span-7">
         {effectiveProjectId ? (
           <>
-            <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-              <div className="flex items-center justify-between gap-2 border-b border-hub-border pb-2.5">
-                <h3 className="text-sm font-semibold text-white">
-                  `AGENTS.md` проекта
+            <section className="glass-inner-card rounded-[20px] p-5">
+              <div className="flex items-center justify-between gap-2 border-b border-[#B8A898]/30 pb-2.5">
+                <h3
+                  title={
+                    agentsMdQuery.data?.sha256
+                      ? `Контрольная сумма SHA-256: ${agentsMdQuery.data.sha256}`
+                      : undefined
+                  }
+                  className="text-sm font-semibold text-hub-text"
+                >
+                  AGENTS.md проекта
                 </h3>
-                {agentsMdQuery.data?.sha256 && (
-                  <span className="font-mono text-[10px] text-slate-400">
-                    sha256: {agentsMdQuery.data.sha256.slice(0, 12)}…
+                {agentsMdQuery.data?.exists && (
+                  <span
+                    title={
+                      agentsMdQuery.data.sha256
+                        ? `SHA-256: ${agentsMdQuery.data.sha256}`
+                        : undefined
+                    }
+                    className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-2.5 py-0.5 text-[10px] font-medium text-hub-textSecondary"
+                  >
+                    Актуальный контракт
                   </span>
                 )}
               </div>
 
               {agentsMdQuery.isLoading ? (
-                <div className="py-6 text-center text-xs text-slate-400">
+                <div className="py-6 text-center text-xs text-hub-textMuted">
                   Загрузка AGENTS.md...
                 </div>
               ) : agentsMdQuery.data?.exists ? (
-                <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg p-3">
+                <div className="glass-code-surface mt-3 max-h-64 overflow-y-auto rounded-xl p-4">
                   <MarkdownRenderer content={agentsMdQuery.data.content} />
                 </div>
               ) : (
-                <div className="mt-3 rounded-lg border border-hub-border/70 bg-hub-bg p-4 text-xs text-slate-400">
-                  Файл `AGENTS.md` в корне этого проекта не найден.
+                <div className="glass-code-surface mt-3 rounded-xl p-4 text-xs text-hub-textMuted">
+                  Файл AGENTS.md в корне этого проекта не найден.
                 </div>
               )}
             </section>
 
-            <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+            <section className="glass-inner-card rounded-[20px] p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <FileCode className="h-4 w-4 text-emerald-400" />
-                  <span>Файлы проекта (для `@file:` и MCP)</span>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+                  <FileCode className="h-4 w-4 text-[#8C4A28]" />
+                  <span>Файлы проекта</span>
                 </h3>
                 <input
                   type="text"
                   value={fileFilter}
                   onChange={(e) => setFileFilter(e.target.value)}
-                  placeholder="Поиск пути файла..."
-                  className="w-56 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                  placeholder="Фильтр по пути файла..."
+                  className="glass-input w-56 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
                 />
               </div>
 
@@ -1370,22 +1443,22 @@ function ProjectsTab({
                       key={file.rel_path}
                       type="button"
                       onClick={() => setOpenedFilePath(file.rel_path)}
-                      className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left text-[11px] transition ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
                         openedFilePath === file.rel_path
-                          ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
-                          : "border-hub-border/60 bg-hub-bg text-slate-300 hover:border-slate-500"
+                          ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)] font-medium text-[#8C4A28]"
+                          : "border-transparent bg-white/35 text-hub-textSecondary hover:border-[#B8A898]/45 hover:bg-white/65 hover:text-hub-text"
                       }`}
                     >
                       <span className="truncate font-mono">
                         {file.rel_path}
                       </span>
-                      <span className="shrink-0 text-[10px] text-slate-500">
+                      <span className="tabular-nums shrink-0 text-[10px] text-hub-textMuted">
                         {Math.max(1, Math.round(file.size_bytes / 1024))}K
                       </span>
                     </button>
                   ))}
                   {filesQuery.data?.length === 0 && (
-                    <div className="py-4 text-center text-xs text-slate-500">
+                    <div className="py-4 text-center text-xs text-hub-textMuted">
                       Файлы не найдены.
                     </div>
                   )}
@@ -1393,24 +1466,24 @@ function ProjectsTab({
 
                 <div className="md:col-span-7">
                   {openedFilePath && fileContentQuery.data ? (
-                    <div className="rounded-lg border border-hub-border bg-hub-bg p-3">
-                      <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
-                        <span className="truncate font-mono text-emerald-300">
+                    <div className="glass-code-surface rounded-xl p-3.5">
+                      <div className="mb-2 flex items-center justify-between text-[11px] text-hub-textSecondary">
+                        <span className="truncate font-mono font-medium text-[#8C4A28]">
                           {fileContentQuery.data.rel_path}
                         </span>
                         {fileContentQuery.data.truncated && (
-                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                            truncated
+                          <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#8C4A28]">
+                            фрагмент
                           </span>
                         )}
                       </div>
-                      <pre className="max-h-56 overflow-auto font-mono text-[11px] leading-relaxed text-slate-200">
+                      <pre className="max-h-56 overflow-auto font-mono text-[11px] leading-relaxed text-hub-text">
                         {fileContentQuery.data.content}
                       </pre>
                     </div>
                   ) : (
-                    <div className="flex h-full min-h-[160px] items-center justify-center rounded-lg border border-hub-border/70 bg-hub-bg p-4 text-xs text-slate-500">
-                      Выберите файл слева для предпросмотра через SafePathResolver.
+                    <div className="glass-code-surface flex h-full min-h-[160px] items-center justify-center rounded-xl p-4 text-xs text-hub-textMuted">
+                      Выберите файл слева для предпросмотра содержимого.
                     </div>
                   )}
                 </div>
@@ -1418,9 +1491,9 @@ function ProjectsTab({
             </section>
           </>
         ) : (
-          <div className="rounded-xl border border-hub-border bg-hub-panel p-8 text-center text-xs text-slate-400">
-            Добавьте или выберите проект слева, чтобы увидеть `AGENTS.md` и
-            список файлов.
+          <div className="glass-inner-card rounded-[20px] p-8 text-center text-xs text-hub-textMuted">
+            Добавьте или выберите проект слева, чтобы увидеть AGENTS.md и
+            дерево файлов.
           </div>
         )}
       </div>
@@ -1467,6 +1540,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
   const [srvEnvRefs, setSrvEnvRefs] = useState("");
   const [srvMutating, setSrvMutating] = useState("");
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+  const [mcpTechOpen, setMcpTechOpen] = useState(false);
 
   const snippets = useMemo(
     () => localMcpQuery.data?.client_snippets ?? {},
@@ -1622,7 +1696,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
   return (
     <div className="space-y-4">
       {mcpError && (
-        <div className="rounded-lg border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+        <div className="rounded-xl border border-hub-err/25 bg-hub-errBg px-3.5 py-2 text-xs text-hub-err">
           {mcpError}
         </div>
       )}
@@ -1630,48 +1704,32 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
       {/* Top Grid: Local Hub MCP Server + HITL Approvals */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Local Hub MCP Server */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4 lg:col-span-6">
+        <section className="glass-inner-card rounded-[20px] p-5 lg:col-span-6">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Server className="h-4 w-4 text-sky-400" />
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <Server className="h-4 w-4 text-[#8C4A28]" />
               <span>Локальный MCP-сервер OmniAI Hub</span>
             </h3>
-            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-              read-only • active
+            <span
+              title="Локальный MCP работает в безопасном режиме только для чтения (read-only)"
+              className="rounded-full border border-hub-ok/25 bg-hub-okBg px-2.5 py-0.5 text-[11px] font-medium text-hub-ok"
+            >
+              Активен
             </span>
           </div>
 
           {localMcpQuery.data ? (
-            <div className="mt-3 space-y-3 text-xs">
-              <div className="space-y-1.5 rounded-lg border border-hub-border bg-hub-bg p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-400">
-                    HTTP / Streamable-HTTP:
-                  </span>
-                  <CopyButton text={localMcpQuery.data.http_endpoint} />
-                </div>
-                <div className="font-mono text-[11px] text-sky-300">
-                  {localMcpQuery.data.http_endpoint}
-                </div>
-                <div className="mt-1 border-t border-hub-border/50 pt-1.5 text-[11px] text-slate-400">
-                  Stdio команда:{" "}
-                  <code className="text-slate-200">
-                    {localMcpQuery.data.stdio_command}{" "}
-                    {localMcpQuery.data.stdio_args.join(" ")}
-                  </code>
-                </div>
-              </div>
-
+            <div className="mt-3.5 space-y-3 text-xs">
               <div>
-                <div className="mb-1.5 text-[11px] text-slate-400">
+                <div className="mb-1.5 text-[11px] font-medium text-hub-textSecondary">
                   Доступные инструменты ({localMcpQuery.data.tools.length}):
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {localMcpQuery.data.tools.map((t) => (
                     <span
                       key={t.name}
                       title={t.description}
-                      className="rounded border border-hub-border bg-hub-bg px-2 py-0.5 font-mono text-[10px] text-emerald-300"
+                      className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.1)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#8C4A28]"
                     >
                       {t.name}
                     </span>
@@ -1681,17 +1739,17 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
 
               {snippetKeys.length > 0 && (
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <div className="flex flex-wrap gap-1">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="glass-segmented inline-flex flex-wrap gap-1 rounded-xl p-1">
                       {snippetKeys.map((key) => (
                         <button
                           key={key}
                           type="button"
                           onClick={() => setSelectedSnippetKey(key)}
-                          className={`rounded px-2 py-0.5 text-[11px] transition ${
+                          className={`tactile-btn rounded-lg px-2.5 py-1 text-[11px] font-medium ${
                             activeSnippetKey === key
-                              ? "bg-hub-accent text-white"
-                              : "bg-hub-bg text-slate-300 hover:text-white"
+                              ? "glass-segmented-tab-active"
+                              : "text-hub-textSecondary hover:text-hub-text"
                           }`}
                         >
                           {key}
@@ -1702,53 +1760,93 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                       <CopyButton text={snippets[activeSnippetKey]} />
                     )}
                   </div>
-                  <pre className="max-h-36 overflow-auto rounded-lg border border-hub-border bg-hub-bg p-2.5 font-mono text-[11px] text-slate-200">
+                  <pre className="glass-code-surface max-h-36 overflow-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed text-hub-text">
                     {snippets[activeSnippetKey]}
                   </pre>
                 </div>
               )}
+
+              <div className="border-t border-[#B8A898]/25 pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMcpTechOpen((prev) => !prev)}
+                  aria-expanded={mcpTechOpen}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-hub-textMuted transition hover:text-hub-text"
+                >
+                  <span>Технические детали подключения</span>
+                  {mcpTechOpen ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+
+                {mcpTechOpen && (
+                  <div className="glass-code-surface mt-2 space-y-2 rounded-xl p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] text-[#8C4A28]">
+                        {localMcpQuery.data.http_endpoint}
+                      </span>
+                      <CopyButton text={localMcpQuery.data.http_endpoint} />
+                    </div>
+                    <div className="border-t border-[#B8A898]/25 pt-2 font-mono text-[11px] text-hub-textSecondary">
+                      {localMcpQuery.data.stdio_command}{" "}
+                      {localMcpQuery.data.stdio_args.join(" ")}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="py-6 text-center text-xs text-slate-400">
+            <div className="py-6 text-center text-xs text-hub-textMuted">
               Загрузка параметров локального MCP...
             </div>
           )}
         </section>
 
         {/* HITL Approvals Queue */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4 lg:col-span-6">
+        <section className="glass-inner-card rounded-[20px] p-5 lg:col-span-6">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <ShieldAlert className="h-4 w-4 text-amber-400" />
-              <span>Очередь HITL-подтверждений (Guardrails)</span>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <ShieldAlert className="h-4 w-4 text-[#8C4A28]" />
+              <span>Очередь подтверждений HITL</span>
             </h3>
             {pendingApprovals.length > 0 && (
-              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+              <span className="tabular-nums rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2.5 py-0.5 text-[11px] font-semibold text-[#8C4A28]">
                 Ожидает: {pendingApprovals.length}
               </span>
             )}
           </div>
 
-          <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+          <div className="mt-3.5 max-h-80 space-y-2.5 overflow-y-auto pr-1">
             {pendingApprovals.map((item: ApprovalRequestItem) => (
               <div
                 key={item.id}
-                className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs"
+                className="rounded-xl border border-[#B56840]/40 bg-[rgba(181,104,64,0.08)] p-3.5 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-amber-200">
+                  <span className="font-semibold text-hub-text">
                     {item.title}
                   </span>
-                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-mono text-amber-300">
-                    {item.approval_type}
+                  <span
+                    title={`Тип проверки: ${item.approval_type}`}
+                    className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2 py-0.5 text-[10px] font-medium text-[#8C4A28]"
+                  >
+                    Требует решения
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-300">
+                <p className="mt-1 text-[11px] leading-relaxed text-hub-textSecondary">
                   {item.description}
                 </p>
-                <pre className="mt-2 max-h-24 overflow-auto rounded bg-hub-bg p-2 font-mono text-[10px] text-slate-300">
-                  {JSON.stringify(item.payload, null, 2)}
-                </pre>
+
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[11px] font-medium text-hub-textMuted hover:text-hub-text">
+                    Параметры запроса
+                  </summary>
+                  <pre className="glass-code-surface mt-1.5 max-h-24 overflow-auto rounded-lg p-2 font-mono text-[10px] text-hub-text">
+                    {JSON.stringify(item.payload, null, 2)}
+                  </pre>
+                </details>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <input
@@ -1761,7 +1859,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                       }))
                     }
                     placeholder="Комментарий (опционально)"
-                    className="min-w-[140px] flex-1 rounded border border-hub-border bg-hub-bg px-2 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                    className="glass-input min-w-[140px] flex-1 rounded-xl px-2.5 py-1 text-[11px] placeholder:text-hub-textMuted"
                   />
                   <button
                     type="button"
@@ -1773,10 +1871,10 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                         note: approvalNotes[item.id],
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-emerald-700/25 bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Approve</span>
+                    <span>Одобрить</span>
                   </button>
                   <button
                     type="button"
@@ -1788,44 +1886,44 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                         note: approvalNotes[item.id],
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-500 disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-1.5 text-[11px] font-semibold text-hub-err hover:opacity-90 disabled:opacity-50"
                   >
                     <XCircle className="h-3.5 w-3.5" />
-                    <span>Reject</span>
+                    <span>Отклонить</span>
                   </button>
                 </div>
               </div>
             ))}
 
             {pendingApprovals.length === 0 && (
-              <div className="rounded-lg border border-hub-border/70 bg-hub-bg p-4 text-center text-xs text-slate-400">
-                Ожидающих HITL-запросов нет. Mutating-инструменты внешних MCP
+              <div className="glass-code-surface rounded-xl p-4 text-center text-xs text-hub-textMuted">
+                Ожидающих подтверждений нет. Запросы на изменяющие действия
                 появятся здесь перед выполнением.
               </div>
             )}
 
             {historyApprovals.length > 0 && (
               <div className="pt-2">
-                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-hub-textMuted">
                   Недавние решения
                 </div>
                 <div className="space-y-1">
                   {historyApprovals.map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded border border-hub-border/60 bg-hub-bg px-2.5 py-1.5 text-[11px]"
+                      className="glass-code-surface flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
                     >
-                      <span className="truncate text-slate-300">
+                      <span className="truncate text-hub-text">
                         {item.title}
                       </span>
                       <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
                           item.status === "APPROVED"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-red-500/20 text-red-300"
+                            ? "bg-hub-okBg text-hub-ok"
+                            : "bg-hub-errBg text-hub-err"
                         }`}
                       >
-                        {item.status}
+                        {item.status === "APPROVED" ? "Одобрено" : "Отклонено"}
                       </span>
                     </div>
                   ))}
@@ -1839,32 +1937,29 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
       {/* Bottom Grid: External MCP Servers + Tool Runner */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* External MCP Servers Registration & List */}
-        <section className="space-y-4 rounded-xl border border-hub-border bg-hub-panel p-4 lg:col-span-6">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Plug className="h-4 w-4 text-emerald-400" />
-            <span>Внешние MCP-серверы (Hub как клиент)</span>
+        <section className="glass-inner-card space-y-4 rounded-[20px] p-5 lg:col-span-6">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+            <Plug className="h-4 w-4 text-[#8C4A28]" />
+            <span>Внешние MCP-серверы</span>
           </h3>
 
-          <div className="space-y-2 rounded-lg border border-hub-border bg-hub-bg p-3 text-xs">
-            <div className="grid grid-cols-2 gap-2">
+          <div className="glass-code-surface space-y-2.5 rounded-xl p-3.5 text-xs">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
                 value={srvName}
                 onChange={(e) => setSrvName(e.target.value)}
                 placeholder="Имя сервера (напр. demo-echo)"
-                className="rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                className="glass-input rounded-xl px-3 py-1.5 placeholder:text-hub-textMuted"
               />
-              <select
+              <GlassSelect
+                ariaLabel="Транспорт MCP-сервера"
+                size="sm"
                 value={srvTransport}
-                onChange={(e) =>
-                  setSrvTransport(e.target.value as McpTransport)
-                }
-                className="rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 text-slate-100 focus:border-hub-accent focus:outline-none"
-              >
-                <option value="stdio">stdio</option>
-                <option value="streamable_http">streamable_http</option>
-                <option value="sse">sse</option>
-              </select>
+                onChange={setSrvTransport}
+                options={TRANSPORT_OPTIONS}
+                className="w-full"
+              />
             </div>
             <input
               type="text"
@@ -1875,30 +1970,30 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                   ? "Команда (напр. python или npx)"
                   : "URL эндпоинта (напр. http://127.0.0.1:9000/mcp)"
               }
-              className="w-full rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 font-mono text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+              className="glass-input w-full rounded-xl px-3 py-1.5 font-mono placeholder:text-hub-textMuted"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
                 value={srvArgs}
                 onChange={(e) => setSrvArgs(e.target.value)}
                 placeholder="Аргументы через пробел"
-                className="rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 font-mono text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                className="glass-input rounded-xl px-3 py-1.5 font-mono placeholder:text-hub-textMuted"
               />
               <input
                 type="text"
                 value={srvMutating}
                 onChange={(e) => setSrvMutating(e.target.value)}
-                placeholder="mutating tools (через запятую)"
-                className="rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 font-mono text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                placeholder="Изменяющие инструменты (через запятую)"
+                className="glass-input rounded-xl px-3 py-1.5 font-mono placeholder:text-hub-textMuted"
               />
             </div>
             <textarea
               rows={2}
               value={srvEnvRefs}
               onChange={(e) => setSrvEnvRefs(e.target.value)}
-              placeholder="env_refs (по строке): API_TOKEN=keyring://omniai/mcp-demo"
-              className="w-full rounded border border-hub-border bg-hub-panel px-2.5 py-1.5 font-mono text-[11px] text-slate-100 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+              placeholder="Ссылки на секреты: API_TOKEN=keyring://omniai/mcp-demo"
+              className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-[11px] placeholder:text-hub-textMuted"
             />
             <button
               type="button"
@@ -1908,7 +2003,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                 registerServerMutation.isPending
               }
               onClick={() => registerServerMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-hub-accentHover disabled:opacity-50"
+              className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
             >
               {registerServerMutation.isPending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1926,27 +2021,27 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
               return (
                 <div
                   key={srv.id}
-                  className={`rounded-lg border p-3 text-xs transition ${
+                  className={`rounded-xl border p-3 text-xs transition ${
                     isSelected
-                      ? "border-hub-accent bg-hub-accent/10"
-                      : "border-hub-border/70 bg-hub-bg"
+                      ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.1)]"
+                      : "border-[#B8A898]/35 bg-white/40"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-white">
+                      <span className="font-semibold text-hub-text">
                         {srv.name}
                       </span>
-                      <span className="rounded bg-hub-elevated px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                      <span className="rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/75 px-2 py-0.5 font-mono text-[10px] text-hub-textSecondary">
                         {srv.transport}
                       </span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] ${
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                           srv.health_status === "CONNECTED"
-                            ? "bg-emerald-500/20 text-emerald-300"
+                            ? "bg-hub-okBg text-hub-ok"
                             : srv.health_status === "ERROR"
-                              ? "bg-red-500/20 text-red-300"
-                              : "bg-slate-700 text-slate-300"
+                              ? "bg-hub-errBg text-hub-err"
+                              : "bg-[#EAE3DA] text-hub-textMuted"
                         }`}
                       >
                         {srv.health_status} ({srv.tools_count})
@@ -1959,7 +2054,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                           <button
                             type="button"
                             onClick={() => setSelectedServerId(srv.id)}
-                            className="rounded border border-hub-border bg-hub-panel px-2 py-0.5 text-[11px] text-slate-200 hover:border-hub-accent"
+                            className="topbar-glass-pill tactile-btn rounded-lg px-2.5 py-1 text-[11px] font-medium text-hub-text"
                           >
                             Инструменты
                           </button>
@@ -1968,7 +2063,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                             title="Переподключить"
                             disabled={reconnectMutation.isPending}
                             onClick={() => reconnectMutation.mutate(srv.id)}
-                            className="rounded border border-hub-border bg-hub-panel p-1 text-slate-300 hover:text-white"
+                            className="topbar-glass-pill tactile-btn rounded-lg p-1.5 text-hub-textSecondary hover:text-hub-text"
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
                           </button>
@@ -1977,7 +2072,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                             title="Удалить сервер"
                             disabled={deleteMutation.isPending}
                             onClick={() => deleteMutation.mutate(srv.id)}
-                            className="rounded border border-hub-border bg-hub-panel p-1 text-red-300 hover:bg-red-950/60"
+                            className="tactile-btn rounded-lg border border-hub-err/25 bg-hub-errBg p-1.5 text-hub-err hover:opacity-90"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1985,11 +2080,11 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                       )}
                     </div>
                   </div>
-                  <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                  <div className="mt-1 truncate font-mono text-[11px] text-hub-textMuted">
                     {srv.command_or_url} {srv.args.join(" ")}
                   </div>
                   {srv.last_error && (
-                    <div className="mt-1 text-[11px] text-red-300">
+                    <div className="mt-1 text-[11px] text-hub-err">
                       {srv.last_error}
                     </div>
                   )}
@@ -2000,44 +2095,44 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
         </section>
 
         {/* Tool Discovery & Test Call Runner */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4 lg:col-span-6">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Play className="h-4 w-4 text-sky-400" />
-            <span>Тестовый вызов инструмента (через Guardrails)</span>
+        <section className="glass-inner-card rounded-[20px] p-5 lg:col-span-6">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+            <Play className="h-4 w-4 text-[#8C4A28]" />
+            <span>Вызов инструмента MCP</span>
           </h3>
 
           {selectedServerId ? (
-            <div className="mt-3 space-y-3 text-xs">
+            <div className="mt-3.5 space-y-3 text-xs">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                   Инструмент выбранного сервера
                 </label>
-                <select
+                <GlassSelect
+                  ariaLabel="Выбор инструмента MCP"
+                  size="sm"
                   value={selectedToolName}
-                  onChange={(e) => setSelectedToolName(e.target.value)}
-                  className="w-full rounded-lg border border-hub-border bg-hub-bg px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
-                >
-                  {(toolsQuery.data ?? []).map((tool) => (
-                    <option key={tool.name} value={tool.name}>
-                      {tool.name}
-                      {tool.is_mutating ? " [MUTATING -> HITL]" : " [READ]"}
-                    </option>
-                  ))}
-                  {(toolsQuery.data ?? []).length === 0 && (
-                    <option value="">Инструменты не обнаружены</option>
-                  )}
-                </select>
+                  onChange={setSelectedToolName}
+                  placeholder="Инструменты не обнаружены"
+                  options={(toolsQuery.data ?? []).map((tool) => ({
+                    value: tool.name,
+                    label: tool.name,
+                    description: tool.is_mutating
+                      ? "Изменяет состояние · требует HITL"
+                      : "Только чтение",
+                  }))}
+                  className="w-full font-mono"
+                />
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
                   Аргументы (JSON)
                 </label>
                 <textarea
                   rows={4}
                   value={toolArgsJson}
                   onChange={(e) => setToolArgsJson(e.target.value)}
-                  className="w-full rounded-lg border border-hub-border bg-hub-bg p-2.5 font-mono text-xs text-slate-100 focus:border-hub-accent focus:outline-none"
+                  className="glass-input w-full rounded-xl p-2.5 font-mono text-xs"
                 />
               </div>
 
@@ -2046,14 +2141,14 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
                   type="text"
                   value={approvalIdOverride}
                   onChange={(e) => setApprovalIdOverride(e.target.value)}
-                  placeholder="approval_id (подставляется при APPROVAL_REQUIRED)"
-                  className="min-w-[200px] flex-1 rounded-lg border border-hub-border bg-hub-bg px-2.5 py-1.5 font-mono text-[11px] text-slate-200 placeholder-slate-500 focus:border-hub-accent focus:outline-none"
+                  placeholder="Код одобрения HITL (подставляется автоматически)"
+                  className="glass-input min-w-[200px] flex-1 rounded-xl px-3 py-1.5 font-mono text-[11px] placeholder:text-hub-textMuted"
                 />
                 <button
                   type="button"
                   disabled={!selectedToolName || callToolMutation.isPending}
                   onClick={() => callToolMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-hub-accent px-3.5 py-1.5 text-xs font-medium text-white hover:bg-hub-accentHover disabled:opacity-50"
+                  className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {callToolMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2065,49 +2160,51 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
               </div>
 
               {lastCallResult && (
-                <div className="rounded-lg border border-hub-border bg-hub-bg p-3">
+                <div className="glass-code-surface rounded-xl p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-semibold text-white">
+                    <span className="font-semibold text-hub-text">
                       Статус:{" "}
                       <span
                         className={
                           lastCallResult.status === "COMPLETED"
-                            ? "text-emerald-300"
+                            ? "text-hub-ok"
                             : lastCallResult.status === "APPROVAL_REQUIRED"
-                              ? "text-amber-300"
-                              : "text-red-300"
+                              ? "text-[#8C4A28]"
+                              : "text-hub-err"
                         }
                       >
                         {lastCallResult.status}
                       </span>
                     </span>
-                    <span className="font-mono text-slate-400">
-                      guardrail: {lastCallResult.guardrail_decision}
+                    <span
+                      title="Политика Guardrails для этого вызова"
+                      className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/70 px-2 py-0.5 font-mono text-[10px] text-hub-textSecondary"
+                    >
+                      {lastCallResult.guardrail_decision}
                     </span>
                   </div>
 
                   {lastCallResult.status === "APPROVAL_REQUIRED" && (
-                    <div className="mt-2 flex items-start gap-2 rounded border border-amber-500/30 bg-amber-950/30 p-2 text-[11px] text-amber-200">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <div className="mt-2 flex items-start gap-2 rounded-xl border border-[#B56840]/35 bg-[rgba(181,104,64,0.1)] p-2.5 text-[11px] text-[#8C4A28]">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
                         Вызов ожидает подтверждения HITL. Нажмите{" "}
-                        <strong>Approve</strong> в очереди выше, затем нажмите{" "}
-                        <strong>Вызвать</strong> повторно (approval_id уже
-                        подставлен).
+                        <strong>Одобрить</strong> в очереди выше, затем нажмите{" "}
+                        <strong>Вызвать</strong> повторно.
                       </span>
                     </div>
                   )}
 
-                  <pre className="mt-2 max-h-48 overflow-auto font-mono text-[11px] text-slate-200">
+                  <pre className="mt-2 max-h-48 overflow-auto font-mono text-[11px] text-hub-text">
                     {JSON.stringify(lastCallResult.content, null, 2)}
                   </pre>
                 </div>
               )}
             </div>
           ) : (
-            <div className="mt-4 rounded-lg border border-hub-border/70 bg-hub-bg p-6 text-center text-xs text-slate-400">
+            <div className="glass-code-surface mt-4 rounded-xl p-6 text-center text-xs text-hub-textMuted">
               Подключите или выберите внешний MCP-сервер слева, чтобы просмотреть
-              его инструменты и выполнить вызов через Guardrails.
+              его инструменты и выполнить вызов.
             </div>
           )}
         </section>
@@ -2130,45 +2227,48 @@ export function MemorySkillsView({
 }: MemorySkillsViewProps) {
   if (!apiClient) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-hub-bg text-xs text-slate-400">
+      <div className="flex flex-1 items-center justify-center text-xs text-hub-textMuted">
         Подключение к шлюзу OmniAI Hub...
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-hub-bg">
-      {/* Screen Sub-Header & Tabs */}
-      <div className="border-b border-hub-border bg-hub-panel/70 px-6 pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-white">
-              Единая память, Скиллы и MCP
-            </h2>
-            <p className="text-xs text-slate-400">
-              Локальный Obsidian RAG (FTS5 + sqlite-vec), `.agents/skills/`,
-              контекст проектов и двусторонний MCP с HITL-подтверждениями.
-            </p>
-          </div>
+    <div className="flex min-h-0 flex-1 flex-col bg-transparent">
+      {/* Screen Sub-Header & Segmented Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#B8A898]/25 px-6 py-3.5">
+        <div>
+          <h2 className="text-base font-semibold tracking-tight text-hub-text">
+            Память, Скиллы и MCP
+          </h2>
+          <p className="mt-0.5 text-xs text-hub-textSecondary">
+            База знаний Obsidian, локальные скиллы, контекст проектов и инструменты MCP.
+          </p>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1">
+        <div
+          role="tablist"
+          aria-label="Разделы памяти и инструментов"
+          className="glass-segmented inline-flex flex-wrap gap-1 rounded-2xl p-1"
+        >
           {TAB_ITEMS.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => onChangeTab(tab.id)}
-                className={`inline-flex items-center gap-2 border-b-2 px-3.5 py-2 text-xs font-medium transition ${
+                className={`tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium ${
                   active
-                    ? "border-hub-accent text-white"
-                    : "border-transparent text-slate-400 hover:text-slate-200"
+                    ? "glass-segmented-tab-active"
+                    : "text-hub-textSecondary hover:text-hub-text"
                 }`}
               >
                 <span>{tab.label}</span>
                 {tab.id === "mcp" && pendingApprovalsCount > 0 && (
-                  <span className="rounded-full bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  <span className="tabular-nums rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#8C4A28]">
                     {pendingApprovalsCount}
                   </span>
                 )}

@@ -42,72 +42,79 @@ const SEVERITY_FILTERS: { id: "ALL" | AuditSeverity; label: string }[] = [
   { id: "ALL", label: "Все" },
   { id: "INFO", label: "INFO" },
   { id: "WARN", label: "WARN" },
-  { id: "SECURITY_BLOCK", label: "SECURITY_BLOCK" },
-  { id: "ERROR", label: "ERROR" },
+  { id: "SECURITY_BLOCK", label: "Блокировки" },
+  { id: "ERROR", label: "Ошибки" },
 ];
 
 const SEVERITY_BADGE: Record<AuditSeverity, string> = {
-  INFO: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-  WARN: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-  SECURITY_BLOCK: "border-rose-500/50 bg-rose-500/20 text-rose-200",
-  ERROR: "border-red-500/40 bg-red-500/15 text-red-300",
+  INFO: "border-[#B8A898]/45 bg-[#EAE3DA]/80 text-hub-textSecondary",
+  WARN: "border-amber-700/30 bg-amber-100/80 text-amber-900",
+  SECURITY_BLOCK: "border-rose-700/35 bg-rose-100/85 text-rose-900",
+  ERROR: "border-rose-700/30 bg-hub-errBg text-hub-err",
 };
 
 const BLOCK_BADGE: Record<string, string> = {
-  I: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  II: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  III: "bg-violet-500/15 text-violet-300 border-violet-500/30",
-  IV: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  V: "bg-pink-500/15 text-pink-300 border-pink-500/30",
-  VI: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  I: "border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]",
+  II: "border-emerald-700/25 bg-emerald-50/85 text-emerald-800",
+  III: "border-amber-700/25 bg-amber-50/85 text-amber-900",
+  IV: "border-[#9A6B52]/35 bg-[#EFE3D8]/85 text-[#6D4128]",
+  V: "border-[#B8A898]/45 bg-[#EAE3DA]/85 text-hub-textSecondary",
+  VI: "border-rose-700/25 bg-rose-50/85 text-rose-800",
 };
 
 function KpiCard({
   title,
   value,
   subvalue,
+  subTitle,
   icon,
   tone = "default",
 }: {
   title: string;
   value: string;
   subvalue: string;
+  subTitle?: string;
   icon: React.ReactNode;
   tone?: "default" | "emerald" | "amber" | "rose";
 }) {
-  const toneBorder =
+  const toneClass =
     tone === "emerald"
-      ? "border-emerald-500/30 bg-emerald-950/15"
+      ? "border-emerald-700/25 bg-emerald-50/45"
       : tone === "amber"
-        ? "border-amber-500/35 bg-amber-950/15"
+        ? "border-amber-700/25 bg-amber-50/45"
         : tone === "rose"
-          ? "border-rose-500/40 bg-rose-950/15"
-          : "border-hub-border bg-hub-panel";
+          ? "border-rose-700/25 bg-rose-50/45"
+          : "";
 
   return (
-    <div className={`rounded-xl border p-3.5 ${toneBorder}`}>
-      <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+    <div className={`glass-inner-card rounded-[20px] p-4 ${toneClass}`}>
+      <div className="flex items-center justify-between gap-2 text-xs text-hub-textSecondary">
         <span className="truncate font-medium">{title}</span>
         <span className="shrink-0">{icon}</span>
       </div>
-      <div className="mt-2 font-mono text-lg font-semibold tracking-tight text-white">
+      <div className="tabular-nums mt-2 font-mono text-lg font-semibold tracking-tight text-hub-text">
         {value}
       </div>
-      <div className="mt-1 truncate text-[11px] text-slate-400">{subvalue}</div>
+      <div
+        title={subTitle}
+        className="tabular-nums mt-1 truncate text-[11px] text-hub-textMuted"
+      >
+        {subvalue}
+      </div>
     </div>
   );
 }
 
 function ProgressBar({
   pct,
-  colorClass = "bg-hub-accent",
+  colorClass = "bg-[#B56840]",
 }: {
   pct: number;
   colorClass?: string;
 }) {
   const safePct = Math.max(0, Math.min(100, pct));
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DDD4CA]">
       <div
         className={`h-full rounded-full transition-all ${colorClass}`}
         style={{ width: `${safePct}%` }}
@@ -120,56 +127,56 @@ function AuditRowItem({ entry }: { entry: AuditLogEntry }) {
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="border-b border-hub-border/60 last:border-b-0">
+    <div className="border-b border-[#B8A898]/25 last:border-b-0">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs transition hover:bg-hub-elevated/50"
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition hover:bg-white/45"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8C4A28]" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
           )}
-          <span className="w-10 shrink-0 font-mono text-[11px] text-slate-500">
+          <span className="tabular-nums w-10 shrink-0 font-mono text-[11px] text-hub-textMuted">
             #{entry.seq_no}
           </span>
           <span
-            className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${SEVERITY_BADGE[entry.severity]}`}
+            className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${SEVERITY_BADGE[entry.severity]}`}
           >
             {entry.severity}
           </span>
-          <span className="truncate font-mono text-[11px] font-medium text-slate-100">
+          <span className="truncate font-mono text-[11px] font-medium text-hub-text">
             {entry.event_type}
           </span>
           {entry.target_id && (
-            <span className="hidden truncate rounded bg-hub-bg px-1.5 py-0.5 font-mono text-[10px] text-slate-400 md:inline">
+            <span className="hidden truncate rounded-full border border-[#B8A898]/35 bg-[#EAE3DA]/75 px-2 py-0.5 font-mono text-[10px] text-hub-textSecondary md:inline">
               {entry.target_type ? `${entry.target_type}:` : ""}
               {entry.target_id}
             </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 text-[11px] text-slate-400">
-          <span className="hidden font-mono text-[10px] text-slate-500 sm:inline">
+        <div className="tabular-nums flex shrink-0 items-center gap-3 text-[11px] text-hub-textMuted">
+          <span className="hidden font-mono text-[10px] sm:inline">
             {entry.actor}
           </span>
-          <span className="font-mono text-[10px] text-slate-500">
+          <span className="font-mono text-[10px]">
             {entry.created_at.replace("T", " ").slice(0, 19)}Z
           </span>
         </div>
       </button>
 
       {expanded && (
-        <div className="space-y-2 border-t border-hub-border/50 bg-[#0b1018] px-4 py-2.5 text-[11px]">
-          <div className="flex flex-wrap gap-4 font-mono text-[10px] text-slate-400">
+        <div className="space-y-2 border-t border-[#B8A898]/25 bg-white/35 px-4 py-3 text-[11px]">
+          <div className="flex flex-wrap gap-4 font-mono text-[10px] text-hub-textMuted">
             <span>id: {entry.id}</span>
             <span>actor: {entry.actor}</span>
             <span>prev_hash: {entry.prev_hash.slice(0, 18)}…</span>
             <span>entry_hash: {entry.entry_hash.slice(0, 18)}…</span>
           </div>
-          <pre className="max-h-56 overflow-auto rounded-lg border border-hub-border/70 bg-hub-bg p-2.5 font-mono text-[11px] text-slate-200">
+          <pre className="glass-code-surface max-h-56 overflow-auto rounded-xl p-3 font-mono text-[11px] text-hub-text">
             {JSON.stringify(entry.payload, null, 2)}
           </pre>
         </div>
@@ -255,24 +262,24 @@ export function AnalyticsAuditView({
   const auditEntries = auditQuery.data ?? [];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-hub-bg px-5 py-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-transparent px-6 py-5">
       <div className="mx-auto w-full max-w-6xl space-y-5">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="flex items-center gap-2 text-lg font-semibold text-white">
-              <BarChart3 className="h-5 w-5 text-hub-accent" />
-              <span>Аналитика и Аудит (LLMOps)</span>
+            <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-hub-text">
+              <BarChart3 className="h-5 w-5 text-[#8C4A28]" />
+              <span>Аналитика и аудит</span>
             </h1>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Локальный биллинг, экономия относительно flagship-моделей,
-              разбивка по 25 категориям, квоты и хэш-цепочка audit_logs.
+            <p className="mt-0.5 text-xs text-hub-textSecondary">
+              Локальный учёт расходов, экономия, разбивка по категориям, квоты
+              и проверка целостности журнала.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             {analytics && (
-              <span className="rounded-lg border border-hub-border bg-hub-panel px-2.5 py-1.5 font-mono text-[11px] text-slate-300">
+              <span className="topbar-glass-pill tabular-nums rounded-xl px-3 py-1.5 font-mono text-[11px] font-medium text-hub-textSecondary">
                 1 USD = {analytics.fx_usd_rub.toFixed(2)} ₽
               </span>
             )}
@@ -280,13 +287,13 @@ export function AnalyticsAuditView({
               type="button"
               onClick={handleRefreshAll}
               disabled={isLoadingAnalytics || auditQuery.isFetching}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-hub-border bg-hub-panel px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-hub-elevated disabled:opacity-50"
+              className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${
+                className={`h-3.5 w-3.5 text-[#8C4A28] ${
                   isLoadingAnalytics || auditQuery.isFetching
-                    ? "animate-spin text-hub-accent"
-                    : "text-slate-400"
+                    ? "animate-spin"
+                    : ""
                 }`}
               />
               <span>Обновить</span>
@@ -295,44 +302,45 @@ export function AnalyticsAuditView({
         </div>
 
         {/* KPI Grid */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <KpiCard
             title="Расходы (USD / RUB)"
             value={`$${(analytics?.total_cost_usd ?? 0).toFixed(4)}`}
-            subvalue={`${(analytics?.total_cost_rub ?? 0).toFixed(2)} ₽ • ${analytics?.total_requests ?? 0} запр. • ${totalTokens} tok`}
-            icon={<Coins className="h-4 w-4 text-sky-400" />}
+            subvalue={`${(analytics?.total_cost_rub ?? 0).toFixed(2)} ₽ · ${analytics?.total_requests ?? 0} запр. · ${totalTokens} tok`}
+            icon={<Coins className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
             title="Расчётная экономия"
             value={`$${(analytics?.estimated_savings_usd ?? 0).toFixed(4)}`}
-            subvalue={`~${(analytics?.estimated_savings_rub ?? 0).toFixed(2)} ₽ vs flagship`}
-            icon={<Zap className="h-4 w-4 text-emerald-400" />}
+            subvalue={`~${(analytics?.estimated_savings_rub ?? 0).toFixed(2)} ₽ к flagship`}
+            icon={<Zap className="h-4 w-4 text-hub-ok" />}
             tone={(analytics?.estimated_savings_usd ?? 0) > 0 ? "emerald" : "default"}
           />
           <KpiCard
             title="Средняя задержка"
             value={`${Math.round(analytics?.avg_latency_ms ?? 0)} мс`}
             subvalue={`in ${analytics?.total_prompt_tokens ?? 0} / out ${analytics?.total_completion_tokens ?? 0} tok`}
-            icon={<Clock className="h-4 w-4 text-violet-400" />}
+            icon={<Clock className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
             title="Эскалации"
             value={`${(analytics?.escalation_rate_pct ?? 0).toFixed(1)}%`}
-            subvalue="Доля запросов с 1-клик эскалацией"
-            icon={<ArrowUpRight className="h-4 w-4 text-sky-400" />}
+            subvalue="Запросы с повышением модели"
+            icon={<ArrowUpRight className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
-            title="Fallback-маршруты"
+            title="Резервные маршруты"
             value={`${analytics?.fallback_count ?? 0}`}
-            subvalue={`${(analytics?.fallback_rate_pct ?? 0).toFixed(1)}% от всех прогонов`}
-            icon={<AlertTriangle className="h-4 w-4 text-amber-400" />}
+            subvalue={`${(analytics?.fallback_rate_pct ?? 0).toFixed(1)}% от прогонов`}
+            icon={<AlertTriangle className="h-4 w-4 text-hub-warn" />}
             tone={(analytics?.fallback_count ?? 0) > 0 ? "amber" : "default"}
           />
           <KpiCard
-            title="Circuit Breaker"
+            title="Защита шлюза"
             value={`${analytics?.circuit_trip_count ?? 0}`}
-            subvalue="CIRCUIT_OPENED / GEO_DRIFT"
-            icon={<ShieldAlert className="h-4 w-4 text-rose-400" />}
+            subvalue="Срабатываний паузы / гео-блока"
+            subTitle="CIRCUIT_OPENED / GEO_DRIFT"
+            icon={<ShieldAlert className="h-4 w-4 text-hub-err" />}
             tone={(analytics?.circuit_trip_count ?? 0) > 0 ? "rose" : "default"}
           />
         </div>
@@ -340,53 +348,53 @@ export function AnalyticsAuditView({
         {/* Provider Breakdown + Daily Dynamics */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {/* By Provider */}
-          <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+          <section className="glass-inner-card rounded-[20px] p-5">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Activity className="h-4 w-4 text-sky-400" />
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+                <Activity className="h-4 w-4 text-[#8C4A28]" />
                 <span>Расходы и токены по провайдерам</span>
               </h2>
-              <span className="text-[11px] text-slate-400">
+              <span className="tabular-nums text-[11px] text-hub-textMuted">
                 {analytics?.by_provider.length ?? 0} пров.
               </span>
             </div>
 
             {!analytics || analytics.by_provider.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-hub-border/70 px-3 py-6 text-center text-xs text-slate-500">
-                Нет записей в `usage_ledger`. Отправьте запрос в чате.
+              <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
+                Статистика появится после первых запросов в чате.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-hub-border text-[11px] text-slate-400">
-                      <th className="pb-2 pr-3 font-medium">Провайдер</th>
-                      <th className="pb-2 pr-3 font-medium">Запросы</th>
-                      <th className="pb-2 pr-3 font-medium">Токены</th>
-                      <th className="pb-2 text-right font-medium">USD / RUB</th>
+                    <tr className="border-b border-[#B8A898]/35 text-[11px] text-hub-textMuted">
+                      <th className="pb-2.5 pr-3 font-medium">Провайдер</th>
+                      <th className="pb-2.5 pr-3 font-medium">Запросы</th>
+                      <th className="pb-2.5 pr-3 font-medium">Токены</th>
+                      <th className="pb-2.5 text-right font-medium">USD / RUB</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-hub-border/50">
+                  <tbody className="divide-y divide-[#B8A898]/20">
                     {analytics.by_provider.map((item) => (
-                      <tr key={item.provider_id} className="text-slate-200">
-                        <td className="py-2 pr-3 font-mono font-medium text-sky-300">
+                      <tr key={item.provider_id} className="text-hub-text">
+                        <td className="py-2.5 pr-3 font-mono font-medium text-[#8C4A28]">
                           {item.provider_id}
                         </td>
-                        <td className="w-36 py-2 pr-3">
+                        <td className="w-36 py-2.5 pr-3">
                           <div className="flex items-center gap-2">
-                            <span className="w-7 font-mono text-[11px]">
+                            <span className="tabular-nums w-7 font-mono text-[11px]">
                               {item.requests}
                             </span>
                             <ProgressBar
                               pct={(item.requests / maxProviderReq) * 100}
-                              colorClass="bg-sky-400"
+                              colorClass="bg-[#B56840]"
                             />
                           </div>
                         </td>
-                        <td className="py-2 pr-3 font-mono text-[11px] text-slate-300">
+                        <td className="tabular-nums py-2.5 pr-3 font-mono text-[11px] text-hub-textSecondary">
                           {item.tokens}
                         </td>
-                        <td className="py-2 text-right font-mono text-[11px] text-emerald-300">
+                        <td className="tabular-nums py-2.5 text-right font-mono text-[11px] font-medium text-hub-ok">
                           ${item.cost_usd.toFixed(5)} · {item.cost_rub.toFixed(2)}₽
                         </td>
                       </tr>
@@ -398,19 +406,19 @@ export function AnalyticsAuditView({
           </section>
 
           {/* By Day */}
-          <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+          <section className="glass-inner-card rounded-[20px] p-5">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Calendar className="h-4 w-4 text-violet-400" />
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+                <Calendar className="h-4 w-4 text-[#8C4A28]" />
                 <span>Дневная динамика</span>
               </h2>
-              <span className="text-[11px] text-slate-400">
+              <span className="tabular-nums text-[11px] text-hub-textMuted">
                 {analytics?.by_day.length ?? 0} дн.
               </span>
             </div>
 
             {!analytics || analytics.by_day.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-hub-border/70 px-3 py-6 text-center text-xs text-slate-500">
+              <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
                 Дневная статистика появится после первого завершённого запроса.
               </div>
             ) : (
@@ -418,23 +426,23 @@ export function AnalyticsAuditView({
                 {analytics.by_day.map((day) => (
                   <div
                     key={day.date}
-                    className="rounded-lg border border-hub-border/60 bg-hub-bg/70 px-3 py-2 text-xs"
+                    className="glass-code-surface rounded-xl px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-medium text-slate-200">
+                      <span className="tabular-nums font-mono font-semibold text-hub-text">
                         {day.date}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {day.requests} запр. • {day.tokens} tok •{" "}
-                        <span className="text-emerald-300">
+                      <span className="tabular-nums font-mono text-[11px] text-hub-textMuted">
+                        {day.requests} запр. · {day.tokens} tok ·{" "}
+                        <span className="font-medium text-hub-ok">
                           ${day.cost_usd.toFixed(5)} ({day.cost_rub.toFixed(2)}₽)
                         </span>
                       </span>
                     </div>
-                    <div className="mt-1.5">
+                    <div className="mt-2">
                       <ProgressBar
                         pct={(day.requests / maxDayReq) * 100}
-                        colorClass="bg-violet-400"
+                        colorClass="bg-[#B56840]"
                       />
                     </div>
                   </div>
@@ -445,78 +453,78 @@ export function AnalyticsAuditView({
         </div>
 
         {/* By 25 Canonical Categories */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+        <section className="glass-inner-card rounded-[20px] p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Layers className="h-4 w-4 text-emerald-400" />
-              <span>Разбивка по категориям маршрутизации (1–25)</span>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <Layers className="h-4 w-4 text-[#8C4A28]" />
+              <span>Категории маршрутизации</span>
             </h2>
-            <span className="text-[11px] text-slate-400">
-              Активно категорий: {analytics?.by_category.length ?? 0} / 25
+            <span className="tabular-nums text-[11px] text-hub-textMuted">
+              Активно: {analytics?.by_category.length ?? 0} / 25
             </span>
           </div>
 
           {!analytics || analytics.by_category.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-hub-border/70 px-3 py-6 text-center text-xs text-slate-500">
-              Категории появятся по мере выполнения запросов Triage Engine.
+            <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
+              Разбивка появится по мере маршрутизации запросов.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-hub-border text-[11px] text-slate-400">
-                    <th className="pb-2 pr-3 font-medium">ID</th>
-                    <th className="pb-2 pr-3 font-medium">Блок</th>
-                    <th className="pb-2 pr-3 font-medium">Категория (slug)</th>
-                    <th className="pb-2 pr-3 font-medium">Запросы</th>
-                    <th className="pb-2 pr-3 font-medium">Токены</th>
-                    <th className="pb-2 pr-3 font-medium">Эскалации</th>
-                    <th className="pb-2 text-right font-medium">USD / RUB</th>
+                  <tr className="border-b border-[#B8A898]/35 text-[11px] text-hub-textMuted">
+                    <th className="pb-2.5 pr-3 font-medium">ID</th>
+                    <th className="pb-2.5 pr-3 font-medium">Блок</th>
+                    <th className="pb-2.5 pr-3 font-medium">Категория</th>
+                    <th className="pb-2.5 pr-3 font-medium">Запросы</th>
+                    <th className="pb-2.5 pr-3 font-medium">Токены</th>
+                    <th className="pb-2.5 pr-3 font-medium">Эскалации</th>
+                    <th className="pb-2.5 text-right font-medium">USD / RUB</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-hub-border/50">
+                <tbody className="divide-y divide-[#B8A898]/20">
                   {analytics.by_category.map((cat) => (
-                    <tr key={cat.category_id} className="text-slate-200">
-                      <td className="py-2 pr-3 font-mono font-semibold text-slate-300">
+                    <tr key={cat.category_id} className="text-hub-text">
+                      <td className="tabular-nums py-2.5 pr-3 font-mono font-semibold text-hub-textSecondary">
                         #{cat.category_id}
                       </td>
-                      <td className="py-2 pr-3">
+                      <td className="py-2.5 pr-3">
                         <span
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                             BLOCK_BADGE[cat.block_id] ??
-                            "border-slate-600 bg-slate-800 text-slate-300"
+                            "border-[#B8A898]/45 bg-[#EAE3DA]/75 text-hub-textSecondary"
                           }`}
                         >
                           {cat.block_id}
                         </span>
                       </td>
-                      <td className="py-2 pr-3 font-mono text-[11px] text-sky-300">
+                      <td className="py-2.5 pr-3 font-mono text-[11px] text-[#8C4A28]">
                         {cat.category_slug}
                       </td>
-                      <td className="w-40 py-2 pr-3">
+                      <td className="w-40 py-2.5 pr-3">
                         <div className="flex items-center gap-2">
-                          <span className="w-7 font-mono text-[11px]">
+                          <span className="tabular-nums w-7 font-mono text-[11px]">
                             {cat.requests}
                           </span>
                           <ProgressBar
                             pct={(cat.requests / maxCategoryReq) * 100}
-                            colorClass="bg-emerald-400"
+                            colorClass="bg-emerald-600"
                           />
                         </div>
                       </td>
-                      <td className="py-2 pr-3 font-mono text-[11px] text-slate-300">
+                      <td className="tabular-nums py-2.5 pr-3 font-mono text-[11px] text-hub-textSecondary">
                         {cat.tokens}
                       </td>
-                      <td className="py-2 pr-3 font-mono text-[11px]">
+                      <td className="tabular-nums py-2.5 pr-3 font-mono text-[11px]">
                         {cat.escalated_count > 0 ? (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                          <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 font-medium text-[#8C4A28]">
                             {cat.escalated_count}
                           </span>
                         ) : (
-                          <span className="text-slate-500">0</span>
+                          <span className="text-hub-textMuted">0</span>
                         )}
                       </td>
-                      <td className="py-2 text-right font-mono text-[11px] text-emerald-300">
+                      <td className="tabular-nums py-2.5 text-right font-mono text-[11px] font-medium text-hub-ok">
                         ${cat.cost_usd.toFixed(5)} · {cat.cost_rub.toFixed(2)}₽
                       </td>
                     </tr>
@@ -528,19 +536,19 @@ export function AnalyticsAuditView({
         </section>
 
         {/* Provider Quotas & Circuit Breakers */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
+        <section className="glass-inner-card rounded-[20px] p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Zap className="h-4 w-4 text-amber-400" />
-              <span>Квоты провайдеров и Circuit Breaker</span>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+              <Zap className="h-4 w-4 text-[#8C4A28]" />
+              <span>Квоты провайдеров и доступность</span>
             </h2>
             <button
               type="button"
               onClick={() => setShowAllProviders((prev) => !prev)}
-              className="rounded border border-hub-border bg-hub-bg px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-slate-500 hover:text-white"
+              className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1 text-[11px] font-medium text-hub-text"
             >
               {showAllProviders
-                ? "Только активные/с ключами"
+                ? "Только активные и с ключами"
                 : `Показать все (${providers.length})`}
             </button>
           </div>
@@ -551,29 +559,32 @@ export function AnalyticsAuditView({
               return (
                 <div
                   key={prov.id}
-                  className={`rounded-lg border p-3 text-xs ${
+                  className={`rounded-xl border p-3.5 text-xs ${
                     isOpen || prov.health === "GEO_BLOCKED"
-                      ? "border-rose-500/40 bg-rose-950/15"
-                      : "border-hub-border/70 bg-hub-bg/70"
+                      ? "border-hub-err/30 bg-hub-errBg/70"
+                      : "glass-code-surface"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-white">
+                      <div className="truncate font-semibold text-hub-text">
                         {prov.display_name}
                       </div>
-                      <div className="font-mono text-[10px] text-slate-400">
-                        {prov.id} · {prov.contour} · {prov.proxy_policy}
+                      <div
+                        title={`${prov.id} · ${prov.contour} · ${prov.proxy_policy}`}
+                        className="truncate font-mono text-[10px] text-hub-textMuted"
+                      >
+                        {prov.id} · {prov.proxy_policy}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
                           prov.circuit_state === "CLOSED"
-                            ? "bg-emerald-500/15 text-emerald-300"
+                            ? "bg-hub-okBg text-hub-ok"
                             : prov.circuit_state === "HALF_OPEN"
-                              ? "bg-amber-500/20 text-amber-300"
-                              : "bg-rose-500/20 text-rose-300"
+                              ? "bg-hub-warnBg text-hub-warn"
+                              : "bg-hub-errBg text-hub-err"
                         }`}
                       >
                         {prov.circuit_state}
@@ -582,8 +593,8 @@ export function AnalyticsAuditView({
                         <button
                           type="button"
                           onClick={() => onResetCircuit(prov.id)}
-                          title="Сбросить Circuit Breaker в CLOSED"
-                          className="rounded border border-amber-500/40 bg-amber-500/15 p-1 text-amber-200 hover:bg-amber-500/25"
+                          title="Сбросить паузу в CLOSED"
+                          className="tactile-btn rounded-lg border border-hub-warn/35 bg-hub-warnBg p-1 text-hub-warn"
                         >
                           <RotateCcw className="h-3 w-3" />
                         </button>
@@ -591,9 +602,9 @@ export function AnalyticsAuditView({
                     </div>
                   </div>
 
-                  <div className="mt-2.5 space-y-1.5">
+                  <div className="mt-2.5 space-y-2">
                     {prov.quotas.length === 0 ? (
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-hub-textMuted">
                         Квоты не настроены
                       </div>
                     ) : (
@@ -615,7 +626,7 @@ export function AnalyticsAuditView({
 
                         return (
                           <div key={q.id}>
-                            <div className="mb-1 flex justify-between font-mono text-[10px] text-slate-300">
+                            <div className="tabular-nums mb-1 flex justify-between font-mono text-[10px] text-hub-textSecondary">
                               <span className="truncate">{label}</span>
                               <span>{Math.round(pct)}%</span>
                             </div>
@@ -623,7 +634,7 @@ export function AnalyticsAuditView({
                               <ProgressBar
                                 pct={pct}
                                 colorClass={
-                                  pct >= 90 ? "bg-rose-500" : "bg-sky-400"
+                                  pct >= 90 ? "bg-rose-600" : "bg-[#B56840]"
                                 }
                               />
                             )}
@@ -639,30 +650,33 @@ export function AnalyticsAuditView({
         </section>
 
         {/* Immutable Audit Log & Chain Verification */}
-        <section className="rounded-xl border border-hub-border bg-hub-panel p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <ShieldCheck className="h-4 w-4 text-sky-400" />
-                <span>Журнал аудита (`audit_logs`)</span>
+              <h2
+                title="Неизменяемая хэш-цепочка локальной таблицы audit_logs"
+                className="flex items-center gap-2 text-sm font-semibold text-hub-text"
+              >
+                <ShieldCheck className="h-4 w-4 text-[#8C4A28]" />
+                <span>Журнал аудита и целостность</span>
               </h2>
-              <p className="text-[11px] text-slate-400">
-                Неизменяемая хэш-цепочка событий безопасности, Circuit Breaker,
-                fallback-переключений и HITL.
+              <p className="mt-0.5 text-[11px] text-hub-textSecondary">
+                Хронология событий безопасности, пауз провайдеров, резервных
+                переключений и подтверждений HITL.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 rounded-lg border border-hub-border bg-hub-bg p-0.5">
+              <div className="glass-segmented flex items-center gap-1 rounded-xl p-1">
                 {SEVERITY_FILTERS.map((sev) => (
                   <button
                     key={sev.id}
                     type="button"
                     onClick={() => setSeverityFilter(sev.id)}
-                    className={`rounded-md px-2 py-1 font-mono text-[10px] font-medium transition ${
+                    className={`tactile-btn rounded-lg px-2.5 py-1 text-[11px] font-medium ${
                       severityFilter === sev.id
-                        ? "bg-hub-accent text-white"
-                        : "text-slate-400 hover:text-slate-200"
+                        ? "glass-segmented-tab-active"
+                        : "text-hub-textSecondary hover:text-hub-text"
                     }`}
                   >
                     {sev.label}
@@ -674,7 +688,7 @@ export function AnalyticsAuditView({
                 type="button"
                 onClick={() => verifyMutation.mutate()}
                 disabled={verifyMutation.isPending}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50"
               >
                 {verifyMutation.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -688,41 +702,38 @@ export function AnalyticsAuditView({
 
           {verifyResult && (
             <div
-              className={`mb-3 flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
+              className={`mb-3 flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs ${
                 verifyResult.valid
-                  ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
-                  : "border-rose-500/50 bg-rose-950/30 text-rose-200"
+                  ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                  : "border-hub-err/30 bg-hub-errBg text-hub-err"
               }`}
             >
               <div className="flex items-center gap-2">
                 {verifyResult.valid ? (
-                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  <ShieldCheck className="h-4 w-4 shrink-0" />
                 ) : (
-                  <ShieldAlert className="h-4 w-4 text-rose-400" />
+                  <ShieldAlert className="h-4 w-4 shrink-0" />
                 )}
-                <span>
+                <span className="tabular-nums">
                   {verifyResult.valid
                     ? `Целостность подтверждена: проверено ${verifyResult.total_entries} записей, нарушений не обнаружено.`
-                    : `Нарушение хэш-цепочки на seq #${verifyResult.broken_seq_no ?? "?"}: ${verifyResult.reason ?? "несовпадение хэша"}`}
+                    : `Нарушение хэш-цепочки на записи #${verifyResult.broken_seq_no ?? "?"}: ${verifyResult.reason ?? "несовпадение хэша"}`}
                 </span>
               </div>
-              <span className="font-mono text-[10px] opacity-75">
-                GET /api/v1/audit/verify-chain
-              </span>
             </div>
           )}
 
           {auditQuery.isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-hub-accent" />
+            <div className="flex items-center justify-center gap-2 py-8 text-xs text-hub-textMuted">
+              <Loader2 className="h-4 w-4 animate-spin text-[#8C4A28]" />
               <span>Загрузка журнала аудита...</span>
             </div>
           ) : auditEntries.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-hub-border/70 px-3 py-6 text-center text-xs text-slate-500">
+            <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
               События с выбранным уровнем важности отсутствуют.
             </div>
           ) : (
-            <div className="max-h-96 overflow-y-auto rounded-lg border border-hub-border bg-hub-bg/60">
+            <div className="glass-code-surface max-h-96 overflow-y-auto rounded-2xl">
               {auditEntries.map((entry) => (
                 <AuditRowItem key={entry.id} entry={entry} />
               ))}

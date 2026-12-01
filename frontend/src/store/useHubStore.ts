@@ -31,7 +31,247 @@ export type AuthStatus =
   | "needs_token"
   | "auth_error";
 
-export type SettingsTab = "providers" | "proxies" | "extension";
+export type SettingsTab = "providers" | "proxies" | "extension" | "appearance";
+export type ThemeVariant = "alabaster" | "smoked" | "aurora";
+export type ThemeMode = "light" | "dark";
+
+const THEME_VARIANT_STORAGE_KEY = "omniai_theme_v2_variant";
+const THEME_MODE_STORAGE_KEY = "omniai_theme_v2_mode";
+const CHAT_DRAFTS_STORAGE_KEY = "omniai_chat_drafts_v1";
+const CHAT_ORG_STORAGE_KEY = "omniai_chat_org_v1";
+
+export const NEW_CHAT_DRAFT_KEY = "__new__";
+
+export interface ChatProjectFolder {
+  id: string;
+  name: string;
+  collapsed?: boolean;
+}
+
+export interface DialogOrgMeta {
+  customTitle?: string;
+  pinned?: boolean;
+  projectId?: string | null;
+}
+
+interface PersistedChatOrg {
+  chatProjects: ChatProjectFolder[];
+  dialogOrgById: Record<string, DialogOrgMeta>;
+}
+
+function normalizeDialogOrgMeta(meta: DialogOrgMeta): DialogOrgMeta | null {
+  const customTitle = meta.customTitle?.trim();
+  const pinned = meta.pinned === true;
+  const projectId =
+    typeof meta.projectId === "string" && meta.projectId.length > 0
+      ? meta.projectId
+      : null;
+
+  if (!customTitle && !pinned && !projectId) {
+    return null;
+  }
+  const clean: DialogOrgMeta = {};
+  if (customTitle) clean.customTitle = customTitle;
+  if (pinned) clean.pinned = true;
+  if (projectId) clean.projectId = projectId;
+  return clean;
+}
+
+function readInitialChatOrg(): PersistedChatOrg {
+  const empty: PersistedChatOrg = { chatProjects: [], dialogOrgById: {} };
+  if (typeof window === "undefined") return empty;
+  try {
+    const raw = window.localStorage.getItem(CHAT_ORG_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return empty;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const chatProjects: ChatProjectFolder[] = [];
+    const seenProjectIds = new Set<string>();
+    if (Array.isArray(obj.chatProjects)) {
+      for (const item of obj.chatProjects) {
+        if (!item || typeof item !== "object") continue;
+        const cand = item as Record<string, unknown>;
+        if (typeof cand.id !== "string" || typeof cand.name !== "string") {
+          continue;
+        }
+        const trimmedName = cand.name.trim();
+        if (!cand.id || !trimmedName || seenProjectIds.has(cand.id)) continue;
+        seenProjectIds.add(cand.id);
+        chatProjects.push({
+          id: cand.id,
+          name: trimmedName,
+          collapsed: cand.collapsed === true,
+        });
+      }
+    }
+
+    const dialogOrgById: Record<string, DialogOrgMeta> = {};
+    if (
+      obj.dialogOrgById &&
+      typeof obj.dialogOrgById === "object" &&
+      !Array.isArray(obj.dialogOrgById)
+    ) {
+      for (const [dialogId, meta] of Object.entries(
+        obj.dialogOrgById as Record<string, unknown>,
+      )) {
+        if (!dialogId || !meta || typeof meta !== "object") continue;
+        const cand = meta as Record<string, unknown>;
+        const projectId =
+          typeof cand.projectId === "string" && seenProjectIds.has(cand.projectId)
+            ? cand.projectId
+            : null;
+        const normalized = normalizeDialogOrgMeta({
+          customTitle:
+            typeof cand.customTitle === "string" ? cand.customTitle : undefined,
+          pinned: cand.pinned === true,
+          projectId,
+        });
+        if (normalized) {
+          dialogOrgById[dialogId] = normalized;
+        }
+      }
+    }
+
+    return { chatProjects, dialogOrgById };
+  } catch {
+    return empty;
+  }
+}
+
+function persistChatOrg(
+  chatProjects: ChatProjectFolder[],
+  dialogOrgById: Record<string, DialogOrgMeta>,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      CHAT_ORG_STORAGE_KEY,
+      JSON.stringify({ chatProjects, dialogOrgById }),
+    );
+  } catch {
+    // Ignore storage quota or restriction errors
+  }
+}
+
+const initialChatOrg = readInitialChatOrg();
+
+export interface ChatContextChip {
+  kind: "skill" | "obsidian" | "file";
+  id: string;
+  label: string;
+  sublabel?: string;
+}
+
+export interface ChatDraft {
+  text: string;
+  chips: ChatContextChip[];
+}
+
+function isValidContextChip(value: unknown): value is ChatContextChip {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  const validKind =
+    candidate.kind === "skill" ||
+    candidate.kind === "obsidian" ||
+    candidate.kind === "file";
+  if (!validKind) return false;
+  if (typeof candidate.id !== "string" || typeof candidate.label !== "string") {
+    return false;
+  }
+  if (
+    candidate.sublabel !== undefined &&
+    typeof candidate.sublabel !== "string"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function readInitialChatDrafts(): Record<string, ChatDraft> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CHAT_DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, ChatDraft> = {};
+    for (const [key, entry] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!entry || typeof entry !== "object") continue;
+      const candidate = entry as Record<string, unknown>;
+      const text = typeof candidate.text === "string" ? candidate.text : "";
+      const chips = Array.isArray(candidate.chips)
+        ? candidate.chips.filter(isValidContextChip)
+        : [];
+      if (text.length > 0 || chips.length > 0) {
+        clean[key] = { text, chips };
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function persistChatDrafts(drafts: Record<string, ChatDraft>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      CHAT_DRAFTS_STORAGE_KEY,
+      JSON.stringify(drafts),
+    );
+  } catch {
+    // Ignore storage quota or restriction errors
+  }
+}
+
+function readInitialThemeVariant(): ThemeVariant {
+  if (typeof window === "undefined") return "smoked";
+  try {
+    const raw = window.localStorage.getItem(THEME_VARIANT_STORAGE_KEY);
+    if (raw === "smoked") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  return "smoked";
+}
+
+function readInitialThemeMode(): ThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const raw = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    if (raw === "light") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  return "light";
+}
+
+export function applyDocumentTheme(
+  variant: ThemeVariant,
+  mode: ThemeMode,
+): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.dataset.themeVariant = variant;
+  root.dataset.themeMode = mode;
+  root.classList.toggle("dark", mode === "dark");
+  root.style.colorScheme = mode;
+}
+
+const initialThemeVariant = readInitialThemeVariant();
+const initialThemeMode = readInitialThemeMode();
+applyDocumentTheme(initialThemeVariant, initialThemeMode);
 export type MainView =
   | "chat"
   | "memory"
@@ -62,6 +302,10 @@ interface HubStoreState {
   lastWsSeq: number;
 
   activeConversationId: string | null;
+  draftsByDialogId: Record<string, ChatDraft>;
+  scrollPositionsByDialogId: Record<string, number>;
+  chatProjects: ChatProjectFolder[];
+  dialogOrgById: Record<string, DialogOrgMeta>;
   selectionMode: "auto" | "explicit";
   selectedProviderId: string | null;
   selectedModelId: string | null;
@@ -73,6 +317,8 @@ interface HubStoreState {
 
   settingsOpen: boolean;
   settingsTab: SettingsTab;
+  themeVariant: ThemeVariant;
+  themeMode: ThemeMode;
   activeView: MainView;
   memoryTab: MemoryTab;
   obsidianProgress: ObsidianIndexProgressPayload | null;
@@ -106,6 +352,17 @@ interface HubStoreState {
   setLastWsSeq: (seq: number) => void;
 
   setActiveConversationId: (id: string | null) => void;
+  setDialogDraft: (dialogKey: string, patch: Partial<ChatDraft>) => void;
+  clearDialogDraft: (dialogKey: string) => void;
+  setDialogScrollTop: (dialogKey: string, scrollTop: number) => void;
+  togglePinDialog: (id: string) => void;
+  renameDialogLocal: (id: string, title: string) => void;
+  createChatProject: (name: string) => string;
+  renameChatProject: (id: string, name: string) => void;
+  deleteChatProject: (id: string) => void;
+  toggleChatProjectCollapsed: (id: string) => void;
+  assignDialogToProject: (dialogId: string, projectId: string | null) => void;
+  clearDialogOrgMeta: (dialogId: string) => void;
   setAutoRoute: () => void;
   setExplicitTarget: (providerId: string, modelId: string) => void;
   setCostPreference: (pref: CostPreference) => void;
@@ -123,6 +380,9 @@ interface HubStoreState {
   setSystemError: (err: SystemErrorPayload | null) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
+  setThemeVariant: (variant: ThemeVariant) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleThemeMode: () => void;
   setActiveView: (view: MainView) => void;
   setMemoryTab: (tab: MemoryTab) => void;
   setObsidianProgress: (progress: ObsidianIndexProgressPayload | null) => void;
@@ -183,6 +443,10 @@ export const useHubStore = create<HubStoreState>((set) => ({
   lastWsSeq: 0,
 
   activeConversationId: null,
+  draftsByDialogId: readInitialChatDrafts(),
+  scrollPositionsByDialogId: {},
+  chatProjects: initialChatOrg.chatProjects,
+  dialogOrgById: initialChatOrg.dialogOrgById,
   selectionMode: "auto",
   selectedProviderId: null,
   selectedModelId: null,
@@ -194,6 +458,8 @@ export const useHubStore = create<HubStoreState>((set) => ({
 
   settingsOpen: false,
   settingsTab: "providers",
+  themeVariant: initialThemeVariant,
+  themeMode: initialThemeMode,
   activeView: "chat",
   memoryTab: "obsidian",
   obsidianProgress: null,
@@ -220,6 +486,164 @@ export const useHubStore = create<HubStoreState>((set) => ({
 
   setActiveConversationId: (activeConversationId) =>
     set({ activeConversationId }),
+
+  setDialogDraft: (dialogKey, patch) =>
+    set((state) => {
+      const current = state.draftsByDialogId[dialogKey] ?? {
+        text: "",
+        chips: [],
+      };
+      const nextDraft: ChatDraft = {
+        text: patch.text !== undefined ? patch.text : current.text,
+        chips: patch.chips !== undefined ? patch.chips : current.chips,
+      };
+      const nextDrafts = { ...state.draftsByDialogId };
+      if (nextDraft.text.length === 0 && nextDraft.chips.length === 0) {
+        delete nextDrafts[dialogKey];
+      } else {
+        nextDrafts[dialogKey] = nextDraft;
+      }
+      persistChatDrafts(nextDrafts);
+      return { draftsByDialogId: nextDrafts };
+    }),
+
+  clearDialogDraft: (dialogKey) =>
+    set((state) => {
+      if (!(dialogKey in state.draftsByDialogId)) return state;
+      const nextDrafts = { ...state.draftsByDialogId };
+      delete nextDrafts[dialogKey];
+      persistChatDrafts(nextDrafts);
+      return { draftsByDialogId: nextDrafts };
+    }),
+
+  setDialogScrollTop: (dialogKey, scrollTop) =>
+    set((state) => {
+      if (state.scrollPositionsByDialogId[dialogKey] === scrollTop) {
+        return state;
+      }
+      return {
+        scrollPositionsByDialogId: {
+          ...state.scrollPositionsByDialogId,
+          [dialogKey]: scrollTop,
+        },
+      };
+    }),
+
+  togglePinDialog: (id) =>
+    set((state) => {
+      const current = state.dialogOrgById[id] ?? {};
+      const nextOrg = { ...state.dialogOrgById };
+      const updated = normalizeDialogOrgMeta({
+        ...current,
+        pinned: !current.pinned,
+      });
+      if (updated) {
+        nextOrg[id] = updated;
+      } else {
+        delete nextOrg[id];
+      }
+      persistChatOrg(state.chatProjects, nextOrg);
+      return { dialogOrgById: nextOrg };
+    }),
+
+  renameDialogLocal: (id, title) =>
+    set((state) => {
+      const current = state.dialogOrgById[id] ?? {};
+      const nextOrg = { ...state.dialogOrgById };
+      const updated = normalizeDialogOrgMeta({
+        ...current,
+        customTitle: title,
+      });
+      if (updated) {
+        nextOrg[id] = updated;
+      } else {
+        delete nextOrg[id];
+      }
+      persistChatOrg(state.chatProjects, nextOrg);
+      return { dialogOrgById: nextOrg };
+    }),
+
+  createChatProject: (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return "";
+    const newId = `cproj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    set((state) => {
+      const nextProjects: ChatProjectFolder[] = [
+        ...state.chatProjects,
+        { id: newId, name: trimmed, collapsed: false },
+      ];
+      persistChatOrg(nextProjects, state.dialogOrgById);
+      return { chatProjects: nextProjects };
+    });
+    return newId;
+  },
+
+  renameChatProject: (id, name) =>
+    set((state) => {
+      const trimmed = name.trim();
+      if (!trimmed) return state;
+      const nextProjects = state.chatProjects.map((p) =>
+        p.id === id ? { ...p, name: trimmed } : p,
+      );
+      persistChatOrg(nextProjects, state.dialogOrgById);
+      return { chatProjects: nextProjects };
+    }),
+
+  deleteChatProject: (id) =>
+    set((state) => {
+      const nextProjects = state.chatProjects.filter((p) => p.id !== id);
+      const nextOrg: Record<string, DialogOrgMeta> = {};
+      for (const [dialogId, meta] of Object.entries(state.dialogOrgById)) {
+        const normalized = normalizeDialogOrgMeta({
+          ...meta,
+          projectId: meta.projectId === id ? null : meta.projectId,
+        });
+        if (normalized) {
+          nextOrg[dialogId] = normalized;
+        }
+      }
+      persistChatOrg(nextProjects, nextOrg);
+      return { chatProjects: nextProjects, dialogOrgById: nextOrg };
+    }),
+
+  toggleChatProjectCollapsed: (id) =>
+    set((state) => {
+      const nextProjects = state.chatProjects.map((p) =>
+        p.id === id ? { ...p, collapsed: !p.collapsed } : p,
+      );
+      persistChatOrg(nextProjects, state.dialogOrgById);
+      return { chatProjects: nextProjects };
+    }),
+
+  assignDialogToProject: (dialogId, projectId) =>
+    set((state) => {
+      const current = state.dialogOrgById[dialogId] ?? {};
+      const nextOrg = { ...state.dialogOrgById };
+      const validProjectId =
+        projectId && state.chatProjects.some((p) => p.id === projectId)
+          ? projectId
+          : null;
+      const updated = normalizeDialogOrgMeta({
+        ...current,
+        projectId: validProjectId,
+      });
+      if (updated) {
+        nextOrg[dialogId] = updated;
+      } else {
+        delete nextOrg[dialogId];
+      }
+      persistChatOrg(state.chatProjects, nextOrg);
+      return { dialogOrgById: nextOrg };
+    }),
+
+  clearDialogOrgMeta: (dialogId) =>
+    set((state) => {
+      if (!(dialogId in state.dialogOrgById)) return state;
+      const nextOrg = { ...state.dialogOrgById };
+      delete nextOrg[dialogId];
+      persistChatOrg(state.chatProjects, nextOrg);
+      return { dialogOrgById: nextOrg };
+    }),
 
   setAutoRoute: () =>
     set({
@@ -383,6 +807,37 @@ export const useHubStore = create<HubStoreState>((set) => ({
     set({ settingsOpen: true, settingsTab: tab }),
 
   closeSettings: () => set({ settingsOpen: false }),
+  setThemeVariant: (themeVariant) =>
+    set((state) => {
+      try {
+        window.localStorage.setItem(THEME_VARIANT_STORAGE_KEY, themeVariant);
+      } catch {
+        // Ignore storage error
+      }
+      applyDocumentTheme(themeVariant, state.themeMode);
+      return { themeVariant };
+    }),
+  setThemeMode: (themeMode) =>
+    set((state) => {
+      try {
+        window.localStorage.setItem(THEME_MODE_STORAGE_KEY, themeMode);
+      } catch {
+        // Ignore storage error
+      }
+      applyDocumentTheme(state.themeVariant, themeMode);
+      return { themeMode };
+    }),
+  toggleThemeMode: () =>
+    set((state) => {
+      const nextMode: ThemeMode = state.themeMode === "light" ? "dark" : "light";
+      try {
+        window.localStorage.setItem(THEME_MODE_STORAGE_KEY, nextMode);
+      } catch {
+        // Ignore storage error
+      }
+      applyDocumentTheme(state.themeVariant, nextMode);
+      return { themeMode: nextMode };
+    }),
   setActiveView: (activeView) => set({ activeView }),
   setMemoryTab: (memoryTab) => set({ memoryTab }),
   setObsidianProgress: (obsidianProgress) => set({ obsidianProgress }),

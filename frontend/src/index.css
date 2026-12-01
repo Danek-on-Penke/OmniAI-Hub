@@ -2,18 +2,960 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==========================================================================
+   OmniAI Hub — Liquid Glass Flagship: Smoked Quartz & Amber (Light)
+   Zero external CDN fonts. Zero telemetry.
+   ========================================================================== */
+
+:root,
+[data-theme-variant="smoked"][data-theme-mode="light"] {
+  --hub-bg: 222 214 205; /* #DED6CD */
+  --hub-panel: 248 245 240; /* #F8F5F0 */
+  --hub-elevated: 230 222 213; /* #E6DED5 */
+  --hub-surface: 244 239 233; /* #F4EFE9 */
+  --hub-border: 204 190 176; /* #CCBEB0 */
+  --hub-border-strong: 176 158 140; /* #B09E8C */
+
+  --hub-text: 28 25 23; /* #1C1917 */
+  --hub-text-secondary: 74 66 59; /* #4A423B */
+  --hub-text-muted: 96 86 78; /* #60564E */
+
+  /* Noble Terracotta Copper Accent */
+  --hub-accent: 181 104 64; /* #B56840 */
+  --hub-accent-hover: 154 84 48; /* #9A5430 */
+  --hub-accent-fg: 28 16 10; /* #1C100A */
+  --hub-accent-tint: 247 236 229; /* #F7ECE5 */
+  --hub-accent-text: 140 74 40; /* #8C4A28 */
+
+  --status-ok: 21 128 61;
+  --status-ok-bg: 240 253 244;
+  --status-warn: 161 98 7;
+  --status-warn-bg: 254 249 195;
+  --status-err: 185 28 28;
+  --status-err-bg: 254 242 242;
+  --status-info: 140 74 40;
+  --status-info-bg: 251 243 238;
+
+  /* Warm Travertine / Matte Stone studio canvas with diagonal sunlight & soft caustics */
+  --bg-ambient-canvas:
+    radial-gradient(44% 52% at 11% 28%, rgba(196, 118, 78, 0.24), transparent 64%),
+    radial-gradient(52% 40% at 54% 94%, rgba(196, 118, 78, 0.22), transparent 62%),
+    radial-gradient(48% 46% at 86% 8%, rgba(255, 252, 248, 0.94), transparent 60%),
+    radial-gradient(42% 42% at 62% 46%, rgba(250, 246, 241, 0.72), transparent 68%),
+    linear-gradient(124deg, rgba(164, 152, 140, 0.22) 0%, rgba(255, 252, 248, 0.42) 38%, rgba(237, 231, 223, 0.14) 64%, rgba(150, 136, 124, 0.22) 100%),
+    #ede7df;
+
+  /* Milky Optical Glass Islands & Cards (TopBar capsules, Starter cards, Popovers) */
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.54) 100%);
+  --glass-bg-strong: linear-gradient(155deg, rgba(255, 253, 250, 0.92) 0%, rgba(249, 244, 238, 0.84) 100%);
+  --glass-border: rgba(120, 96, 76, 0.14);
+  --glass-specular:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1px 0 0 rgba(120, 96, 76, 0.06);
+  --glass-shadow:
+    0 12px 32px -10px rgba(60, 42, 24, 0.12),
+    0 2px 8px -2px rgba(60, 42, 24, 0.05);
+  --modal-backdrop: rgba(28, 22, 18, 0.28);
+
+  /* Main Frosted Milky-Glass Workspace Window */
+  --workspace-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.72) 0%, rgba(250, 247, 242, 0.58) 100%);
+  --workspace-border: rgba(120, 96, 76, 0.14);
+  --workspace-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.72),
+    0 20px 50px -15px rgba(45, 32, 20, 0.14);
+
+  --card-glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.58) 100%);
+  --card-glass-shadow:
+    0 12px 32px -10px rgba(60, 42, 24, 0.11),
+    0 2px 8px -2px rgba(60, 42, 24, 0.04);
+  --card-glass-hover-shadow:
+    0 20px 44px -12px rgba(48, 34, 24, 0.18),
+    0 6px 16px -4px rgba(181, 104, 64, 0.16);
+  --card-hover-border: rgba(181, 104, 64, 0.36);
+
+  /* Reading Surfaces */
+  --message-card-bg: rgba(255, 255, 255, 0.92);
+  --user-bubble-bg: linear-gradient(155deg, rgba(249, 242, 234, 0.92) 0%, rgba(242, 231, 219, 0.82) 100%);
+
+  /* Light Reading-Surface Chips (dark contrast ink on warm translucent pill) */
+  --chip-bg: rgba(244, 235, 224, 0.78);
+  --chip-bg-hover: rgba(236, 223, 208, 0.96);
+  --chip-border: rgba(120, 96, 76, 0.18);
+  --chip-text: #1c1917;
+
+  /* Card CTA Pill (High-contrast muted copper ink on soft terracotta tint) */
+  --card-pill-bg: rgba(181, 104, 64, 0.12);
+  --card-pill-bg-hover: rgba(181, 104, 64, 0.2);
+  --card-pill-border: rgba(181, 104, 64, 0.28);
+  --card-pill-text: #8c4a28;
+
+  /* Thick Smoked Quartz Sidebar (Dual Floating Islands) */
+  --sidebar-bg: linear-gradient(145deg, rgba(64, 54, 48, 0.78) 0%, rgba(30, 26, 24, 0.88) 55%, rgba(44, 36, 30, 0.84) 100%);
+  --sidebar-border: rgba(196, 118, 78, 0.36);
+  --sidebar-specular:
+    inset 0 1px 0 0 rgba(255, 236, 224, 0.4),
+    inset 1px 0 0 0 rgba(236, 178, 146, 0.2),
+    inset 0 -1px 0 0 rgba(196, 118, 78, 0.22);
+  --sidebar-shadow:
+    0 24px 48px -12px rgba(24, 18, 14, 0.38),
+    0 0 28px -10px rgba(181, 104, 64, 0.2);
+  --sidebar-text: #fffaf4;
+  --sidebar-secondary: #f1e8de;
+  --sidebar-muted: #dfd2c5;
+  --sidebar-hover: rgba(255, 255, 255, 0.065);
+  --sidebar-divider: rgba(255, 255, 255, 0.09);
+  --sidebar-accent-text: #d9956e;
+
+  /* Sidebar Glass Chip (+ Чат button) */
+  --sidebar-chip-bg: rgba(255, 255, 255, 0.09);
+  --sidebar-chip-bg-hover: rgba(255, 255, 255, 0.14);
+  --sidebar-chip-border: rgba(255, 255, 255, 0.16);
+  --sidebar-chip-border-hover: rgba(217, 149, 110, 0.5);
+  --sidebar-chip-text: #f5efe8;
+
+  /* Active Nav Pill inside Smoked Sidebar */
+  --nav-active-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.07) 100%);
+  --nav-active-border: rgba(218, 142, 98, 0.52);
+  --nav-active-shadow:
+    inset 0 1px 0 0 rgba(255, 236, 224, 0.34),
+    inset 0 -1px 0 0 rgba(196, 118, 78, 0.24),
+    inset 0 0 18px rgba(184, 104, 62, 0.18),
+    0 8px 18px -6px rgba(0, 0, 0, 0.42);
+  --nav-active-text: #ffffff;
+  --nav-active-dot: #d9956e;
+
+  /* Thick Smoked Quartz Composer Dock */
+  --dock-bg: linear-gradient(145deg, rgba(64, 54, 48, 0.78) 0%, rgba(30, 26, 24, 0.88) 55%, rgba(44, 36, 30, 0.84) 100%);
+  --dock-border: rgba(196, 118, 78, 0.36);
+  --dock-specular:
+    inset 0 1px 0 0 rgba(255, 236, 224, 0.4),
+    inset 1px 0 0 0 rgba(236, 178, 146, 0.2),
+    inset 0 -1px 0 0 rgba(196, 118, 78, 0.22);
+  --dock-shadow:
+    0 24px 48px -12px rgba(24, 18, 14, 0.38),
+    0 0 28px -10px rgba(181, 104, 64, 0.2);
+  --dock-text: #f5efe8;
+  --dock-muted: #c2b6aa;
+  /* Floating dark smoked pills positioned above the dock */
+  --dock-chip-bg: linear-gradient(145deg, rgba(58, 49, 44, 0.84) 0%, rgba(30, 26, 24, 0.92) 100%);
+  --dock-chip-hover: linear-gradient(145deg, rgba(72, 60, 52, 0.9) 0%, rgba(38, 32, 28, 0.96) 100%);
+  --dock-chip-border: rgba(196, 118, 78, 0.32);
+  --dock-chip-border-hover: rgba(217, 149, 110, 0.56);
+  --dock-chip-text: #f5efe8;
+  --dock-send-bg: linear-gradient(180deg, #d9956e 0%, #b56840 100%);
+  --dock-send-hover: linear-gradient(180deg, #e2a27d 0%, #c1734a 100%);
+  --dock-send-fg: #1c100a;
+  --dock-send-shadow:
+    inset 0 1px 0 0 rgba(255, 236, 224, 0.55),
+    0 6px 16px -4px rgba(138, 70, 36, 0.45);
+
+  /* Code & Syntax Highlight */
+  --code-bg: #f6f2ed;
+  --code-header-bg: #ece4db;
+  --code-border: #ddd3c8;
+  --code-text: #1f1b18;
+  --hljs-comment: #6e635a;
+  --hljs-keyword: #a13518;
+  --hljs-string: #166534;
+  --hljs-title: #6b3b7c;
+  --hljs-number: #9a541c;
+  --hljs-attr: #1e4d6b;
+  --hljs-built-in: #8b3e19;
+  --hljs-addition: #15803d;
+  --hljs-addition-bg: rgba(21, 128, 61, 0.1);
+  --hljs-deletion: #b91c1c;
+  --hljs-deletion-bg: rgba(185, 28, 28, 0.1);
+
+  --scrollbar-thumb: rgba(31, 27, 24, 0.18);
+  --scrollbar-thumb-hover: rgba(194, 120, 56, 0.45);
+  --selection-bg: rgba(194, 120, 56, 0.22);
+}
+
+/* ==========================================================================
+   Base Document & Native Browser Surfaces
+   ========================================================================== */
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
-    background-color: #0b0e14;
-    color: #f1f5f9;
+    background-color: rgb(var(--hub-bg));
+    color: rgb(var(--hub-text));
+    font-family:
+      "Segoe UI Variable Text",
+      "Inter",
+      "Segoe UI",
+      system-ui,
+      -apple-system,
+      sans-serif;
+  }
+
+  ::selection {
+    background-color: var(--selection-bg);
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: rgb(var(--hub-accent-text));
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
   }
 }
 
-/* Override highlight.js background so our custom code container bg shows cleanly */
+/* ==========================================================================
+   Liquid Glass Surface Primitives & Matte Stone Grain
+   ========================================================================== */
+
+.app-ambient-canvas {
+  position: relative;
+  isolation: isolate;
+  background: var(--bg-ambient-canvas);
+}
+
+.app-ambient-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 160px 160px;
+}
+
+.app-ambient-canvas > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* ==========================================================================
+   Smoked Quartz & Amber (Light) — Metallic Copper Rim & Optical Engine
+   ========================================================================== */
+
+/* 1. Фотореалистичная каменная текстура со студийным светом */
+[data-theme-variant="smoked"][data-theme-mode="light"] .app-ambient-canvas {
+  background-color: #dfd5c8;
+  background-image: url("./assets/smoked-quartz-bg.jpg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  position: relative;
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .app-ambient-canvas::before {
+  display: none;
+}
+
+/* 2. Прозрачное дымчатое жидкое стекло (SVLV SVG-рефракция через .lg-glass) */
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255, 244, 236, 0.2) 0%, rgba(255, 244, 236, 0.04) 18%, rgba(255, 244, 236, 0) 40%),
+    radial-gradient(85% 50% at 88% 100%, rgba(196, 118, 78, 0.2) 0%, rgba(196, 118, 78, 0) 62%),
+    linear-gradient(155deg, rgba(38, 28, 24, 0.42) 0%, rgba(22, 16, 14, 0.54) 55%, rgba(32, 23, 19, 0.46) 100%);
+  backdrop-filter: blur(16px) saturate(165%) brightness(0.68) contrast(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(165%) brightness(0.68) contrast(1.1);
+  border: none;
+  color: #fffaf4;
+  text-shadow: 0 1px 3px rgba(10, 6, 3, 0.6);
+  box-shadow:
+    16px 28px 54px -12px rgba(24, 15, 11, 0.44),
+    4px 10px 20px -6px rgba(24, 15, 11, 0.24),
+    inset 0 1.5px 1px rgba(255, 242, 234, 0.72),
+    inset 1px 0 1px rgba(236, 178, 146, 0.34),
+    inset 0 -1.5px 2px rgba(196, 118, 78, 0.48);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked.lg-glass {
+  background: transparent;
+  --lg-extra-filter: blur(2px) brightness(0.72) saturate(1.12);
+  --lg-tint: linear-gradient(
+    155deg,
+    rgba(38, 28, 24, 0.56) 0%,
+    rgba(22, 16, 14, 0.68) 55%,
+    rgba(32, 23, 19, 0.6) 100%
+  );
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 242, 234, 0.7),
+    inset -1px -1px 1px -0.5px rgba(196, 118, 78, 0.5),
+    inset 0 0 0 1px rgba(181, 104, 64, 0.34);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    135deg,
+    rgba(224, 156, 122, 0.78) 0%,
+    rgba(176, 102, 66, 0.48) 28%,
+    rgba(48, 34, 28, 0.24) 55%,
+    rgba(196, 118, 78, 0.8) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 246, 240, 0.13) 0%,
+    rgba(255, 246, 240, 0.025) 22%,
+    rgba(255, 246, 240, 0) 38%,
+    rgba(196, 118, 78, 0.04) 80%,
+    rgba(255, 236, 224, 0.11) 100%
+  );
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked > :not(i.lg):not(i.lg-tint) {
+  position: relative;
+  z-index: 1;
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked-footer {
+  background: linear-gradient(
+    160deg,
+    rgba(20, 14, 12, 0.44) 0%,
+    rgba(12, 8, 7, 0.56) 100%
+  );
+  border: 1px solid rgba(204, 124, 84, 0.52);
+  box-shadow:
+    0 10px 24px -8px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 236, 224, 0.48);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked ::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 240, 224, 0.25);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 149, 110, 0.48);
+}
+
+/* 3. Активный пункт меню — светящаяся терракотово-медная капсула */
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-smoked-active {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(184, 104, 62, 0.3) 0%, rgba(122, 62, 32, 0.38) 100%);
+  border: 1px solid rgba(218, 142, 98, 0.6);
+  box-shadow:
+    0 8px 20px -6px rgba(18, 10, 6, 0.52),
+    inset 0 1px 0 rgba(255, 238, 226, 0.55),
+    inset 0 0 18px rgba(184, 104, 62, 0.22);
+  color: #fffaf4;
+}
+
+/* 4. Тёплый приглушённый алебастровый хрусталь главного окна */
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-window {
+  position: relative;
+  background: linear-gradient(
+    155deg,
+    rgba(240, 235, 229, 0.6) 0%,
+    rgba(228, 221, 213, 0.46) 100%
+  );
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    18px 30px 64px -18px rgba(34, 24, 18, 0.24),
+    0 4px 14px -4px rgba(34, 24, 18, 0.1),
+    inset 0 2px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(124, 104, 88, 0.16);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-window.lg-glass {
+  background: transparent;
+  --lg-extra-filter: blur(4px) brightness(0.96);
+  --lg-tint: linear-gradient(
+    155deg,
+    rgba(240, 235, 229, 0.6) 0%,
+    rgba(228, 221, 213, 0.46) 100%
+  );
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.88),
+    inset -1px -1px 1px -0.5px rgba(255, 255, 255, 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.58);
+}
+
+/* 5. Внутренние воздушные матово-стеклянные карточки контента */
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-inner-card {
+  position: relative;
+  background: linear-gradient(
+    160deg,
+    rgba(248, 245, 240, 0.74) 0%,
+    rgba(240, 235, 228, 0.56) 100%
+  );
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 12px 28px -12px rgba(34, 24, 18, 0.15),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.9);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease,
+    border-color 200ms ease;
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-inner-card.lg-glass {
+  background: transparent;
+  --lg-extra-filter: blur(1.5px) brightness(0.98);
+  --lg-tint: linear-gradient(
+    160deg,
+    rgba(248, 245, 240, 0.74) 0%,
+    rgba(240, 235, 228, 0.56) 100%
+  );
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.9),
+    inset -1px -1px 1px -0.5px rgba(255, 255, 255, 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.54);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .tactile-card:hover:not(:disabled) {
+  transform: scale(1.025);
+  border-color: rgba(181, 104, 64, 0.48);
+  box-shadow:
+    0 22px 44px -14px rgba(34, 24, 18, 0.24),
+    0 8px 18px -6px rgba(181, 104, 64, 0.18),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .tactile-card.lg-glass:hover:not(:disabled) {
+  --lg-tint: linear-gradient(
+    160deg,
+    rgba(250, 247, 243, 0.84) 0%,
+    rgba(244, 239, 233, 0.66) 100%
+  );
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.96),
+    inset -1px -1px 1px -0.5px rgba(181, 104, 64, 0.34),
+    inset 0 0 0 1px rgba(181, 104, 64, 0.36);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .tactile-card:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+/* 5b. Стеклянные капсулы TopBar */
+[data-theme-variant="smoked"][data-theme-mode="light"] .topbar-glass-pill {
+  position: relative;
+  background: rgba(246, 242, 236, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 4px 12px -4px rgba(34, 24, 18, 0.12);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .topbar-glass-pill.lg-glass {
+  background: transparent;
+  --lg-extra-filter: blur(1.5px) brightness(0.98);
+  --lg-tint: linear-gradient(
+    160deg,
+    rgba(248, 245, 240, 0.7) 0%,
+    rgba(239, 234, 227, 0.54) 100%
+  );
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.9),
+    inset -1px -1px 1px -0.5px rgba(255, 255, 255, 0.46),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.52);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .topbar-glass-pill.lg-glass:hover:not(:disabled) {
+  --lg-tint: linear-gradient(
+    160deg,
+    rgba(252, 249, 246, 0.82) 0%,
+    rgba(244, 239, 233, 0.66) 100%
+  );
+}
+
+/* 6. Объёмная 3D терракотово-медная кнопка «Отправить» */
+[data-theme-variant="smoked"][data-theme-mode="light"] .btn-amber-glass {
+  background: linear-gradient(180deg, #d9956e 0%, #b56840 52%, #8a4624 100%);
+  border: 1px solid rgba(255, 236, 224, 0.62);
+  color: #1c100a;
+  font-weight: 600;
+  text-shadow: 0 1px 0 rgba(255, 236, 224, 0.25);
+  box-shadow:
+    0 8px 22px -6px rgba(138, 70, 36, 0.65),
+    inset 0 1.5px 1px rgba(255, 236, 224, 0.7),
+    inset 0 -2px 4px rgba(68, 28, 10, 0.38);
+  transition:
+    filter 150ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms ease,
+    opacity 150ms ease;
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .btn-amber-glass:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: scale(1.035);
+  box-shadow:
+    0 12px 26px -6px rgba(138, 70, 36, 0.74),
+    inset 0 1.5px 1px rgba(255, 240, 230, 0.82),
+    inset 0 -2px 4px rgba(68, 28, 10, 0.38);
+}
+
+[data-theme-variant="smoked"][data-theme-mode="light"] .btn-amber-glass:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* 7. Тактильный отклик кнопок и пилюль (строго без масштабирования крупных контейнеров) */
+.tactile-btn {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.tactile-btn:hover:not(:disabled) {
+  transform: scale(1.035);
+}
+
+.tactile-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tactile-child {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.group:hover .tactile-child {
+  transform: scale(1.025);
+}
+
+.group:active .tactile-child {
+  transform: scale(0.98);
+}
+
+/* 8. Унифицированные поверхности модалки, полей ввода, вкладок, кода и терминала */
+[data-theme-variant="smoked"][data-theme-mode="light"] .glass-modal {
+  background: linear-gradient(
+    160deg,
+    rgba(245, 240, 234, 0.84) 0%,
+    rgba(235, 228, 220, 0.76) 100%
+  );
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    0 32px 72px -18px rgba(24, 16, 11, 0.42),
+    0 10px 26px -8px rgba(24, 16, 11, 0.18),
+    inset 0 2px 1px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 2px rgba(140, 116, 98, 0.14);
+}
+
+.glass-input {
+  background: rgba(234, 227, 218, 0.65);
+  border: 1px solid rgba(184, 168, 152, 0.45);
+  color: rgb(var(--hub-text));
+  box-shadow: inset 0 1px 2px rgba(42, 30, 22, 0.06);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.glass-input:hover:not(:disabled) {
+  border-color: rgba(181, 104, 64, 0.48);
+  background: rgba(238, 232, 224, 0.82);
+}
+
+.glass-input:focus,
+.glass-input:focus-within {
+  outline: none;
+  border-color: #b56840;
+  background: rgba(248, 245, 240, 0.92);
+  box-shadow:
+    inset 0 1px 2px rgba(42, 30, 22, 0.04),
+    0 0 0 2px rgba(181, 104, 64, 0.18);
+}
+
+.glass-segmented {
+  background: rgba(234, 227, 218, 0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 2px rgba(42, 30, 22, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.glass-segmented-tab-active {
+  background: rgba(252, 249, 245, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  color: #1c1917;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 2px 8px -2px rgba(42, 30, 22, 0.14);
+}
+
+.glass-code-surface {
+  background: rgba(244, 239, 233, 0.78);
+  border: 1px solid rgba(184, 168, 152, 0.38);
+  color: #1c1917;
+  box-shadow: inset 0 1px 2px rgba(42, 30, 22, 0.05);
+}
+
+.glass-terminal {
+  background: linear-gradient(
+    160deg,
+    rgba(36, 26, 22, 0.94) 0%,
+    rgba(22, 16, 14, 0.97) 100%
+  );
+  border: 1px solid rgba(196, 118, 78, 0.34);
+  color: #f5efe8;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 224, 0.18),
+    0 12px 28px -10px rgba(20, 14, 10, 0.36);
+}
+
+.glass-workspace {
+  background: var(--workspace-bg);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid var(--workspace-border);
+  box-shadow: var(--workspace-shadow);
+}
+
+.glass-island {
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+.glass-island-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+.glass-sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--sidebar-border);
+  box-shadow: var(--sidebar-specular), var(--sidebar-shadow);
+  color: var(--sidebar-text);
+}
+
+.glass-dock {
+  background: var(--dock-bg);
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid var(--dock-border);
+  box-shadow: var(--dock-specular), var(--dock-shadow);
+  color: var(--dock-text);
+}
+
+.glass-card {
+  background: var(--card-glass-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--card-glass-shadow);
+}
+
+.glass-card-interactive {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.glass-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--card-hover-border);
+  box-shadow: var(--glass-specular), var(--card-glass-hover-shadow);
+}
+
+.glass-nav-pill {
+  background: var(--nav-active-bg);
+  border: 1px solid var(--nav-active-border);
+  box-shadow: var(--nav-active-shadow);
+  color: var(--nav-active-text);
+}
+
+/* Light-surface pill (used on light starter cards & receipt chips) */
+.glass-chip {
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  color: var(--chip-text);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.glass-chip:hover:not(:disabled) {
+  background: var(--chip-bg-hover);
+}
+
+/* High-contrast CTA pill on light glass cards */
+.card-action-pill {
+  background: var(--card-pill-bg);
+  border: 1px solid var(--card-pill-border);
+  color: var(--card-pill-text);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.group:hover .card-action-pill {
+  background: var(--card-pill-bg-hover);
+  border-color: rgba(181, 104, 64, 0.45);
+}
+
+/* Dark smoked glass button inside Sidebar (+ Чат) */
+.sidebar-chip {
+  background: var(--sidebar-chip-bg);
+  border: 1px solid var(--sidebar-chip-border);
+  color: var(--sidebar-chip-text);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.sidebar-chip:hover:not(:disabled) {
+  background: var(--sidebar-chip-bg-hover);
+  border-color: var(--sidebar-chip-border-hover);
+  color: var(--sidebar-accent-text);
+}
+
+/* Floating smoked-glass pill chips above Composer Dock */
+.dock-chip {
+  background: var(--dock-chip-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--dock-chip-border);
+  color: var(--dock-chip-text);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 236, 224, 0.3),
+    0 6px 14px -4px rgba(24, 18, 14, 0.28);
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+
+.dock-chip:hover:not(:disabled) {
+  background: var(--dock-chip-hover);
+  border-color: var(--dock-chip-border-hover);
+  transform: translateY(-1px);
+}
+
+.dock-send-btn {
+  background: var(--dock-send-bg);
+  color: var(--dock-send-fg);
+  box-shadow: var(--dock-send-shadow);
+  transition: filter 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.dock-send-btn:hover:not(:disabled) {
+  background: var(--dock-send-hover);
+}
+
+.glass-model-popover {
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 24px 56px -14px rgba(38, 28, 22, 0.26),
+    0 6px 16px -4px rgba(38, 28, 22, 0.1),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98);
+  animation: hubPopoverIn 130ms ease-out forwards;
+}
+
+.glass-model-popover.lg-glass {
+  background: transparent;
+  --lg-extra-filter: blur(1.5px) brightness(1.05);
+  --lg-tint: rgba(255, 254, 252, 0.8);
+  --lg-rim:
+    inset 1.5px 1.5px 1px -0.5px rgba(255, 255, 255, 0.96),
+    inset -1px -1px 1px -0.5px rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+}
+
+@keyframes hubPopoverIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-workspace,
+  .glass-window,
+  .glass-model-popover,
+  .glass-island,
+  .glass-island-strong,
+  .glass-card {
+    background: rgb(var(--hub-panel));
+  }
+  .glass-sidebar,
+  .glass-smoked,
+  .glass-dock,
+  .dock-chip {
+    background: #221f1d;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Token-Driven Highlight.js Syntax Theme
+   ========================================================================== */
+
 .hljs {
   background: transparent !important;
   padding: 0 !important;
+  color: var(--code-text);
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--hljs-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst {
+  color: var(--hljs-keyword);
+  font-weight: 500;
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: var(--hljs-string);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-function .hljs-title {
+  color: var(--hljs-title);
+  font-weight: 500;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr {
+  color: var(--hljs-number);
+}
+
+.hljs-attribute,
+.hljs-attr,
+.hljs-name,
+.hljs-type,
+.hljs-class .hljs-title {
+  color: var(--hljs-attr);
+}
+
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--hljs-built-in);
+}
+
+.hljs-addition {
+  color: var(--hljs-addition);
+  background-color: var(--hljs-addition-bg);
+}
+
+.hljs-deletion {
+  color: var(--hljs-deletion);
+  background-color: var(--hljs-deletion-bg);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Respect prefers-reduced-motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .tactile-btn:hover,
+  .tactile-btn:active,
+  .tactile-card:hover,
+  .tactile-card:active,
+  .group:hover .tactile-child,
+  .group:active .tactile-child,
+  .dock-chip:hover,
+  [data-theme-variant="smoked"][data-theme-mode="light"] .btn-amber-glass:hover:not(:disabled),
+  [data-theme-variant="smoked"][data-theme-mode="light"] .btn-amber-glass:active:not(:disabled) {
+    transform: none !important;
+  }
 }

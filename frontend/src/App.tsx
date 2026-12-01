@@ -24,8 +24,10 @@ import {
 } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { useHubStore } from "./store/useHubStore";
+import smokedQuartzBg from "./assets/smoked-quartz-bg.jpg";
 import type { ChatPromptRequest, CostPreference } from "./types/api";
 import type { WsEventEnvelope } from "./types/ws";
+import { initLiquidGlass } from "./utils/liquidGlass";
 
 export function App() {
   const queryClient = useQueryClient();
@@ -51,6 +53,8 @@ export function App() {
     lastSystemError,
     settingsOpen,
     settingsTab,
+    themeVariant,
+    themeMode,
     setSession,
     setWsStatus,
     setLastWsSeq,
@@ -78,12 +82,25 @@ export function App() {
     setSystemError,
     openSettings,
     closeSettings,
+    setThemeVariant,
+    setThemeMode,
+    clearDialogDraft,
+    clearDialogOrgMeta,
   } = useHubStore();
 
   const [memoryContextTarget, setMemoryContextTarget] = useState<string | null>(
     null,
   );
   const wsClientRef = useRef<HubWebSocketClient | null>(null);
+  const wallRef = useRef<HTMLDivElement | null>(null);
+  const isSmokedLight = themeVariant === "smoked" && themeMode === "light";
+
+  useEffect(() => {
+    if (authStatus !== "ready" || !isSmokedLight) return;
+    const wallEl = wallRef.current;
+    if (!wallEl) return;
+    return initLiquidGlass(wallEl, ".lg-glass");
+  }, [authStatus, isSmokedLight]);
 
   const handleSendPtyInput = useCallback(
     (runId: string, dagTaskId: string, data: string) =>
@@ -417,6 +434,8 @@ export function App() {
   const deleteConvMutation = useMutation({
     mutationFn: (id: string) => apiClient!.deleteConversation(id),
     onSuccess: (_data, deletedId) => {
+      clearDialogDraft(deletedId);
+      clearDialogOrgMeta(deletedId);
       if (activeConversationId === deletedId) {
         setActiveConversationId(null);
       }
@@ -473,13 +492,17 @@ export function App() {
       arg: SendChatPayload & {
         overrideProviderId?: string;
         overrideModelId?: string;
+        draftKeyToClear?: string;
       },
     ) => apiClient!.sendChatCompletion(buildChatPromptPayload(arg)),
     onMutate: () => {
       setSendError(null);
       setSystemError(null);
     },
-    onSuccess: (accepted) => {
+    onSuccess: (accepted, variables) => {
+      if (variables.draftKeyToClear) {
+        clearDialogDraft(variables.draftKeyToClear);
+      }
       beginStream(accepted.conversation_id, accepted.message_id, accepted.receipt);
       setActiveConversationId(accepted.conversation_id);
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
@@ -540,9 +563,9 @@ export function App() {
 
   if (authStatus === "bootstrapping") {
     return (
-      <div className="flex h-full items-center justify-center bg-hub-bg text-slate-300">
-        <div className="flex items-center gap-2.5 text-sm">
-          <Loader2 className="h-4 w-4 animate-spin text-hub-accent" />
+      <div className="app-ambient-canvas flex h-full items-center justify-center text-hub-textSecondary">
+        <div className="glass-island flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm">
+          <Loader2 className="h-4 w-4 animate-spin text-hub-accentText" />
           <span>Подключение к OmniAI Hub...</span>
         </div>
       </div>
@@ -625,8 +648,50 @@ export function App() {
     ? (streamingByConversation[activeConversationId] ?? null)
     : null;
 
+  const topBarHeader = (
+    <div className="relative z-30 shrink-0 rounded-t-[26px] border-b border-[#C6B6A6]/35 px-4 py-2.5">
+      <TopBar
+        activeProject={activeProject}
+        pendingApprovalsCount={pendingApprovalsCount}
+        onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
+        providers={providers}
+        selectionMode={selectionMode}
+        selectedProviderId={selectedProviderId}
+        selectedModelId={selectedModelId}
+        costPreference={costPreference}
+        wsStatus={wsStatus}
+        lastWsSeq={lastWsSeq}
+        onSelectAuto={setAutoRoute}
+        onSelectModel={setExplicitTarget}
+        onChangeCostPreference={(pref: CostPreference) =>
+          setCostPreference(pref)
+        }
+      />
+    </div>
+  );
+
   return (
-    <div className="flex h-full overflow-hidden bg-hub-bg text-slate-100">
+    <div className="relative h-screen w-screen overflow-hidden text-hub-text">
+      <div
+        id="wall"
+        ref={wallRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0"
+        style={
+          isSmokedLight
+            ? {
+                backgroundColor: "#d3c9bc",
+                backgroundImage: `url("${smokedQuartzBg}")`,
+                backgroundPosition: "0 0",
+                backgroundSize: "100% 100%",
+                backgroundRepeat: "no-repeat",
+                filter: "brightness(0.91) contrast(1.04)",
+              }
+            : undefined
+        }
+      />
+
+      <div className="relative z-[1] flex h-full w-full gap-5 overflow-hidden p-5">
       <Sidebar
         activeView={activeView}
         pendingApprovalsCount={pendingApprovalsCount}
@@ -647,32 +712,10 @@ export function App() {
         onOpenSettings={() => openSettings("providers")}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar
-          activeView={activeView}
-          activeProject={activeProject}
-          pendingApprovalsCount={pendingApprovalsCount}
-          orchestratorIndicator={orchestratorIndicator}
-          pipelineActiveCount={pipelineActiveCount}
-          onChangeView={setActiveView}
-          onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
-          providers={providers}
-          selectionMode={selectionMode}
-          selectedProviderId={selectedProviderId}
-          selectedModelId={selectedModelId}
-          costPreference={costPreference}
-          wsStatus={wsStatus}
-          lastWsSeq={lastWsSeq}
-          onSelectAuto={setAutoRoute}
-          onSelectModel={setExplicitTarget}
-          onChangeCostPreference={(pref: CostPreference) =>
-            setCostPreference(pref)
-          }
-          onOpenSettings={() => openSettings("providers")}
-        />
-
+      <div className="flex min-w-0 flex-1 flex-col gap-4">
         {activeView === "chat" ? (
           <ChatView
+            headerSlot={topBarHeader}
             conversationId={activeConversationId}
             messages={messages}
             activeStreams={activeStreams}
@@ -707,42 +750,51 @@ export function App() {
               handleOpenMemoryTab(tab, target)
             }
           />
-        ) : activeView === "memory" ? (
-          <MemorySkillsView
-            apiClient={apiClient}
-            activeTab={memoryTab}
-            onChangeTab={setMemoryTab}
-            obsidianProgress={obsidianProgress}
-            pendingApprovalsCount={pendingApprovalsCount}
-            initialContextTarget={memoryContextTarget}
-            onClearContextTarget={() => setMemoryContextTarget(null)}
-          />
-        ) : activeView === "orchestrator" ? (
-          <OrchestratorView
-            apiClient={apiClient}
-            projects={projects}
-            activeProject={activeProject}
-            providers={providers}
-            runs={orchestratorRuns}
-            onSendPtyInput={handleSendPtyInput}
-            onNavigateToProjects={() => handleOpenMemoryTab("projects")}
-          />
-        ) : activeView === "pipelines" ? (
-          <PipelinesView
-            apiClient={apiClient}
-            activeProject={activeProject}
-          />
         ) : (
-          <AnalyticsAuditView
-            apiClient={apiClient}
-            analytics={analyticsQuery.data}
-            isLoadingAnalytics={analyticsQuery.isFetching}
-            providers={providers}
-            onResetCircuit={(providerId) => resetCircuitMutation.mutate(providerId)}
-            onRefreshAnalytics={() =>
-              void queryClient.invalidateQueries({ queryKey: ["analytics"] })
-            }
-          />
+          <div className="glass-window lg-glass flex min-h-0 flex-1 flex-col rounded-[26px]">
+            {topBarHeader}
+            <main className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[26px] bg-transparent">
+              {activeView === "memory" ? (
+                <MemorySkillsView
+                  apiClient={apiClient}
+                  activeTab={memoryTab}
+                  onChangeTab={setMemoryTab}
+                  obsidianProgress={obsidianProgress}
+                  pendingApprovalsCount={pendingApprovalsCount}
+                  initialContextTarget={memoryContextTarget}
+                  onClearContextTarget={() => setMemoryContextTarget(null)}
+                />
+              ) : activeView === "orchestrator" ? (
+                <OrchestratorView
+                  apiClient={apiClient}
+                  projects={projects}
+                  activeProject={activeProject}
+                  providers={providers}
+                  runs={orchestratorRuns}
+                  onSendPtyInput={handleSendPtyInput}
+                  onNavigateToProjects={() => handleOpenMemoryTab("projects")}
+                />
+              ) : activeView === "pipelines" ? (
+                <PipelinesView
+                  apiClient={apiClient}
+                  activeProject={activeProject}
+                />
+              ) : (
+                <AnalyticsAuditView
+                  apiClient={apiClient}
+                  analytics={analyticsQuery.data}
+                  isLoadingAnalytics={analyticsQuery.isFetching}
+                  providers={providers}
+                  onResetCircuit={(providerId) =>
+                    resetCircuitMutation.mutate(providerId)
+                  }
+                  onRefreshAnalytics={() =>
+                    void queryClient.invalidateQueries({ queryKey: ["analytics"] })
+                  }
+                />
+              )}
+            </main>
+          </div>
         )}
       </div>
 
@@ -752,6 +804,10 @@ export function App() {
         providers={providers}
         proxies={proxies}
         handoffClients={handoffClients}
+        themeVariant={themeVariant}
+        themeMode={themeMode}
+        onChangeThemeVariant={setThemeVariant}
+        onChangeThemeMode={setThemeMode}
         onTabChange={(tab) => openSettings(tab)}
         onClose={closeSettings}
         onToggleProvider={async (providerId, enabled) => {
@@ -796,6 +852,7 @@ export function App() {
           await queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
         }}
       />
+      </div>
     </div>
   );
 }

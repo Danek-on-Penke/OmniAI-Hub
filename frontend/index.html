@@ -1,11 +1,26 @@
 <!doctype html>
-<html lang="ru" class="dark">
+<html lang="ru" data-theme-variant="smoked" data-theme-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OmniAI Hub</title>
+    <script>
+      (function () {
+        try {
+          var v = localStorage.getItem("omniai_theme_v2_variant");
+          var m = localStorage.getItem("omniai_theme_v2_mode");
+          var variant = v === "smoked" ? v : "smoked";
+          var mode = m === "light" ? m : "light";
+          var root = document.documentElement;
+          root.dataset.themeVariant = variant;
+          root.dataset.themeMode = mode;
+          root.classList.remove("dark");
+          root.style.colorScheme = mode;
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-hub-bg text-slate-100 antialiased selection:bg-blue-500/30">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
