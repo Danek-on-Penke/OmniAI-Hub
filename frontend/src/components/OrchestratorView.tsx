@@ -48,6 +48,7 @@ import type {
 import { GlassCheckbox } from "./GlassCheckbox";
 import { GlassSelect } from "./GlassSelect";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { ThinkingSphere } from "./ThinkingSphere";
 
 interface OrchestratorViewProps {
   apiClient: HubApiClient;
@@ -1606,6 +1607,33 @@ export function OrchestratorView({
                       </div>
                     </div>
                   </div>
+
+                  {(selectedTaskLive.status === "RUNNING" ||
+                    selectedTaskLive.status === "VERIFYING" ||
+                    selectedTaskLive.status === "SELF_HEALING") && (
+                    <div className="view-enter flex items-center gap-3 border-b border-[#B8A898]/25 bg-[rgba(248,243,238,0.45)] px-4 py-2">
+                      <ThinkingSphere
+                        state="thinking"
+                        interactive={false}
+                        particleCount={900}
+                        color="#7C3B1A"
+                        className="h-12 w-24 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-hub-text">
+                          {selectedTaskLive.status === "VERIFYING"
+                            ? "Проверка границ и тестов…"
+                            : selectedTaskLive.status === "SELF_HEALING"
+                              ? "Автоисправление замечаний…"
+                              : "Агент выполняет задачу…"}
+                        </div>
+                        <div className="truncate text-[11px] text-hub-textSecondary">
+                          Поток ConPTY и проверка boundary gate для{" "}
+                          {selectedTask.task_key}
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Inspector Body */}
                   {inspectorTab === "terminal" && (

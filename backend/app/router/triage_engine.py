@@ -307,7 +307,24 @@ def _estimate_complexity(
         score += 1
     if len(prompt) > 850:
         score += 1
-    if mentioned_files_count + mentioned_skills_count + mentioned_obsidian_count >= 2:
+    if len(prompt) > 2500:
+        score += 1
+    attached_total = mentioned_files_count + mentioned_skills_count + mentioned_obsidian_count
+    if attached_total >= 2:
+        score += 1
+    if attached_total >= 4:
+        score += 1
+    if "```" in prompt or any(
+        sig in low for sig in ("traceback (most recent", "stack trace", "exception:", "segmentation fault")
+    ):
+        score += 1
+    if (
+        ("шаг 1" in low and "шаг 2" in low)
+        or ("step 1" in low and "step 2" in low)
+        or "поэтапн" in low
+        or "step-by-step" in low
+        or (prompt.count("\n1.") >= 1 and prompt.count("\n2.") >= 1)
+    ):
         score += 1
     if any(
         kw in low
@@ -328,7 +345,25 @@ def _estimate_complexity(
         score += 1
     if category_id in {8, 11, 13, 23, 25} and score < 3:
         score = 3
-    if any(kw in low for kw in ("сложно", "production", "distributed", "масштабиру")):
+    if any(
+        kw in low
+        for kw in (
+            "сложно",
+            "production",
+            "distributed",
+            "масштабиру",
+            "concurrency",
+            "многопоточ",
+            "race condition",
+            "deadlock",
+            "kubernetes",
+            "микросервис",
+            "microservice",
+            "owasp",
+            "sharding",
+            "highload",
+        )
+    ):
         score += 1
     return max(1, min(score, 5))
 

@@ -13,19 +13,23 @@ import { HubWebSocketClient } from "./api/ws";
 import { AnalyticsAuditView } from "./components/AnalyticsAuditView";
 import { AuthGateModal } from "./components/AuthGateModal";
 import { ChatView, type SendChatPayload } from "./components/ChatView";
+import { HomeOverviewView } from "./components/HomeOverviewView";
 import { MemorySkillsView } from "./components/MemorySkillsView";
 import { OrchestratorView } from "./components/OrchestratorView";
 import { PipelinesView } from "./components/PipelinesView";
-import type { MemoryTab } from "./store/useHubStore";
 import { SettingsModal } from "./components/SettingsModal";
 import {
   Sidebar,
   type OrchestratorNavIndicator,
 } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { useHubStore } from "./store/useHubStore";
+import {
+  NEW_CHAT_DRAFT_KEY,
+  useHubStore,
+  type MemoryTab,
+} from "./store/useHubStore";
 import smokedQuartzBg from "./assets/smoked-quartz-bg.jpg";
-import type { ChatPromptRequest, CostPreference } from "./types/api";
+import type { ChatPromptRequest } from "./types/api";
 import type { WsEventEnvelope } from "./types/ws";
 import { initLiquidGlass } from "./utils/liquidGlass";
 
@@ -60,10 +64,10 @@ export function App() {
     setLastWsSeq,
     setActiveView,
     setMemoryTab,
+    setDialogDraft,
     setObsidianProgress,
     setPendingApprovalsCount,
     setActiveConversationId,
-    setAutoRoute,
     setExplicitTarget,
     setCostPreference,
     beginStream,
@@ -86,11 +90,40 @@ export function App() {
     setThemeMode,
     clearDialogDraft,
     clearDialogOrgMeta,
+    workspaceModeByDialogId,
+    workbenchCollapsedByDialogId,
+    setWorkbenchCollapsed,
+    transferWorkspaceState,
+    clearWorkspaceMode,
   } = useHubStore();
 
   const [memoryContextTarget, setMemoryContextTarget] = useState<string | null>(
     null,
   );
+  const [nowClock, setNowClock] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowClock(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const homeGreetingLabel = useMemo(() => {
+    const hour = nowClock.getHours();
+    const greeting =
+      hour < 5
+        ? "Доброй ночи"
+        : hour < 12
+          ? "Доброе утро"
+          : hour < 18
+            ? "Добрый день"
+            : "Добрый вечер";
+    const formattedDate = new Intl.DateTimeFormat("ru-RU", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }).format(nowClock);
+    return `${greeting} · ${formattedDate.charAt(0).toUpperCase()}${formattedDate.slice(1)}`;
+  }, [nowClock]);
   const wsClientRef = useRef<HubWebSocketClient | null>(null);
   const wallRef = useRef<HTMLDivElement | null>(null);
   const isSmokedLight = themeVariant === "smoked" && themeMode === "light";
@@ -163,6 +196,10 @@ export function App() {
               queryClient.invalidateQueries({ queryKey: ["conversations"] }),
               queryClient.invalidateQueries({ queryKey: ["providers"] }),
               queryClient.invalidateQueries({ queryKey: ["analytics"] }),
+              queryClient.invalidateQueries({ queryKey: ["tokens-summary"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["quotas-analytics"],
+              }),
               queryClient.invalidateQueries({ queryKey: ["audit"] }),
               queryClient.refetchQueries({
                 queryKey: ["conversation", conversation_id],
@@ -175,6 +212,12 @@ export function App() {
           case "quota.updated":
             void queryClient.invalidateQueries({ queryKey: ["providers"] });
             void queryClient.invalidateQueries({ queryKey: ["analytics"] });
+            void queryClient.invalidateQueries({
+              queryKey: ["quotas-analytics"],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["tokens-summary"],
+            });
             break;
           case "circuit.changed":
             void queryClient.invalidateQueries({ queryKey: ["providers"] });
@@ -336,6 +379,18 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const tokensSummaryQuery = useQuery({
+    queryKey: ["tokens-summary"],
+    queryFn: () => apiClient!.getTokensSummary(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const quotasQuery = useQuery({
+    queryKey: ["quotas-analytics"],
+    queryFn: () => apiClient!.getQuotasAnalytics(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
   const conversationDetailQuery = useQuery({
     queryKey: ["conversation", activeConversationId],
     queryFn: () => apiClient!.getConversation(activeConversationId!),
@@ -436,10 +491,13 @@ export function App() {
     onSuccess: (_data, deletedId) => {
       clearDialogDraft(deletedId);
       clearDialogOrgMeta(deletedId);
+      clearWorkspaceMode(deletedId);
       if (activeConversationId === deletedId) {
         setActiveConversationId(null);
       }
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      void queryClient.invalidateQueries({ queryKey: ["tokens-summary"] });
+      void queryClient.invalidateQueries({ queryKey: ["analytics"] });
     },
   });
 
@@ -502,6 +560,12 @@ export function App() {
     onSuccess: (accepted, variables) => {
       if (variables.draftKeyToClear) {
         clearDialogDraft(variables.draftKeyToClear);
+        if (
+          variables.draftKeyToClear === NEW_CHAT_DRAFT_KEY &&
+          accepted.conversation_id !== NEW_CHAT_DRAFT_KEY
+        ) {
+          transferWorkspaceState(NEW_CHAT_DRAFT_KEY, accepted.conversation_id);
+        }
       }
       beginStream(accepted.conversation_id, accepted.message_id, accepted.receipt);
       setActiveConversationId(accepted.conversation_id);
@@ -558,6 +622,17 @@ export function App() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["providers"] });
       setSendError(null);
+    },
+  });
+
+  const activateProjectMutation = useMutation({
+    mutationFn: (projectId: string) => apiClient!.activateProject(projectId),
+    onSuccess: () => {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({ queryKey: ["workbench-files"] }),
+        queryClient.invalidateQueries({ queryKey: ["workbench-file-content"] }),
+      ]);
     },
   });
 
@@ -644,28 +719,64 @@ export function App() {
     setMemoryContextTarget(target ?? null);
     setActiveView("memory");
   };
+
+  const handleSendObsidianToChat = (relPath: string, title: string) => {
+    const targetDialogKey = activeConversationId ?? NEW_CHAT_DRAFT_KEY;
+    const existingChips =
+      useHubStore.getState().draftsByDialogId[targetDialogKey]?.chips ?? [];
+    if (
+      !existingChips.some((c) => c.kind === "obsidian" && c.id === relPath)
+    ) {
+      setDialogDraft(targetDialogKey, {
+        chips: [
+          ...existingChips,
+          {
+            kind: "obsidian",
+            id: relPath,
+            label: title || relPath,
+            sublabel: relPath,
+          },
+        ],
+      });
+    }
+    setSendError(null);
+    setActiveView("chat");
+  };
   const streamingMessageId = activeConversationId
     ? (streamingByConversation[activeConversationId] ?? null)
     : null;
 
+  const currentDialogKey = activeConversationId ?? NEW_CHAT_DRAFT_KEY;
+  const currentWorkspaceMode =
+    workspaceModeByDialogId[currentDialogKey] ?? "chat";
+  const currentWorkbenchCollapsed = Boolean(
+    workbenchCollapsedByDialogId[currentDialogKey],
+  );
+  const viewLabelMap: Record<typeof activeView, string> = {
+    home: "Обзор",
+    chat: "Чат",
+    memory: "Память и скиллы",
+    orchestrator: "Оркестратор",
+    pipelines: "Пайплайны",
+    analytics: "Аналитика и аудит",
+  };
+
   const topBarHeader = (
-    <div className="relative z-30 shrink-0 rounded-t-[26px] border-b border-[#C6B6A6]/35 px-4 py-2.5">
+    <div className="relative z-30 shrink-0 rounded-t-[26px] border-b border-[#604430]/20 px-4 py-2">
       <TopBar
-        activeProject={activeProject}
         pendingApprovalsCount={pendingApprovalsCount}
+        isChatView={activeView === "chat"}
+        isHomeView={activeView === "home"}
+        workspaceMode={currentWorkspaceMode}
+        workbenchCollapsed={currentWorkbenchCollapsed}
+        activeViewLabel={viewLabelMap[activeView]}
+        homeGreetingLabel={homeGreetingLabel}
+        onRestoreWorkbench={() =>
+          setWorkbenchCollapsed(currentDialogKey, false)
+        }
         onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
-        providers={providers}
-        selectionMode={selectionMode}
-        selectedProviderId={selectedProviderId}
-        selectedModelId={selectedModelId}
-        costPreference={costPreference}
         wsStatus={wsStatus}
         lastWsSeq={lastWsSeq}
-        onSelectAuto={setAutoRoute}
-        onSelectModel={setExplicitTarget}
-        onChangeCostPreference={(pref: CostPreference) =>
-          setCostPreference(pref)
-        }
       />
     </div>
   );
@@ -702,6 +813,7 @@ export function App() {
         activeConversationId={activeConversationId}
         providers={providers}
         analytics={analyticsQuery.data}
+        quotasAnalytics={quotasQuery.data}
         onSelectConversation={(id) => {
           setActiveConversationId(id);
           setSendError(null);
@@ -714,47 +826,95 @@ export function App() {
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         {activeView === "chat" ? (
-          <ChatView
-            headerSlot={topBarHeader}
-            conversationId={activeConversationId}
-            messages={messages}
-            activeStreams={activeStreams}
-            streamingMessageId={streamingMessageId}
-            isSending={sendChatMutation.isPending}
-            sendError={sendError}
-            lastSystemError={lastSystemError}
-            activeProject={activeProject}
-            skills={skills}
-            obsidianNotes={obsidianNotes}
-            onFetchObsidianSuggestions={(q) =>
-              apiClient!.listObsidianNotes(q, 15)
-            }
-            onFetchProjectFileSuggestions={(projectId, q) =>
-              apiClient!.listProjectFiles(projectId, q, 20)
-            }
-            onDismissErrors={() => {
-              setSendError(null);
-              setSystemError(null);
-            }}
-            onSendMessage={(payload) => sendChatMutation.mutate(payload)}
-            onSelectMockAndSend={handleSelectMockAndSend}
-            onStopGeneration={(messageId) => stopMutation.mutate(messageId)}
-            onEscalate={(receiptId, targetModelId) =>
-              escalateMutation.mutate({ receiptId, targetModelId })
-            }
-            onPreviewTriage={(payload) =>
-              apiClient.previewTriage(buildChatPromptPayload(payload))
-            }
-            onOpenSettings={() => openSettings("providers")}
-            onNavigateToMemory={(tab, target) =>
-              handleOpenMemoryTab(tab, target)
-            }
-          />
+          <div
+            key="view-chat"
+            className="view-enter flex min-h-0 flex-1 flex-col"
+          >
+            <ChatView
+              headerSlot={topBarHeader}
+              apiClient={apiClient}
+              providers={providers}
+              orchestratorRuns={orchestratorRuns}
+              conversationId={activeConversationId}
+              messages={messages}
+              activeStreams={activeStreams}
+              streamingMessageId={streamingMessageId}
+              isSending={sendChatMutation.isPending}
+              sendError={sendError}
+              lastSystemError={lastSystemError}
+              activeProject={activeProject}
+              projects={projects}
+              onSelectProject={(projectId) =>
+                activateProjectMutation.mutate(projectId)
+              }
+              isActivatingProject={activateProjectMutation.isPending}
+              skills={skills}
+              obsidianNotes={obsidianNotes}
+              onFetchObsidianSuggestions={(q) =>
+                apiClient!.listObsidianNotes(q, 15)
+              }
+              onFetchProjectFileSuggestions={(projectId, q) =>
+                apiClient!.listProjectFiles(projectId, q, 20)
+              }
+              onDismissErrors={() => {
+                setSendError(null);
+                setSystemError(null);
+              }}
+              onSendMessage={(payload) => sendChatMutation.mutate(payload)}
+              onSelectMockAndSend={handleSelectMockAndSend}
+              onStopGeneration={(messageId) => stopMutation.mutate(messageId)}
+              onEscalate={(receiptId, targetModelId) =>
+                escalateMutation.mutate({ receiptId, targetModelId })
+              }
+              onPreviewTriage={(payload) =>
+                apiClient.previewTriage(buildChatPromptPayload(payload))
+              }
+              onOpenSettings={() => openSettings("providers")}
+              onNavigateToMemory={(tab, target) =>
+                handleOpenMemoryTab(tab, target)
+              }
+              onNavigateToOrchestrator={() => setActiveView("orchestrator")}
+            />
+          </div>
         ) : (
           <div className="glass-window lg-glass flex min-h-0 flex-1 flex-col rounded-[26px]">
             {topBarHeader}
-            <main className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[26px] bg-transparent">
-              {activeView === "memory" ? (
+            <main
+              key={activeView}
+              className="view-enter flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[26px] bg-transparent"
+            >
+              {activeView === "home" ? (
+                <HomeOverviewView
+                  apiClient={apiClient}
+                  analytics={analyticsQuery.data}
+                  tokensSummary={tokensSummaryQuery.data}
+                  quotasAnalytics={quotasQuery.data}
+                  providers={providers}
+                  conversations={conversations}
+                  orchestratorRuns={orchestratorRuns}
+                  pendingApprovalsCount={pendingApprovalsCount}
+                  onNavigateChat={(convId) => {
+                    if (convId) {
+                      setActiveConversationId(convId);
+                    }
+                    setSendError(null);
+                    setActiveView("chat");
+                  }}
+                  onStartNewDialog={() => {
+                    createConvMutation.mutate();
+                    setSendError(null);
+                    setActiveView("chat");
+                  }}
+                  onOpenMemoryTab={(tab) => handleOpenMemoryTab(tab)}
+                  onOpenObsidianNote={(relPath) =>
+                    handleOpenMemoryTab("obsidian", relPath)
+                  }
+                  onSendObsidianToChat={handleSendObsidianToChat}
+                  onOpenOrchestrator={() => setActiveView("orchestrator")}
+                  onOpenAnalytics={() => setActiveView("analytics")}
+                  onOpenSettings={(tab) => openSettings(tab ?? "providers")}
+                />
+              ) : activeView === "memory" ? (
                 <MemorySkillsView
                   apiClient={apiClient}
                   activeTab={memoryTab}
@@ -763,6 +923,7 @@ export function App() {
                   pendingApprovalsCount={pendingApprovalsCount}
                   initialContextTarget={memoryContextTarget}
                   onClearContextTarget={() => setMemoryContextTarget(null)}
+                  onSendObsidianToChat={handleSendObsidianToChat}
                 />
               ) : activeView === "orchestrator" ? (
                 <OrchestratorView
@@ -783,14 +944,24 @@ export function App() {
                 <AnalyticsAuditView
                   apiClient={apiClient}
                   analytics={analyticsQuery.data}
+                  tokensSummary={tokensSummaryQuery.data}
+                  quotasAnalytics={quotasQuery.data}
                   isLoadingAnalytics={analyticsQuery.isFetching}
                   providers={providers}
                   onResetCircuit={(providerId) =>
                     resetCircuitMutation.mutate(providerId)
                   }
-                  onRefreshAnalytics={() =>
-                    void queryClient.invalidateQueries({ queryKey: ["analytics"] })
-                  }
+                  onRefreshAnalytics={() => {
+                    void queryClient.invalidateQueries({
+                      queryKey: ["analytics"],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["tokens-summary"],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["quotas-analytics"],
+                    });
+                  }}
                 />
               )}
             </main>
@@ -802,6 +973,7 @@ export function App() {
         open={settingsOpen}
         activeTab={settingsTab}
         providers={providers}
+        quotasAnalytics={quotasQuery.data}
         proxies={proxies}
         handoffClients={handoffClients}
         themeVariant={themeVariant}
@@ -829,6 +1001,16 @@ export function App() {
         }}
         onResetCircuit={async (providerId) => {
           await apiClient.resetProviderCircuit(providerId);
+          await queryClient.invalidateQueries({ queryKey: ["providers"] });
+          await queryClient.invalidateQueries({
+            queryKey: ["quotas-analytics"],
+          });
+        }}
+        onUpdateProviderLimits={async (providerId, limits) => {
+          await apiClient.updateProviderLimits(providerId, limits);
+          await queryClient.invalidateQueries({
+            queryKey: ["quotas-analytics"],
+          });
           await queryClient.invalidateQueries({ queryKey: ["providers"] });
         }}
         onCheckAllGeo={async (profileId) => {

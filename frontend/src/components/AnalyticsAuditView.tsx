@@ -11,31 +11,95 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Cpu,
+  FolderOpen,
+  Gauge,
   Layers,
   Loader2,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { HubApiClient } from "../api/client";
+import { AnimatedNumber } from "../hooks/useCountUp";
 import type {
   AuditChainVerifyResult,
   AuditLogEntry,
   AuditSeverity,
   LlmOpsAnalytics,
+  ProviderSlidingQuotaStatus,
   ProviderStatus,
+  QuotasAnalyticsResponse,
+  QuotaWindowUsage,
+  TokensSummaryResponse,
 } from "../types/api";
 
 interface AnalyticsAuditViewProps {
   apiClient: HubApiClient;
   analytics: LlmOpsAnalytics | undefined;
+  tokensSummary?: TokensSummaryResponse;
+  quotasAnalytics?: QuotasAnalyticsResponse;
   isLoadingAnalytics: boolean;
   providers: ProviderStatus[];
   onResetCircuit: (providerId: string) => void;
   onRefreshAnalytics: () => void;
+}
+
+type TokenCalcTab = "chats" | "projects" | "models";
+
+function formatCompactCount(val: number): string {
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
+  if (val >= 10_000) return `${(val / 1_000).toFixed(1)}k`;
+  return val.toLocaleString("ru-RU");
+}
+
+function formatResetCountdown(sec?: number | null): string {
+  if (sec === null || sec === undefined) return "Окно свободно";
+  if (sec <= 0) return "Сброс сейчас";
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (d > 0) return `сброс ${d}д ${h}ч`;
+  if (h > 0) return `сброс ${h}ч ${m}м`;
+  if (m > 0) return `сброс ${m}м`;
+  return `сброс ${s}с`;
+}
+
+function formatTierPillLabel(tier: string, modelId?: string): {
+  label: string;
+  className: string;
+} {
+  if (tier === "local_free" || (modelId && modelId.includes(":free"))) {
+    return {
+      label: "Free",
+      className:
+        "border-emerald-700/25 bg-emerald-50/85 text-emerald-800",
+    };
+  }
+  if (tier === "cheap_api") {
+    return {
+      label: "Eco",
+      className:
+        "border-[#9E522A]/30 bg-[rgba(158,82,42,0.12)] text-[#7C3B1A]",
+    };
+  }
+  if (tier === "subscription") {
+    return {
+      label: "Balanced",
+      className: "border-amber-700/25 bg-amber-50/85 text-amber-900",
+    };
+  }
+  return {
+    label: "Flagship",
+    className:
+      "border-[#604430]/35 bg-[#EFE3D8]/90 text-[#47352A]",
+  };
 }
 
 const SEVERITY_FILTERS: { id: "ALL" | AuditSeverity; label: string }[] = [
@@ -71,10 +135,10 @@ function KpiCard({
   tone = "default",
 }: {
   title: string;
-  value: string;
+  value: ReactNode;
   subvalue: string;
   subTitle?: string;
-  icon: React.ReactNode;
+  icon: ReactNode;
   tone?: "default" | "emerald" | "amber" | "rose";
 }) {
   const toneClass =
@@ -116,7 +180,7 @@ function ProgressBar({
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DDD4CA]">
       <div
-        className={`h-full rounded-full transition-all ${colorClass}`}
+        className={`h-full rounded-full transition-[width] duration-[1050ms] [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] ${colorClass}`}
         style={{ width: `${safePct}%` }}
       />
     </div>
@@ -188,6 +252,8 @@ function AuditRowItem({ entry }: { entry: AuditLogEntry }) {
 export function AnalyticsAuditView({
   apiClient,
   analytics,
+  tokensSummary,
+  quotasAnalytics,
   isLoadingAnalytics,
   providers,
   onResetCircuit,
@@ -196,6 +262,7 @@ export function AnalyticsAuditView({
   const [severityFilter, setSeverityFilter] = useState<"ALL" | AuditSeverity>(
     "ALL",
   );
+  const [tokenTab, setTokenTab] = useState<TokenCalcTab>("chats");
   const [showAllProviders, setShowAllProviders] = useState(false);
   const [verifyResult, setVerifyResult] =
     useState<AuditChainVerifyResult | null>(null);
@@ -239,6 +306,14 @@ export function AnalyticsAuditView({
     const items = analytics?.by_day ?? [];
     return items.reduce((max, item) => Math.max(max, item.requests), 1);
   }, [analytics?.by_day]);
+
+  const slidingQuotaByProvider = useMemo(() => {
+    const map = new Map<string, ProviderSlidingQuotaStatus>();
+    for (const item of quotasAnalytics?.providers ?? []) {
+      map.set(item.provider_id, item);
+    }
+    return map;
+  }, [quotasAnalytics?.providers]);
 
   const displayedProviders = useMemo(() => {
     const base = showAllProviders
@@ -302,42 +377,65 @@ export function AnalyticsAuditView({
         </div>
 
         {/* KPI Grid */}
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="motion-stagger grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <KpiCard
             title="Расходы (USD / RUB)"
-            value={`$${(analytics?.total_cost_usd ?? 0).toFixed(4)}`}
+            value={
+              <AnimatedNumber
+                value={analytics?.total_cost_usd ?? 0}
+                decimals={4}
+                prefix="$"
+              />
+            }
             subvalue={`${(analytics?.total_cost_rub ?? 0).toFixed(2)} ₽ · ${analytics?.total_requests ?? 0} запр. · ${totalTokens} tok`}
             icon={<Coins className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
             title="Расчётная экономия"
-            value={`$${(analytics?.estimated_savings_usd ?? 0).toFixed(4)}`}
+            value={
+              <AnimatedNumber
+                value={analytics?.estimated_savings_usd ?? 0}
+                decimals={4}
+                prefix="$"
+              />
+            }
             subvalue={`~${(analytics?.estimated_savings_rub ?? 0).toFixed(2)} ₽ к flagship`}
             icon={<Zap className="h-4 w-4 text-hub-ok" />}
             tone={(analytics?.estimated_savings_usd ?? 0) > 0 ? "emerald" : "default"}
           />
           <KpiCard
             title="Средняя задержка"
-            value={`${Math.round(analytics?.avg_latency_ms ?? 0)} мс`}
+            value={
+              <AnimatedNumber
+                value={Math.round(analytics?.avg_latency_ms ?? 0)}
+                suffix=" мс"
+              />
+            }
             subvalue={`in ${analytics?.total_prompt_tokens ?? 0} / out ${analytics?.total_completion_tokens ?? 0} tok`}
             icon={<Clock className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
             title="Эскалации"
-            value={`${(analytics?.escalation_rate_pct ?? 0).toFixed(1)}%`}
+            value={
+              <AnimatedNumber
+                value={analytics?.escalation_rate_pct ?? 0}
+                decimals={1}
+                suffix="%"
+              />
+            }
             subvalue="Запросы с повышением модели"
             icon={<ArrowUpRight className="h-4 w-4 text-[#8C4A28]" />}
           />
           <KpiCard
             title="Резервные маршруты"
-            value={`${analytics?.fallback_count ?? 0}`}
+            value={<AnimatedNumber value={analytics?.fallback_count ?? 0} />}
             subvalue={`${(analytics?.fallback_rate_pct ?? 0).toFixed(1)}% от прогонов`}
             icon={<AlertTriangle className="h-4 w-4 text-hub-warn" />}
             tone={(analytics?.fallback_count ?? 0) > 0 ? "amber" : "default"}
           />
           <KpiCard
             title="Защита шлюза"
-            value={`${analytics?.circuit_trip_count ?? 0}`}
+            value={<AnimatedNumber value={analytics?.circuit_trip_count ?? 0} />}
             subvalue="Срабатываний паузы / гео-блока"
             subTitle="CIRCUIT_OPENED / GEO_DRIFT"
             icon={<ShieldAlert className="h-4 w-4 text-hub-err" />}
@@ -345,8 +443,311 @@ export function AnalyticsAuditView({
           />
         </div>
 
+        {/* Indestructible Token Calculator */}
+        <section className="glass-inner-card rounded-[20px] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
+                <Gauge className="h-4 w-4 text-[#8C4A28]" />
+                <span>Калькулятор токенов (нестираемый реестр)</span>
+              </h2>
+              <p className="mt-0.5 text-[11px] text-hub-textSecondary">
+                Полный учёт входящих, исходящих и reasoning-токенов по всем чатам
+                (включая удалённые), проектам и моделям.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="glass-code-surface flex items-center gap-3 rounded-xl px-3.5 py-2">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-hub-textMuted">
+                    Всего за всё время
+                  </div>
+                  <div className="tabular-nums font-mono text-base font-bold text-hub-text">
+                    <AnimatedNumber
+                      value={tokensSummary?.lifetime_total_tokens ?? totalTokens}
+                      suffix=" tok"
+                    />
+                  </div>
+                </div>
+                <div className="h-7 w-px bg-[#B8A898]/40" />
+                <div className="tabular-nums font-mono text-[11px] text-hub-textSecondary">
+                  <div>
+                    in{" "}
+                    {formatCompactCount(
+                      tokensSummary?.lifetime_prompt_tokens ??
+                        analytics?.total_prompt_tokens ??
+                        0,
+                    )}{" "}
+                    / out{" "}
+                    {formatCompactCount(
+                      tokensSummary?.lifetime_completion_tokens ??
+                        analytics?.total_completion_tokens ??
+                        0,
+                    )}
+                  </div>
+                  <div className="text-[10px] text-hub-textMuted">
+                    $
+                    {(
+                      tokensSummary?.lifetime_cost_usd ??
+                      analytics?.total_cost_usd ??
+                      0
+                    ).toFixed(4)}{" "}
+                    ·{" "}
+                    {(
+                      tokensSummary?.lifetime_cost_rub ??
+                      analytics?.total_cost_rub ??
+                      0
+                    ).toFixed(2)}{" "}
+                    ₽
+                  </div>
+                </div>
+                {(tokensSummary?.deleted_conversations_count ?? 0) > 0 && (
+                  <>
+                    <div className="h-7 w-px bg-[#B8A898]/40" />
+                    <div
+                      title="Токены из удалённых диалогов сохранены в usage_ledger"
+                      className="tabular-nums rounded-lg border border-amber-700/25 bg-amber-50/80 px-2.5 py-1 text-[10px] font-medium text-amber-900"
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <Trash2 className="h-3 w-3" />
+                        <span>
+                          Удалено: {tokensSummary?.deleted_conversations_count} ·{" "}
+                          {formatCompactCount(
+                            tokensSummary?.deleted_conversations_tokens ?? 0,
+                          )}{" "}
+                          tok
+                        </span>
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="glass-segmented flex items-center gap-1 rounded-xl p-1">
+              {(
+                [
+                  {
+                    id: "chats",
+                    label: `По чатам (${tokensSummary?.by_conversation.length ?? 0})`,
+                    icon: MessageSquare,
+                  },
+                  {
+                    id: "projects",
+                    label: `По проектам (${tokensSummary?.by_project.length ?? 0})`,
+                    icon: FolderOpen,
+                  },
+                  {
+                    id: "models",
+                    label: `По моделям (${tokensSummary?.by_model.length ?? 0})`,
+                    icon: Cpu,
+                  },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setTokenTab(tab.id)}
+                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium ${
+                      tokenTab === tab.id
+                        ? "glass-segmented-tab-active"
+                        : "text-hub-textSecondary hover:text-hub-text"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {tokenTab === "chats" && (
+            <div className="overflow-x-auto">
+              {!tokensSummary || tokensSummary.by_conversation.length === 0 ? (
+                <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
+                  История расхода по диалогам появится после первых сообщений.
+                </div>
+              ) : (
+                <table className="min-w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#B8A898]/35 text-[11px] text-hub-textMuted">
+                      <th className="pb-2 pr-3 font-medium">Диалог</th>
+                      <th className="pb-2 pr-3 font-medium">Проект</th>
+                      <th className="pb-2 pr-3 font-medium">Запросы</th>
+                      <th className="pb-2 pr-3 font-medium">In / Out</th>
+                      <th className="pb-2 pr-3 font-medium">Всего ток.</th>
+                      <th className="pb-2 text-right font-medium">USD / RUB</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#B8A898]/20">
+                    {tokensSummary.by_conversation.map((item) => (
+                      <tr
+                        key={item.conversation_id ?? item.title}
+                        className="text-hub-text"
+                      >
+                        <td className="max-w-[260px] py-2 pr-3">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium">
+                              {item.title}
+                            </span>
+                            {item.is_deleted && (
+                              <span
+                                title="Диалог удалён пользователем, но расход токенов сохранён навсегда"
+                                className="shrink-0 rounded-full border border-rose-700/30 bg-rose-100/85 px-2 py-0.5 text-[10px] font-semibold text-rose-900"
+                              >
+                                удалён
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2 pr-3 text-[11px] text-hub-textSecondary">
+                          {item.project_name ?? "Без проекта"}
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px]">
+                          {item.requests}
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px] text-hub-textSecondary">
+                          {formatCompactCount(item.prompt_tokens)} /{" "}
+                          {formatCompactCount(item.completion_tokens)}
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px] font-semibold text-[#7C3B1A]">
+                          {item.total_tokens.toLocaleString("ru-RU")}
+                        </td>
+                        <td className="tabular-nums py-2 text-right font-mono text-[11px] font-medium text-hub-ok">
+                          ${item.cost_usd.toFixed(4)} ·{" "}
+                          {item.cost_rub.toFixed(2)}₽
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {tokenTab === "projects" && (
+            <div className="overflow-x-auto">
+              {!tokensSummary || tokensSummary.by_project.length === 0 ? (
+                <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
+                  Статистика по проектам пока отсутствует.
+                </div>
+              ) : (
+                <table className="min-w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#B8A898]/35 text-[11px] text-hub-textMuted">
+                      <th className="pb-2 pr-3 font-medium">Проект</th>
+                      <th className="pb-2 pr-3 font-medium">Запросы</th>
+                      <th className="pb-2 pr-3 font-medium">In / Out</th>
+                      <th className="pb-2 pr-3 font-medium">Всего ток.</th>
+                      <th className="pb-2 text-right font-medium">USD / RUB</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#B8A898]/20">
+                    {tokensSummary.by_project.map((item) => (
+                      <tr
+                        key={item.project_id ?? item.project_name}
+                        className="text-hub-text"
+                      >
+                        <td className="py-2 pr-3">
+                          <div className="flex items-center gap-2 font-medium">
+                            <span>{item.project_name}</span>
+                            {item.is_deleted && (
+                              <span className="rounded-full border border-rose-700/30 bg-rose-100/85 px-2 py-0.5 text-[10px] font-semibold text-rose-900">
+                                удалён
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px]">
+                          {item.requests}
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px] text-hub-textSecondary">
+                          {formatCompactCount(item.prompt_tokens)} /{" "}
+                          {formatCompactCount(item.completion_tokens)}
+                        </td>
+                        <td className="tabular-nums py-2 pr-3 font-mono text-[11px] font-semibold text-[#7C3B1A]">
+                          {item.total_tokens.toLocaleString("ru-RU")}
+                        </td>
+                        <td className="tabular-nums py-2 text-right font-mono text-[11px] font-medium text-hub-ok">
+                          ${item.cost_usd.toFixed(4)} ·{" "}
+                          {item.cost_rub.toFixed(2)}₽
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {tokenTab === "models" && (
+            <div className="overflow-x-auto">
+              {!tokensSummary || tokensSummary.by_model.length === 0 ? (
+                <div className="glass-code-surface rounded-xl px-4 py-6 text-center text-xs text-hub-textMuted">
+                  Статистика по моделям пока отсутствует.
+                </div>
+              ) : (
+                <table className="min-w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#B8A898]/35 text-[11px] text-hub-textMuted">
+                      <th className="pb-2 pr-3 font-medium">Модель</th>
+                      <th className="pb-2 pr-3 font-medium">Уровень</th>
+                      <th className="pb-2 pr-3 font-medium">Запросы</th>
+                      <th className="pb-2 pr-3 font-medium">In / Out</th>
+                      <th className="pb-2 pr-3 font-medium">Всего ток.</th>
+                      <th className="pb-2 text-right font-medium">USD / RUB</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#B8A898]/20">
+                    {tokensSummary.by_model.map((item) => {
+                      const tier = formatTierPillLabel(
+                        item.cost_tier,
+                        item.model_id,
+                      );
+                      return (
+                        <tr key={item.model_id} className="text-hub-text">
+                          <td className="py-2 pr-3 font-mono text-[11px] font-medium text-[#8C4A28]">
+                            {item.model_id}
+                          </td>
+                          <td className="py-2 pr-3">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${tier.className}`}
+                            >
+                              {tier.label}
+                            </span>
+                          </td>
+                          <td className="tabular-nums py-2 pr-3 font-mono text-[11px]">
+                            {item.requests}
+                          </td>
+                          <td className="tabular-nums py-2 pr-3 font-mono text-[11px] text-hub-textSecondary">
+                            {formatCompactCount(item.prompt_tokens)} /{" "}
+                            {formatCompactCount(item.completion_tokens)}
+                          </td>
+                          <td className="tabular-nums py-2 pr-3 font-mono text-[11px] font-semibold text-[#7C3B1A]">
+                            {item.total_tokens.toLocaleString("ru-RU")}
+                          </td>
+                          <td className="tabular-nums py-2 text-right font-mono text-[11px] font-medium text-hub-ok">
+                            ${item.cost_usd.toFixed(4)} ·{" "}
+                            {item.cost_rub.toFixed(2)}₽
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </section>
+
         {/* Provider Breakdown + Daily Dynamics */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="motion-stagger grid grid-cols-1 gap-4 xl:grid-cols-2">
           {/* By Provider */}
           <section className="glass-inner-card rounded-[20px] p-5">
             <div className="mb-3 flex items-center justify-between">
@@ -556,11 +957,24 @@ export function AnalyticsAuditView({
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {displayedProviders.map((prov) => {
               const isOpen = prov.circuit_state !== "CLOSED";
+              const sliding = slidingQuotaByProvider.get(prov.id);
+              const cappedWindows: QuotaWindowUsage[] = (
+                sliding?.windows ?? []
+              ).filter((w) => w.limit > 0);
+              const mainWindows = cappedWindows.filter((w) =>
+                ["5h", "7d", "30d"].includes(w.window_key),
+              );
+              const rateWindows = cappedWindows.filter((w) =>
+                ["rpm", "rpd"].includes(w.window_key),
+              );
+
               return (
                 <div
                   key={prov.id}
                   className={`rounded-xl border p-3.5 text-xs ${
-                    isOpen || prov.health === "GEO_BLOCKED"
+                    isOpen ||
+                    prov.health === "GEO_BLOCKED" ||
+                    sliding?.any_exhausted
                       ? "border-hub-err/30 bg-hub-errBg/70"
                       : "glass-code-surface"
                   }`}
@@ -602,11 +1016,64 @@ export function AnalyticsAuditView({
                     </div>
                   </div>
 
+                  {/* Sliding Window Quotas (5h / 7d / 30d + rpm/rpd) */}
+                  {mainWindows.length > 0 && (
+                    <div className="mt-3 space-y-2 border-t border-[#B8A898]/25 pt-2.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#7C3B1A]">
+                        Скользящие окна (остаток)
+                      </div>
+                      {mainWindows.map((w) => {
+                        const remPct = w.pct_remaining ?? 100;
+                        const barColor = w.exhausted
+                          ? "bg-rose-600"
+                          : remPct < 25
+                            ? "bg-amber-600"
+                            : "bg-gradient-to-r from-[#9E522A] to-[#D9956E]";
+                        return (
+                          <div key={w.window_key}>
+                            <div className="tabular-nums mb-1 flex items-center justify-between gap-2 font-mono text-[10px] text-hub-textSecondary">
+                              <span className="truncate font-medium text-hub-text">
+                                {w.label}: ост.{" "}
+                                {formatCompactCount(w.remaining ?? 0)} /{" "}
+                                {formatCompactCount(w.limit)}
+                              </span>
+                              <span className="shrink-0 text-hub-textMuted">
+                                {Math.round(remPct)}% ·{" "}
+                                {formatResetCountdown(w.seconds_until_reset)}
+                              </span>
+                            </div>
+                            <ProgressBar pct={remPct} colorClass={barColor} />
+                          </div>
+                        );
+                      })}
+                      {rateWindows.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {rateWindows.map((w) => (
+                            <span
+                              key={w.window_key}
+                              title={formatResetCountdown(w.seconds_until_reset)}
+                              className={`tabular-nums rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                                w.exhausted
+                                  ? "border-rose-700/35 bg-rose-100/85 text-rose-900"
+                                  : "border-[#B8A898]/40 bg-white/55 text-hub-textSecondary"
+                              }`}
+                            >
+                              {w.window_key.toUpperCase()}: ост.{" "}
+                              {w.remaining ?? 0}/{w.limit}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="mt-2.5 space-y-2">
                     {prov.quotas.length === 0 ? (
-                      <div className="text-[11px] text-hub-textMuted">
-                        Квоты не настроены
-                      </div>
+                      mainWindows.length === 0 && (
+                        <div className="text-[11px] text-hub-textMuted">
+                          Квоты не настроены (∞)
+                        </div>
+                      )
                     ) : (
                       prov.quotas.map((q) => {
                         const isUnlimited = q.quota_mode === "unlimited_local";

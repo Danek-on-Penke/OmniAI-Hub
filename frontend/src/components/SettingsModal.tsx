@@ -32,15 +32,18 @@ import type {
   HandoffClientInfo,
   PairingStartResponse,
   PingResult,
+  ProviderLimitProfileUpdate,
   ProviderStatus,
   ProxyPolicy,
   ProxyProfileStatus,
+  QuotasAnalyticsResponse,
 } from "../types/api";
 
 interface SettingsModalProps {
   open: boolean;
   activeTab: SettingsTab;
   providers: ProviderStatus[];
+  quotasAnalytics?: QuotasAnalyticsResponse;
   proxies: ProxyProfileStatus[];
   handoffClients: HandoffClientInfo[];
   themeVariant: ThemeVariant;
@@ -54,6 +57,10 @@ interface SettingsModalProps {
   onDeleteSecret: (providerId: string) => Promise<void>;
   onPingProvider: (providerId: string) => Promise<PingResult>;
   onResetCircuit: (providerId: string) => Promise<void>;
+  onUpdateProviderLimits?: (
+    providerId: string,
+    limits: ProviderLimitProfileUpdate,
+  ) => Promise<void>;
   onCheckAllGeo: (profileId?: string) => Promise<GeoCheckResult[]>;
   onStartExtensionPairing: () => Promise<PairingStartResponse>;
   onRevokeHandoffClient: (clientId: string) => Promise<void>;
@@ -173,6 +180,7 @@ export function SettingsModal({
   open,
   activeTab,
   providers,
+  quotasAnalytics,
   proxies,
   handoffClients,
   themeVariant,
@@ -186,6 +194,7 @@ export function SettingsModal({
   onDeleteSecret,
   onPingProvider,
   onResetCircuit,
+  onUpdateProviderLimits,
   onCheckAllGeo,
   onStartExtensionPairing,
   onRevokeHandoffClient,
@@ -206,6 +215,12 @@ export function SettingsModal({
   const [pairingBusy, setPairingBusy] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [revokingClientId, setRevokingClientId] = useState<string | null>(null);
+  const [expandedLimitsId, setExpandedLimitsId] = useState<string | null>(null);
+  const [limitDrafts, setLimitDrafts] = useState<
+    Record<string, ProviderLimitProfileUpdate>
+  >({});
+  const [savingLimitsId, setSavingLimitsId] = useState<string | null>(null);
+  const [savedLimitsOkId, setSavedLimitsOkId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -276,6 +291,26 @@ export function SettingsModal({
       );
     } finally {
       setBusyProviderId(null);
+    }
+  };
+
+  const handleSaveLimits = async (
+    providerId: string,
+    draft: ProviderLimitProfileUpdate,
+  ) => {
+    if (!onUpdateProviderLimits) return;
+    setSavingLimitsId(providerId);
+    setActionError(null);
+    setSavedLimitsOkId(null);
+    try {
+      await onUpdateProviderLimits(providerId, draft);
+      setSavedLimitsOkId(providerId);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка сохранения лимитов",
+      );
+    } finally {
+      setSavingLimitsId(null);
     }
   };
 
@@ -611,6 +646,156 @@ export function SettingsModal({
                         </span>
                       </div>
                     )}
+
+                    {onUpdateProviderLimits &&
+                      (() => {
+                        const qStatus = quotasAnalytics?.providers.find(
+                          (q) => q.provider_id === prov.id,
+                        );
+                        const baseLimits: ProviderLimitProfileUpdate =
+                          limitDrafts[prov.id] ?? {
+                            limit_5h_tokens:
+                              qStatus?.limits.limit_5h_tokens ?? 0,
+                            limit_7d_tokens:
+                              qStatus?.limits.limit_7d_tokens ?? 0,
+                            limit_30d_tokens:
+                              qStatus?.limits.limit_30d_tokens ?? 0,
+                            rpm_limit: qStatus?.limits.rpm_limit ?? 0,
+                            rpd_requests: qStatus?.limits.rpd_requests ?? 0,
+                          };
+                        const isLimitsOpen = expandedLimitsId === prov.id;
+                        const cappedWindows = (qStatus?.windows ?? []).filter(
+                          (w) => w.limit > 0,
+                        );
+
+                        return (
+                          <div className="mt-2.5 border-t border-[#B8A898]/25 pt-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                <span className="font-medium text-hub-textSecondary">
+                                  Скользящие лимиты:
+                                </span>
+                                {cappedWindows.length === 0 ? (
+                                  <span className="text-hub-textMuted">
+                                    Без ограничений (∞)
+                                  </span>
+                                ) : (
+                                  cappedWindows.map((w) => (
+                                    <span
+                                      key={w.window_key}
+                                      className={`tabular-nums rounded-full border px-2 py-0.5 font-mono ${
+                                        w.exhausted
+                                          ? "border-rose-700/35 bg-rose-100/85 text-rose-900"
+                                          : "border-[#B8A898]/40 bg-[#EAE3DA]/65 text-hub-textSecondary"
+                                      }`}
+                                    >
+                                      {w.window_key}:{" "}
+                                      {Math.round(w.pct_remaining ?? 100)}% ост.
+                                    </span>
+                                  ))
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLimitsId(
+                                    isLimitsOpen ? null : prov.id,
+                                  )
+                                }
+                                className="topbar-glass-pill tactile-btn rounded-lg px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                              >
+                                {isLimitsOpen
+                                  ? "Скрыть лимиты"
+                                  : "Лимиты 5ч / 7д / 30д"}
+                              </button>
+                            </div>
+
+                            {isLimitsOpen && (
+                              <div className="mt-2.5 rounded-xl border border-[#B8A898]/35 bg-white/45 p-3">
+                                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                                  {(
+                                    [
+                                      {
+                                        key: "limit_5h_tokens",
+                                        label: "5ч (ток.)",
+                                      },
+                                      {
+                                        key: "limit_7d_tokens",
+                                        label: "7д (ток.)",
+                                      },
+                                      {
+                                        key: "limit_30d_tokens",
+                                        label: "30д (ток.)",
+                                      },
+                                      {
+                                        key: "rpm_limit",
+                                        label: "RPM (1м)",
+                                      },
+                                      {
+                                        key: "rpd_requests",
+                                        label: "RPD (24ч)",
+                                      },
+                                    ] as const
+                                  ).map((fld) => (
+                                    <label
+                                      key={fld.key}
+                                      className="flex flex-col gap-1 text-[10px] text-hub-textSecondary"
+                                    >
+                                      <span>{fld.label}</span>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        value={baseLimits[fld.key]}
+                                        onChange={(e) => {
+                                          const num = Math.max(
+                                            0,
+                                            Number.parseInt(
+                                              e.target.value || "0",
+                                              10,
+                                            ) || 0,
+                                          );
+                                          setLimitDrafts((prev) => ({
+                                            ...prev,
+                                            [prov.id]: {
+                                              ...baseLimits,
+                                              [fld.key]: num,
+                                            },
+                                          }));
+                                        }}
+                                        className="glass-input tabular-nums rounded-lg px-2 py-1 font-mono text-xs text-hub-text"
+                                      />
+                                    </label>
+                                  ))}
+                                </div>
+
+                                <div className="mt-2.5 flex items-center justify-between gap-2">
+                                  <span className="text-[10px] text-hub-textMuted">
+                                    Значение 0 отключает лимит (∞).{" "}
+                                    {savedLimitsOkId === prov.id && (
+                                      <strong className="text-hub-ok">
+                                        Сохранено!
+                                      </strong>
+                                    )}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={savingLimitsId === prov.id}
+                                    onClick={() =>
+                                      void handleSaveLimits(prov.id, baseLimits)
+                                    }
+                                    className="btn-amber-glass tactile-btn rounded-lg px-3 py-1 text-[11px] disabled:opacity-50"
+                                  >
+                                    {savingLimitsId === prov.id
+                                      ? "Сохранение..."
+                                      : "Сохранить лимиты"}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                   </div>
                 );
               })}

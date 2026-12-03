@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GlassCheckbox } from "./GlassCheckbox";
 import { GlassSelect } from "./GlassSelect";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { ObsidianGraphCanvas } from "./ObsidianGraphCanvas";
 import {
   AlertTriangle,
   BookOpen,
@@ -12,16 +13,19 @@ import {
   ChevronUp,
   Copy,
   Database,
+  Eye,
   FileCode,
   FolderGit2,
   FolderOpen,
   Loader2,
+  Pencil,
   Play,
   Plug,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Send,
   Server,
   ShieldAlert,
   Sparkles,
@@ -53,6 +57,7 @@ interface MemorySkillsViewProps {
   pendingApprovalsCount: number;
   initialContextTarget?: string | null;
   onClearContextTarget?: () => void;
+  onSendObsidianToChat?: (relPath: string, title: string) => void;
 }
 
 const TAB_ITEMS: { id: MemoryTab; label: string }[] = [
@@ -142,11 +147,13 @@ function ObsidianTab({
   obsidianProgress,
   initialNotePath,
   onClearInitialTarget,
+  onSendObsidianToChat,
 }: {
   apiClient: HubApiClient;
   obsidianProgress: ObsidianIndexProgressPayload | null;
   initialNotePath?: string | null;
   onClearInitialTarget?: () => void;
+  onSendObsidianToChat?: (relPath: string, title: string) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -158,6 +165,24 @@ function ObsidianTab({
   const notesQuery = useQuery({
     queryKey: ["obsidian-notes"],
     queryFn: () => apiClient.listObsidianNotes(undefined, 50),
+  });
+
+  const [obsidianViewMode, setObsidianViewMode] = useState<"index" | "graph">(
+    "index",
+  );
+  const [graphFolderFilter, setGraphFolderFilter] = useState<string>("__all__");
+  const [graphTagFilter, setGraphTagFilter] = useState<string>("");
+  const [selectedGraphNodeId, setSelectedGraphNodeId] = useState<string | null>(
+    null,
+  );
+
+  const graphQuery = useQuery({
+    queryKey: ["obsidian-graph"],
+    queryFn: () => apiClient.getObsidianGraph(250),
+    enabled:
+      obsidianViewMode === "graph" ||
+      Boolean(statusQuery.data?.vault_configured),
+    staleTime: 30_000,
   });
 
   const [vaultPathInput, setVaultPathInput] = useState("");
@@ -180,6 +205,10 @@ function ObsidianTab({
 
   const [openedNote, setOpenedNote] = useState<ObsidianNoteDetail | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteEditorMode, setNoteEditorMode] = useState<"view" | "edit">("view");
+  const [noteDraftContent, setNoteDraftContent] = useState("");
+  const [noteDraftPath, setNoteDraftPath] = useState<string | null>(null);
+  const [noteSaveError, setNoteSaveError] = useState<string | null>(null);
   const [techDetailsOpen, setTechDetailsOpen] = useState(false);
 
   // Sync config inputs when status first loads
@@ -190,11 +219,32 @@ function ObsidianTab({
     setEmbeddingMode(s.embedding_mode);
   }, [statusQuery.data]);
 
+  const startCreateUnresolvedNote = (relPath: string, title?: string) => {
+    const normalized = relPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const finalRelPath = normalized.toLowerCase().endsWith(".md")
+      ? normalized
+      : `${normalized}.md`;
+    const baseName =
+      title?.trim() ||
+      finalRelPath.replace(/\.md$/i, "").split("/").pop() ||
+      "Новая заметка";
+    setNoteError(null);
+    setNoteSaveError(null);
+    setOpenedNote(null);
+    setNoteDraftPath(finalRelPath);
+    setNoteDraftContent(`---\ntags: []\n---\n\n# ${baseName}\n\n`);
+    setNoteEditorMode("edit");
+  };
+
   const openNote = async (relPath: string) => {
     setNoteError(null);
+    setNoteSaveError(null);
     try {
       const detail = await apiClient.readObsidianNote(relPath);
       setOpenedNote(detail);
+      setNoteDraftPath(null);
+      setNoteDraftContent(detail.content);
+      setNoteEditorMode("view");
     } catch (err) {
       setNoteError(extractErrorMessage(err));
     }
@@ -206,15 +256,56 @@ function ObsidianTab({
       .readObsidianNote(initialNotePath)
       .then((detail) => {
         setOpenedNote(detail);
+        setNoteDraftPath(null);
+        setNoteDraftContent(detail.content);
+        setNoteEditorMode("view");
+        setNoteSaveError(null);
         setNoteError(null);
       })
-      .catch((err) => {
-        setNoteError(extractErrorMessage(err));
+      .catch(() => {
+        // If navigated from an unresolved link/node, jump straight into note creator
+        const normalized = initialNotePath
+          .trim()
+          .replace(/\\/g, "/")
+          .replace(/^\/+/, "");
+        const finalRelPath = normalized.toLowerCase().endsWith(".md")
+          ? normalized
+          : `${normalized}.md`;
+        const heading =
+          finalRelPath.replace(/\.md$/i, "").split("/").pop() || "Новая заметка";
+        setOpenedNote(null);
+        setNoteError(null);
+        setNoteSaveError(null);
+        setNoteDraftPath(finalRelPath);
+        setNoteDraftContent(`---\ntags: []\n---\n\n# ${heading}\n\n`);
+        setNoteEditorMode("edit");
       })
       .finally(() => {
         onClearInitialTarget?.();
       });
   }, [apiClient, initialNotePath, onClearInitialTarget]);
+
+  const saveNoteMutation = useMutation({
+    mutationFn: ({ path, content }: { path: string; content: string }) =>
+      apiClient.saveObsidianNote(path, content),
+    onSuccess: (saved) => {
+      setNoteSaveError(null);
+      setNoteError(null);
+      setOpenedNote(saved);
+      setNoteDraftPath(null);
+      setNoteDraftContent(saved.content);
+      setNoteEditorMode("view");
+      setSelectedGraphNodeId(saved.rel_path);
+      void queryClient.invalidateQueries({ queryKey: ["obsidian-graph"] });
+      void queryClient.invalidateQueries({ queryKey: ["obsidian-notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["obsidian-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["home-obsidian-graph"] });
+      void queryClient.invalidateQueries({ queryKey: ["home-obsidian-status"] });
+    },
+    onError: (err) => {
+      setNoteSaveError(extractErrorMessage(err));
+    },
+  });
 
   const saveConfigMutation = useMutation({
     mutationFn: () =>
@@ -230,6 +321,7 @@ function ObsidianTab({
       );
       void queryClient.invalidateQueries({ queryKey: ["obsidian-status"] });
       void queryClient.invalidateQueries({ queryKey: ["obsidian-notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["obsidian-graph"] });
     },
     onError: (err) => {
       setConfigNotice(null);
@@ -246,6 +338,7 @@ function ObsidianTab({
       );
       void queryClient.invalidateQueries({ queryKey: ["obsidian-status"] });
       void queryClient.invalidateQueries({ queryKey: ["obsidian-notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["obsidian-graph"] });
     },
     onError: (err) => {
       setConfigNotice(null);
@@ -285,8 +378,407 @@ function ObsidianTab({
           ? "Индексация..."
           : "Готов";
 
+  const graphFolderOptions = useMemo(() => {
+    const folders = graphQuery.data?.stats.folders ?? [];
+    return [
+      { value: "__all__", label: "Все папки" },
+      ...folders.map((folder) => ({ value: folder, label: folder })),
+    ];
+  }, [graphQuery.data?.stats.folders]);
+
+  const activeNotePath = noteDraftPath ?? openedNote?.rel_path ?? null;
+  const isCreatingNewNote = Boolean(
+    noteDraftPath && (!openedNote || openedNote.rel_path !== noteDraftPath),
+  );
+  const isNoteDirty =
+    noteEditorMode === "edit" &&
+    (isCreatingNewNote || noteDraftContent !== (openedNote?.content ?? ""));
+  const activeNoteTitle = isCreatingNewNote
+    ? noteDraftPath?.replace(/\.md$/i, "").split("/").pop() || "Новая заметка"
+    : (openedNote?.title ?? "Ошибка открытия заметки");
+
+  const renderNoteEditorOrViewer = ({ compactViewer }: { compactViewer: boolean }) => {
+    if (!activeNotePath) {
+      if (noteError) {
+        return <div className="mt-3 text-xs text-hub-err">{noteError}</div>;
+      }
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
+          <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] text-[#8C4A28]">
+            <BookOpen className="h-5 w-5" />
+          </div>
+          <div className="mt-3 text-sm font-semibold text-hub-text">
+            Предпросмотр и редактор
+          </div>
+          <p className="mt-1 max-w-[240px] text-xs leading-relaxed text-hub-textMuted">
+            Кликните по узлу на графе, чтобы открыть или отредактировать заметку,
+            либо нажмите на незавершённую ссылку для создания.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex h-full flex-col">
+        <div className="flex items-start justify-between gap-2 border-b border-[#B8A898]/30 pb-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h4 className="truncate text-sm font-semibold text-hub-text">
+                {activeNoteTitle}
+              </h4>
+              {isNoteDirty && (
+                <span className="shrink-0 rounded-full border border-amber-700/30 bg-amber-100/80 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                  Не сохранено
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[11px] text-hub-textMuted">
+              {activeNotePath}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onSendObsidianToChat && !isCreatingNewNote && openedNote && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSendObsidianToChat(openedNote.rel_path, openedNote.title)
+                }
+                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-hub-text"
+              >
+                <Send className="h-3 w-3 text-[#7C3B1A]" />
+                <span>В чат</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenedNote(null);
+                setNoteError(null);
+                setNoteDraftPath(null);
+                setNoteEditorMode("view");
+                setNoteSaveError(null);
+                setSelectedGraphNodeId(null);
+              }}
+              aria-label="Закрыть заметку"
+              className="topbar-glass-pill tactile-btn rounded-full p-1 text-hub-textMuted hover:text-hub-text"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mode Switcher: Просмотр | Редактировать */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Режим панели заметки"
+            className="glass-segmented inline-flex items-center gap-0.5 rounded-xl p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={noteEditorMode === "view"}
+              onClick={() => setNoteEditorMode("view")}
+              className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
+                noteEditorMode === "view"
+                  ? "glass-segmented-tab-active text-hub-text"
+                  : "text-hub-textSecondary hover:text-hub-text"
+              }`}
+            >
+              <Eye className="h-3 w-3 text-[#8C4A28]" />
+              <span>Просмотр</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={noteEditorMode === "edit"}
+              onClick={() => {
+                setNoteDraftContent(
+                  noteEditorMode === "edit"
+                    ? noteDraftContent
+                    : (openedNote?.content ?? noteDraftContent),
+                );
+                setNoteSaveError(null);
+                setNoteEditorMode("edit");
+              }}
+              className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
+                noteEditorMode === "edit"
+                  ? "glass-segmented-tab-active text-hub-text"
+                  : "text-hub-textSecondary hover:text-hub-text"
+              }`}
+            >
+              <Pencil className="h-3 w-3 text-[#8C4A28]" />
+              <span>Редактировать</span>
+            </button>
+          </div>
+
+          {isCreatingNewNote && (
+            <span className="rounded-full border border-[#9E522A]/35 bg-[rgba(158,82,42,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#7C3B1A]">
+              Создание .md
+            </span>
+          )}
+        </div>
+
+        {noteError && (
+          <div className="mt-2.5 rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
+            {noteError}
+          </div>
+        )}
+
+        {noteEditorMode === "edit" ? (
+          <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2.5">
+            <textarea
+              value={noteDraftContent}
+              onChange={(e) => setNoteDraftContent(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                  e.preventDefault();
+                  if (!saveNoteMutation.isPending) {
+                    saveNoteMutation.mutate({
+                      path: activeNotePath,
+                      content: noteDraftContent,
+                    });
+                  }
+                }
+              }}
+              aria-label="Редактор Markdown заметки"
+              className="glass-input min-h-[260px] w-full flex-1 resize-none rounded-xl p-3.5 font-mono text-xs leading-relaxed text-hub-text"
+            />
+
+            {noteSaveError && (
+              <div className="rounded-xl border border-hub-err/25 bg-hub-errBg px-3 py-2 text-xs text-hub-err">
+                {noteSaveError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[10px] text-hub-textMuted">
+                Ctrl+S — сохранить и обновить граф
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isCreatingNewNote) {
+                      setNoteDraftPath(null);
+                      setNoteDraftContent("");
+                    } else {
+                      setNoteDraftContent(openedNote?.content ?? "");
+                    }
+                    setNoteSaveError(null);
+                    setNoteEditorMode("view");
+                  }}
+                  className="topbar-glass-pill tactile-btn rounded-full px-3 py-1.5 text-xs font-medium text-hub-textSecondary hover:text-hub-text"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    saveNoteMutation.isPending ||
+                    (!isNoteDirty && !isCreatingNewNote)
+                  }
+                  onClick={() =>
+                    saveNoteMutation.mutate({
+                      path: activeNotePath,
+                      content: noteDraftContent,
+                    })
+                  }
+                  className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {saveNoteMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Сохранить</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            {openedNote &&
+              (openedNote.tags.length > 0 ||
+                openedNote.outgoing_links.length > 0) && (
+                <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                  {openedNote.tags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => {
+                        if (obsidianViewMode === "graph") {
+                          setGraphTagFilter(tag);
+                        } else {
+                          setSearchTags(tag);
+                        }
+                      }}
+                      className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[#8C4A28] transition hover:bg-[rgba(181,104,64,0.22)]"
+                    >
+                      #{tag}
+                    </button>
+                  ))}
+                  {openedNote.outgoing_links.slice(0, 8).map((link) => (
+                    <span
+                      key={link}
+                      className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 text-[#4A423B]"
+                    >
+                      [[{link}]]
+                    </span>
+                  ))}
+                </div>
+              )}
+
+            <div
+              className={`glass-code-surface mt-3 overflow-y-auto rounded-xl p-4 ${
+                compactViewer ? "min-h-[260px] flex-1" : "max-h-96"
+              }`}
+            >
+              <MarkdownRenderer
+                content={
+                  isCreatingNewNote
+                    ? noteDraftContent
+                    : (openedNote?.content ?? "")
+                }
+              />
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="space-y-4">
+      {/* Sub-mode Segmented Toggle: Index & Search vs Interactive Graph */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Режим работы с Obsidian RAG"
+          className="glass-segmented inline-flex items-center gap-1 rounded-2xl p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={obsidianViewMode === "index"}
+            onClick={() => setObsidianViewMode("index")}
+            className={`tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium ${
+              obsidianViewMode === "index"
+                ? "glass-segmented-tab-active text-hub-text"
+                : "text-hub-textSecondary hover:text-hub-text"
+            }`}
+          >
+            <Database className="h-3.5 w-3.5 text-[#8C4A28]" />
+            <span>Индекс и поиск</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={obsidianViewMode === "graph"}
+            onClick={() => setObsidianViewMode("graph")}
+            className={`tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium ${
+              obsidianViewMode === "graph"
+                ? "glass-segmented-tab-active text-hub-text"
+                : "text-hub-textSecondary hover:text-hub-text"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#8C4A28]" />
+            <span>Граф связей</span>
+            {graphQuery.data?.vault_configured && (
+              <span className="tabular-nums rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-1.5 py-0.5 text-[10px] font-semibold text-[#8C4A28]">
+                {graphQuery.data.stats.total_nodes}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {obsidianViewMode === "graph" && graphQuery.data?.vault_configured && (
+          <div className="tabular-nums flex items-center gap-2 text-[11px] text-hub-textMuted">
+            <span>
+              Узлов: <strong className="text-hub-text">{graphQuery.data.stats.total_nodes}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              Связей: <strong className="text-hub-text">{graphQuery.data.stats.total_edges}</strong>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {obsidianViewMode === "graph" ? (
+        <div className="view-enter motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Interactive Full Graph Area */}
+          <section className="glass-inner-card flex flex-col gap-3 rounded-[20px] p-4 lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <GlassSelect
+                  ariaLabel="Фильтр графа по папке"
+                  size="sm"
+                  value={graphFolderFilter}
+                  onChange={setGraphFolderFilter}
+                  options={graphFolderOptions}
+                  className="min-w-[160px]"
+                />
+                <input
+                  type="text"
+                  value={graphTagFilter}
+                  onChange={(e) => setGraphTagFilter(e.target.value)}
+                  placeholder="Фильтр по #тегу…"
+                  aria-label="Фильтр графа по тегу"
+                  className="glass-input w-44 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void graphQuery.refetch()}
+                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#8C4A28] ${
+                    graphQuery.isFetching ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Обновить</span>
+              </button>
+            </div>
+
+            <ObsidianGraphCanvas
+              graph={graphQuery.data}
+              isLoading={graphQuery.isFetching}
+              folderFilter={
+                graphFolderFilter === "__all__" ? "" : graphFolderFilter
+              }
+              tagFilter={graphTagFilter}
+              selectedNodeId={selectedGraphNodeId}
+              onSelectNode={(node) => {
+                setSelectedGraphNodeId(node?.id ?? null);
+                if (!node) return;
+                if (node.unresolved) {
+                  if (graphQuery.data?.vault_configured) {
+                    startCreateUnresolvedNote(node.path, node.title);
+                  }
+                } else if (graphQuery.data?.vault_configured) {
+                  void openNote(node.path);
+                }
+              }}
+              onOpenNote={(relPath) => void openNote(relPath)}
+              onCreateNote={(relPath, title) =>
+                startCreateUnresolvedNote(relPath, title)
+              }
+              onSendToChat={onSendObsidianToChat}
+              onConfigureVault={() => setObsidianViewMode("index")}
+              className="h-[540px] w-full"
+            />
+          </section>
+
+          {/* Side Note Preview & Editor Panel in Graph Mode */}
+          <aside className="glass-inner-card flex flex-col rounded-[20px] p-5 lg:col-span-4">
+            {renderNoteEditorOrViewer({ compactViewer: true })}
+          </aside>
+        </div>
+      ) : (
+        <div className="view-enter motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left Column: Config + Status + Notes List */}
       <div className="space-y-4 lg:col-span-5">
         <section className="glass-inner-card rounded-[20px] p-5">
@@ -442,24 +934,30 @@ function ObsidianTab({
                 )}
               </button>
 
-              {techDetailsOpen && (
-                <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#B8A898]/25 pt-2 font-mono text-[11px] text-hub-textSecondary">
-                  <div>
-                    Watcher:{" "}
-                    <span className={status.watcher_active ? "text-hub-ok" : "text-hub-textMuted"}>
-                      {status.watcher_active ? "активен" : "выключен"}
-                    </span>
-                  </div>
-                  <div>
-                    sqlite-vec:{" "}
-                    <span className={status.sqlite_vec_available ? "text-hub-ok" : "text-hub-warn"}>
-                      {status.sqlite_vec_available
-                        ? `ok (${status.embedding_dim}d)`
-                        : "fallback"}
-                    </span>
+              <div
+                className="glass-accordion"
+                data-open={techDetailsOpen ? "true" : "false"}
+                aria-hidden={!techDetailsOpen}
+              >
+                <div className="glass-accordion-inner overflow-hidden">
+                  <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#B8A898]/25 pt-2 font-mono text-[11px] text-hub-textSecondary">
+                    <div>
+                      Watcher:{" "}
+                      <span className={status.watcher_active ? "text-hub-ok" : "text-hub-textMuted"}>
+                        {status.watcher_active ? "активен" : "выключен"}
+                      </span>
+                    </div>
+                    <div>
+                      sqlite-vec:{" "}
+                      <span className={status.sqlite_vec_available ? "text-hub-ok" : "text-hub-warn"}>
+                        {status.sqlite_vec_available
+                          ? `ok (${status.embedding_dim}d)`
+                          : "fallback"}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              )}
+              </div>
             </div>
           )}
 
@@ -645,69 +1143,15 @@ function ObsidianTab({
           )}
         </section>
 
-        {/* Note Reader Panel */}
-        {(openedNote || noteError) && (
+        {/* Note Reader & Editor Panel */}
+        {(openedNote || noteDraftPath || noteError) && (
           <section className="glass-inner-card rounded-[20px] p-5">
-            <div className="flex items-start justify-between gap-3 border-b border-[#B8A898]/30 pb-3">
-              <div>
-                <h4 className="text-sm font-semibold text-hub-text">
-                  {openedNote?.title ?? "Ошибка открытия заметки"}
-                </h4>
-                {openedNote && (
-                  <div className="mt-0.5 font-mono text-[11px] text-hub-textMuted">
-                    {openedNote.rel_path}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenedNote(null);
-                  setNoteError(null);
-                }}
-                aria-label="Закрыть заметку"
-                className="topbar-glass-pill tactile-btn rounded-full p-1 text-hub-textMuted hover:text-hub-text"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {noteError ? (
-              <div className="mt-3 text-xs text-hub-err">{noteError}</div>
-            ) : (
-              openedNote && (
-                <div className="mt-3 space-y-3">
-                  {(openedNote.tags.length > 0 ||
-                    openedNote.outgoing_links.length > 0) && (
-                    <div className="flex flex-wrap gap-1.5 text-[11px]">
-                      {openedNote.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full border border-[#B56840]/25 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[#8C4A28]"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                      {openedNote.outgoing_links.map((link) => (
-                        <span
-                          key={link}
-                          className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 text-[#4A423B]"
-                        >
-                          [[{link}]]
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="glass-code-surface max-h-96 overflow-y-auto rounded-xl p-4">
-                    <MarkdownRenderer content={openedNote.content} />
-                  </div>
-                </div>
-              )
-            )}
+            {renderNoteEditorOrViewer({ compactViewer: false })}
           </section>
         )}
       </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -855,7 +1299,7 @@ function SkillsTab({
   const detail = detailQuery.data;
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left: Skills List */}
       <div className="space-y-3 lg:col-span-4">
         <div className="glass-inner-card rounded-[20px] p-5">
@@ -1251,7 +1695,7 @@ function ProjectsTab({
   });
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
       {/* Left: Register + List */}
       <div className="space-y-4 lg:col-span-5">
         <section className="glass-inner-card rounded-[20px] p-5">
@@ -1702,7 +2146,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
       )}
 
       {/* Top Grid: Local Hub MCP Server + HITL Approvals */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Local Hub MCP Server */}
         <section className="glass-inner-card rounded-[20px] p-5 lg:col-span-6">
           <div className="flex items-center justify-between gap-2">
@@ -1935,7 +2379,7 @@ function McpApprovalsTab({ apiClient }: { apiClient: HubApiClient }) {
       </div>
 
       {/* Bottom Grid: External MCP Servers + Tool Runner */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="motion-stagger grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* External MCP Servers Registration & List */}
         <section className="glass-inner-card space-y-4 rounded-[20px] p-5 lg:col-span-6">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-hub-text">
@@ -2224,6 +2668,7 @@ export function MemorySkillsView({
   pendingApprovalsCount,
   initialContextTarget,
   onClearContextTarget,
+  onSendObsidianToChat,
 }: MemorySkillsViewProps) {
   if (!apiClient) {
     return (
@@ -2286,6 +2731,7 @@ export function MemorySkillsView({
             obsidianProgress={obsidianProgress}
             initialNotePath={initialContextTarget}
             onClearInitialTarget={onClearContextTarget}
+            onSendObsidianToChat={onSendObsidianToChat}
           />
         )}
         {activeTab === "skills" && (

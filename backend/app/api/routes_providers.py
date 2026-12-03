@@ -6,7 +6,14 @@ from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import ContainerDep
-from app.core.models import PingResult, ProviderStatus, ProxyProfileStatus, QuotaBucketStatus
+from app.core.models import (
+    PingResult,
+    ProviderLimitProfile,
+    ProviderLimitProfileUpdate,
+    ProviderStatus,
+    ProxyProfileStatus,
+    QuotaBucketStatus,
+)
 from app.network.geo_drift import GeoCheckResult
 from app.network.proxy_router import ProxyConfigError
 
@@ -114,6 +121,18 @@ async def calibrate_provider_quota(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/providers/{provider_id}/limits", response_model=ProviderLimitProfile)
+async def update_provider_limits(
+    provider_id: str,
+    body: ProviderLimitProfileUpdate,
+    container: ContainerDep,
+) -> ProviderLimitProfile:
+    updated = await container.quota_ledger.update_provider_limits(provider_id, body)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Provider {provider_id!r} not found")
+    return updated
 
 
 @router.get("/proxies", response_model=list[ProxyProfileStatus])

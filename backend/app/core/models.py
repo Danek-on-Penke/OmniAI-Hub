@@ -524,6 +524,7 @@ class ObsidianRefItem(BaseModel):
     heading_path: str = ""
     citation: str
     rrf_score: float = 0.0
+    snippet: str = ""
 
 
 class RoutingReceipt(BaseModel):
@@ -843,6 +844,53 @@ class ObsidianNoteDetail(BaseModel):
     content: str
 
 
+class ObsidianNoteSaveRequest(BaseModel):
+    path: str = Field(min_length=1)
+    content: str = ""
+
+
+class ObsidianNoteSaveResponse(BaseModel):
+    rel_path: str
+    title: str
+    frontmatter: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
+    outgoing_links: list[str] = Field(default_factory=list)
+    sections: list[str] = Field(default_factory=list)
+    content: str
+    created: bool = False
+    indexed: bool = True
+    chunks_count: int = 0
+
+
+class ObsidianGraphNode(BaseModel):
+    id: str
+    title: str
+    path: str
+    folder: str = ""
+    tags: list[str] = Field(default_factory=list)
+    degree: int = 0
+    unresolved: bool = False
+
+
+class ObsidianGraphEdge(BaseModel):
+    source: str
+    target: str
+    kind: Literal["wikilink", "markdown"] = "wikilink"
+
+
+class ObsidianGraphStats(BaseModel):
+    total_nodes: int = 0
+    total_edges: int = 0
+    folders: list[str] = Field(default_factory=list)
+
+
+class ObsidianGraphResponse(BaseModel):
+    vault_configured: bool
+    nodes: list[ObsidianGraphNode] = Field(default_factory=list)
+    edges: list[ObsidianGraphEdge] = Field(default_factory=list)
+    stats: ObsidianGraphStats = Field(default_factory=ObsidianGraphStats)
+
+
 class SkillHeader(BaseModel):
     id: str
     name: str
@@ -1011,6 +1059,114 @@ class LlmOpsAnalytics(BaseModel):
     by_provider: list[LlmOpsProviderBreakdown] = Field(default_factory=list)
     by_category: list[LlmOpsCategoryBreakdown] = Field(default_factory=list)
     by_day: list[LlmOpsDayBreakdown] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 Add-on Contracts: Indestructible Token Calculator & Sliding Quotas
+# ---------------------------------------------------------------------------
+
+
+class TokenConversationBreakdown(BaseModel):
+    conversation_id: str | None = None
+    title: str
+    project_id: str | None = None
+    project_name: str | None = None
+    is_deleted: bool = False
+    requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_rub: float = 0.0
+    last_used_at: str | None = None
+
+
+class TokenProjectBreakdown(BaseModel):
+    project_id: str | None = None
+    project_name: str
+    is_deleted: bool = False
+    requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_rub: float = 0.0
+
+
+class TokenModelBreakdown(BaseModel):
+    provider_id: str
+    model_id: str
+    cost_tier: str
+    requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_rub: float = 0.0
+
+
+class TokensSummaryResponse(BaseModel):
+    lifetime_requests: int = 0
+    lifetime_prompt_tokens: int = 0
+    lifetime_completion_tokens: int = 0
+    lifetime_reasoning_tokens: int = 0
+    lifetime_total_tokens: int = 0
+    lifetime_cost_usd: float = 0.0
+    lifetime_cost_rub: float = 0.0
+    deleted_conversations_tokens: int = 0
+    deleted_conversations_count: int = 0
+    fx_usd_rub: float
+    by_conversation: list[TokenConversationBreakdown] = Field(default_factory=list)
+    by_project: list[TokenProjectBreakdown] = Field(default_factory=list)
+    by_model: list[TokenModelBreakdown] = Field(default_factory=list)
+
+
+class ProviderLimitProfileUpdate(BaseModel):
+    limit_5h_tokens: int = Field(ge=0, default=0)
+    limit_7d_tokens: int = Field(ge=0, default=0)
+    limit_30d_tokens: int = Field(ge=0, default=0)
+    rpm_limit: int = Field(ge=0, default=0)
+    rpd_requests: int = Field(ge=0, default=0)
+
+
+class ProviderLimitProfile(ProviderLimitProfileUpdate):
+    provider_id: str
+    updated_at: str | None = None
+
+
+class QuotaWindowUsage(BaseModel):
+    window_key: Literal["5h", "7d", "30d", "rpm", "rpd"]
+    label: str
+    unit: Literal["tokens", "requests"]
+    used: int
+    limit: int
+    remaining: int | None = None
+    pct_remaining: float | None = None
+    exhausted: bool = False
+    reset_at: str | None = None
+    seconds_until_reset: int | None = None
+
+
+class ProviderSlidingQuotaStatus(BaseModel):
+    provider_id: str
+    display_name: str
+    contour: Contour
+    enabled: bool
+    health: ProviderHealth
+    circuit_state: CircuitState
+    cooldown_until: str | None = None
+    limits: ProviderLimitProfile
+    windows: list[QuotaWindowUsage] = Field(default_factory=list)
+    any_exhausted: bool = False
+    min_pct_remaining: float | None = None
+
+
+class QuotasAnalyticsResponse(BaseModel):
+    generated_at: str
+    providers: list[ProviderSlidingQuotaStatus] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

@@ -193,6 +193,7 @@ export interface ObsidianRefItem {
   heading_path: string;
   citation: string;
   rrf_score: number;
+  snippet?: string;
 }
 
 export interface RoutingReceipt {
@@ -512,6 +513,46 @@ export interface ObsidianNoteDetail {
   outgoing_links: string[];
   sections: string[];
   content: string;
+}
+
+export interface ObsidianNoteSaveRequest {
+  path: string;
+  content: string;
+}
+
+export interface ObsidianNoteSaveResponse extends ObsidianNoteDetail {
+  created: boolean;
+  indexed: boolean;
+  chunks_count: number;
+}
+
+export interface ObsidianGraphNode {
+  id: string;
+  title: string;
+  path: string;
+  folder: string;
+  tags: string[];
+  degree: number;
+  unresolved: boolean;
+}
+
+export interface ObsidianGraphEdge {
+  source: string;
+  target: string;
+  kind: "wikilink" | "markdown";
+}
+
+export interface ObsidianGraphStats {
+  total_nodes: number;
+  total_edges: number;
+  folders: string[];
+}
+
+export interface ObsidianGraphResponse {
+  vault_configured: boolean;
+  nodes: ObsidianGraphNode[];
+  edges: ObsidianGraphEdge[];
+  stats: ObsidianGraphStats;
 }
 
 export interface SkillHeader {
@@ -1034,5 +1075,110 @@ export interface HandoffSession {
   created_at: string;
   updated_at: string;
   completed_at?: string | null;
+}
+
+export interface TokenConversationBreakdown {
+  conversation_id?: string | null;
+  title: string;
+  project_id?: string | null;
+  project_name?: string | null;
+  is_deleted: boolean;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_rub: number;
+  last_used_at?: string | null;
+}
+
+export interface TokenProjectBreakdown {
+  project_id?: string | null;
+  project_name: string;
+  is_deleted: boolean;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_rub: number;
+}
+
+export interface TokenModelBreakdown {
+  provider_id: string;
+  model_id: string;
+  cost_tier: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_rub: number;
+}
+
+export interface TokensSummaryResponse {
+  lifetime_requests: number;
+  lifetime_prompt_tokens: number;
+  lifetime_completion_tokens: number;
+  lifetime_reasoning_tokens: number;
+  lifetime_total_tokens: number;
+  lifetime_cost_usd: number;
+  lifetime_cost_rub: number;
+  deleted_conversations_tokens: number;
+  deleted_conversations_count: number;
+  fx_usd_rub: number;
+  by_conversation: TokenConversationBreakdown[];
+  by_project: TokenProjectBreakdown[];
+  by_model: TokenModelBreakdown[];
+}
+
+export interface ProviderLimitProfileUpdate {
+  limit_5h_tokens: number;
+  limit_7d_tokens: number;
+  limit_30d_tokens: number;
+  rpm_limit: number;
+  rpd_requests: number;
+}
+
+export interface ProviderLimitProfile extends ProviderLimitProfileUpdate {
+  provider_id: string;
+  updated_at?: string | null;
+}
+
+export type QuotaWindowKey = "5h" | "7d" | "30d" | "rpm" | "rpd";
+
+export interface QuotaWindowUsage {
+  window_key: QuotaWindowKey;
+  label: string;
+  unit: "tokens" | "requests";
+  used: number;
+  limit: number;
+  remaining?: number | null;
+  pct_remaining?: number | null;
+  exhausted: boolean;
+  reset_at?: string | null;
+  seconds_until_reset?: number | null;
+}
+
+export interface ProviderSlidingQuotaStatus {
+  provider_id: string;
+  display_name: string;
+  contour: Contour;
+  enabled: boolean;
+  health: ProviderHealth;
+  circuit_state: CircuitState;
+  cooldown_until?: string | null;
+  limits: ProviderLimitProfile;
+  windows: QuotaWindowUsage[];
+  any_exhausted: boolean;
+  min_pct_remaining?: number | null;
+}
+
+export interface QuotasAnalyticsResponse {
+  generated_at: string;
+  providers: ProviderSlidingQuotaStatus[];
 }
 

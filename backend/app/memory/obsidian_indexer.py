@@ -597,6 +597,43 @@ class ObsidianIndexerService:
                 total_chunks=total_chunks,
             )
 
+    async def index_single_note(self, *, rel_path: str) -> tuple[bool, int]:
+        """Synchronously reindex a single Markdown note inside the configured Vault."""
+        if self._vault_path is None or self._resolver is None:
+            raise ValueError("Obsidian Vault is not configured.")
+        norm_key = rel_path.replace("\\", "/").lstrip("/")
+        pending_task = self._debounce_tasks.pop(norm_key, None)
+        if pending_task is not None and not pending_task.done():
+            pending_task.cancel()
+
+        async with self._index_lock:
+            vault_str = str(self._vault_path)
+            safe_path = self._resolver.resolve(norm_key, must_exist=True)
+            if not safe_path.is_file():
+                raise FileNotFoundError(f"Note is not a file: {norm_key}")
+            norm_rel = safe_path.relative_to(self._vault_path).as_posix()
+            if _is_ignored_rel_path(norm_rel):
+                raise PathSecurityError(
+                    f"Path is inside an ignored or unsupported vault folder: {norm_rel!r}"
+                )
+            await self._emit_progress(ObsidianSyncStatus.EMBEDDING, 0, 1, norm_rel)
+            try:
+                raw_text = safe_path.read_text(encoding="utf-8", errors="replace")
+                changed, chunk_cnt = await self._index_parsed_note(
+                    vault_str=vault_str,
+                    rel_path=norm_rel,
+                    raw_text=raw_text,
+                    force=True,
+                )
+                self._last_indexed_at = utc_now_iso()
+                self._last_error = None
+                await self._emit_progress(ObsidianSyncStatus.IDLE, 1, 1, norm_rel)
+                return changed, chunk_cnt
+            except Exception as exc:
+                self._last_error = str(exc)
+                await self._emit_progress(ObsidianSyncStatus.ERROR, 0, 1, norm_rel)
+                raise
+
     def _enqueue_watch_event(self, raw_path: str, deleted: bool) -> None:
         if self._vault_path is None or self._loop is None:
             return

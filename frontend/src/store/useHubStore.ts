@@ -34,13 +34,18 @@ export type AuthStatus =
 export type SettingsTab = "providers" | "proxies" | "extension" | "appearance";
 export type ThemeVariant = "alabaster" | "smoked" | "aurora";
 export type ThemeMode = "light" | "dark";
+export type WorkspaceMode = "chat" | "code" | "media" | "audio";
+export type WorkbenchCodeTab = "files" | "diff" | "terminal";
 
 const THEME_VARIANT_STORAGE_KEY = "omniai_theme_v2_variant";
 const THEME_MODE_STORAGE_KEY = "omniai_theme_v2_mode";
 const CHAT_DRAFTS_STORAGE_KEY = "omniai_chat_drafts_v1";
 const CHAT_ORG_STORAGE_KEY = "omniai_chat_org_v1";
+const WORKSPACE_MODES_STORAGE_KEY = "omniai_workspace_modes_v1";
+const WORKBENCH_WIDTH_STORAGE_KEY = "omniai_workbench_width_v1";
 
 export const NEW_CHAT_DRAFT_KEY = "__new__";
+export const DEFAULT_WORKBENCH_WIDTH_PCT = 46;
 
 export interface ChatProjectFolder {
   id: string;
@@ -231,6 +236,76 @@ function persistChatDrafts(drafts: Record<string, ChatDraft>): void {
   }
 }
 
+export function clampWorkbenchWidthPct(pct: number): number {
+  if (!Number.isFinite(pct)) return DEFAULT_WORKBENCH_WIDTH_PCT;
+  return Math.min(65, Math.max(30, Math.round(pct)));
+}
+
+function isWorkspaceMode(value: unknown): value is WorkspaceMode {
+  return (
+    value === "chat" ||
+    value === "code" ||
+    value === "media" ||
+    value === "audio"
+  );
+}
+
+function readInitialWorkspaceModes(): Record<string, WorkspaceMode> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_MODES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, WorkspaceMode> = {};
+    for (const [key, val] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (isWorkspaceMode(val) && val !== "chat") {
+        clean[key] = val;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function persistWorkspaceModes(modes: Record<string, WorkspaceMode>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      WORKSPACE_MODES_STORAGE_KEY,
+      JSON.stringify(modes),
+    );
+  } catch {
+    // Ignore storage quota or restriction errors
+  }
+}
+
+function readInitialWorkbenchWidthPct(): number {
+  if (typeof window === "undefined") return DEFAULT_WORKBENCH_WIDTH_PCT;
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_WORKBENCH_WIDTH_PCT;
+    const parsed = Number(raw);
+    return clampWorkbenchWidthPct(parsed);
+  } catch {
+    return DEFAULT_WORKBENCH_WIDTH_PCT;
+  }
+}
+
+function persistWorkbenchWidthPct(pct: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(WORKBENCH_WIDTH_STORAGE_KEY, String(pct));
+  } catch {
+    // Ignore storage quota or restriction errors
+  }
+}
+
 function readInitialThemeVariant(): ThemeVariant {
   if (typeof window === "undefined") return "smoked";
   try {
@@ -273,6 +348,7 @@ const initialThemeVariant = readInitialThemeVariant();
 const initialThemeMode = readInitialThemeMode();
 applyDocumentTheme(initialThemeVariant, initialThemeMode);
 export type MainView =
+  | "home"
   | "chat"
   | "memory"
   | "pipelines"
@@ -303,6 +379,14 @@ interface HubStoreState {
 
   activeConversationId: string | null;
   draftsByDialogId: Record<string, ChatDraft>;
+  workspaceModeByDialogId: Record<string, WorkspaceMode>;
+  workbenchCollapsedByDialogId: Record<string, boolean>;
+  suppressedAutoModeByDialogId: Record<
+    string,
+    Exclude<WorkspaceMode, "chat">
+  >;
+  workbenchWidthPct: number;
+  codeTab: WorkbenchCodeTab;
   scrollPositionsByDialogId: Record<string, number>;
   chatProjects: ChatProjectFolder[];
   dialogOrgById: Record<string, DialogOrgMeta>;
@@ -354,6 +438,16 @@ interface HubStoreState {
   setActiveConversationId: (id: string | null) => void;
   setDialogDraft: (dialogKey: string, patch: Partial<ChatDraft>) => void;
   clearDialogDraft: (dialogKey: string) => void;
+  setWorkspaceMode: (dialogKey: string, mode: WorkspaceMode) => void;
+  autoOpenWorkspaceMode: (
+    dialogKey: string,
+    mode: Exclude<WorkspaceMode, "chat">,
+  ) => void;
+  setWorkbenchCollapsed: (dialogKey: string, collapsed: boolean) => void;
+  transferWorkspaceState: (fromKey: string, toKey: string) => void;
+  clearWorkspaceMode: (dialogKey: string) => void;
+  setWorkbenchWidthPct: (pct: number) => void;
+  setCodeTab: (tab: WorkbenchCodeTab) => void;
   setDialogScrollTop: (dialogKey: string, scrollTop: number) => void;
   togglePinDialog: (id: string) => void;
   renameDialogLocal: (id: string, title: string) => void;
@@ -444,6 +538,11 @@ export const useHubStore = create<HubStoreState>((set) => ({
 
   activeConversationId: null,
   draftsByDialogId: readInitialChatDrafts(),
+  workspaceModeByDialogId: readInitialWorkspaceModes(),
+  workbenchCollapsedByDialogId: {},
+  suppressedAutoModeByDialogId: {},
+  workbenchWidthPct: readInitialWorkbenchWidthPct(),
+  codeTab: "files",
   scrollPositionsByDialogId: {},
   chatProjects: initialChatOrg.chatProjects,
   dialogOrgById: initialChatOrg.dialogOrgById,
@@ -515,6 +614,147 @@ export const useHubStore = create<HubStoreState>((set) => ({
       persistChatDrafts(nextDrafts);
       return { draftsByDialogId: nextDrafts };
     }),
+
+  setWorkspaceMode: (dialogKey, mode) =>
+    set((state) => {
+      const current = state.workspaceModeByDialogId[dialogKey] ?? "chat";
+      const wasCollapsed = Boolean(
+        state.workbenchCollapsedByDialogId[dialogKey],
+      );
+      const hasSuppressed = dialogKey in state.suppressedAutoModeByDialogId;
+
+      if (current === mode && !wasCollapsed && !hasSuppressed) return state;
+
+      const nextModes = { ...state.workspaceModeByDialogId };
+      const nextCollapsed = { ...state.workbenchCollapsedByDialogId };
+      const nextSuppressed = { ...state.suppressedAutoModeByDialogId };
+
+      delete nextCollapsed[dialogKey];
+
+      if (mode === "chat") {
+        if (current !== "chat") {
+          nextSuppressed[dialogKey] = current;
+        }
+        delete nextModes[dialogKey];
+      } else {
+        delete nextSuppressed[dialogKey];
+        nextModes[dialogKey] = mode;
+      }
+
+      persistWorkspaceModes(nextModes);
+      return {
+        workspaceModeByDialogId: nextModes,
+        workbenchCollapsedByDialogId: nextCollapsed,
+        suppressedAutoModeByDialogId: nextSuppressed,
+      };
+    }),
+
+  autoOpenWorkspaceMode: (dialogKey, mode) =>
+    set((state) => {
+      if (state.suppressedAutoModeByDialogId[dialogKey] === mode) {
+        return state;
+      }
+      const current = state.workspaceModeByDialogId[dialogKey] ?? "chat";
+      const isCollapsed = Boolean(state.workbenchCollapsedByDialogId[dialogKey]);
+      if (current === mode && !isCollapsed) return state;
+
+      const nextModes = {
+        ...state.workspaceModeByDialogId,
+        [dialogKey]: mode,
+      };
+      const nextCollapsed = { ...state.workbenchCollapsedByDialogId };
+      const nextSuppressed = { ...state.suppressedAutoModeByDialogId };
+      delete nextCollapsed[dialogKey];
+      delete nextSuppressed[dialogKey];
+
+      persistWorkspaceModes(nextModes);
+      return {
+        workspaceModeByDialogId: nextModes,
+        workbenchCollapsedByDialogId: nextCollapsed,
+        suppressedAutoModeByDialogId: nextSuppressed,
+      };
+    }),
+
+  setWorkbenchCollapsed: (dialogKey, collapsed) =>
+    set((state) => {
+      const currentMode = state.workspaceModeByDialogId[dialogKey] ?? "chat";
+      const nextCollapsed = { ...state.workbenchCollapsedByDialogId };
+      const nextSuppressed = { ...state.suppressedAutoModeByDialogId };
+
+      if (collapsed) {
+        nextCollapsed[dialogKey] = true;
+        if (currentMode !== "chat") {
+          nextSuppressed[dialogKey] = currentMode;
+        }
+      } else {
+        delete nextCollapsed[dialogKey];
+        delete nextSuppressed[dialogKey];
+      }
+
+      return {
+        workbenchCollapsedByDialogId: nextCollapsed,
+        suppressedAutoModeByDialogId: nextSuppressed,
+      };
+    }),
+
+  transferWorkspaceState: (fromKey, toKey) =>
+    set((state) => {
+      if (fromKey === toKey) return state;
+      const mode = state.workspaceModeByDialogId[fromKey];
+      const collapsed = state.workbenchCollapsedByDialogId[fromKey];
+      const suppressed = state.suppressedAutoModeByDialogId[fromKey];
+
+      const nextModes = { ...state.workspaceModeByDialogId };
+      const nextCollapsed = { ...state.workbenchCollapsedByDialogId };
+      const nextSuppressed = { ...state.suppressedAutoModeByDialogId };
+
+      delete nextModes[fromKey];
+      delete nextCollapsed[fromKey];
+      delete nextSuppressed[fromKey];
+
+      if (mode && mode !== "chat") nextModes[toKey] = mode;
+      if (collapsed) nextCollapsed[toKey] = true;
+      if (suppressed) nextSuppressed[toKey] = suppressed;
+
+      persistWorkspaceModes(nextModes);
+      return {
+        workspaceModeByDialogId: nextModes,
+        workbenchCollapsedByDialogId: nextCollapsed,
+        suppressedAutoModeByDialogId: nextSuppressed,
+      };
+    }),
+
+  clearWorkspaceMode: (dialogKey) =>
+    set((state) => {
+      const hasMode = dialogKey in state.workspaceModeByDialogId;
+      const hasCollapsed = dialogKey in state.workbenchCollapsedByDialogId;
+      const hasSuppressed = dialogKey in state.suppressedAutoModeByDialogId;
+      if (!hasMode && !hasCollapsed && !hasSuppressed) return state;
+
+      const nextModes = { ...state.workspaceModeByDialogId };
+      const nextCollapsed = { ...state.workbenchCollapsedByDialogId };
+      const nextSuppressed = { ...state.suppressedAutoModeByDialogId };
+      delete nextModes[dialogKey];
+      delete nextCollapsed[dialogKey];
+      delete nextSuppressed[dialogKey];
+
+      persistWorkspaceModes(nextModes);
+      return {
+        workspaceModeByDialogId: nextModes,
+        workbenchCollapsedByDialogId: nextCollapsed,
+        suppressedAutoModeByDialogId: nextSuppressed,
+      };
+    }),
+
+  setWorkbenchWidthPct: (pct) =>
+    set((state) => {
+      const clamped = clampWorkbenchWidthPct(pct);
+      if (state.workbenchWidthPct === clamped) return state;
+      persistWorkbenchWidthPct(clamped);
+      return { workbenchWidthPct: clamped };
+    }),
+
+  setCodeTab: (codeTab) => set({ codeTab }),
 
   setDialogScrollTop: (dialogKey, scrollTop) =>
     set((state) => {

@@ -597,6 +597,27 @@ paths:
         "200":
           description: Квота откалибрована
 
+  /providers/{provider_id}/limits:
+    put:
+      tags: [Providers & Proxies]
+      summary: Настройка скользящих лимитов токенов и запросов провайдера (5ч/7д/30д/rpm/rpd)
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderLimitProfileUpdate" }
+      responses:
+        "200":
+          description: Профиль лимитов обновлён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderLimitProfile" }
+
   /proxies:
     get:
       tags: [Providers & Proxies]
@@ -1637,6 +1658,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LlmOpsAnalytics" }
 
+  /analytics/tokens/summary:
+    get:
+      tags: [LLMOps]
+      summary: Нестираемый калькулятор токенов (lifetime, по чатам включая удалённые, проектам и моделям)
+      responses:
+        "200":
+          description: Сводка токенов
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokensSummaryResponse" }
+
+  /analytics/quotas:
+    get:
+      tags: [LLMOps]
+      summary: Скользящие окна квот провайдеров (5ч / 7д / 30д / rpm / rpd), остаток и время до сброса
+      responses:
+        "200":
+          description: Квоты скользящих окон
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QuotasAnalyticsResponse" }
+
 components:
   securitySchemes:
     BootBearerAuth:
@@ -2646,3 +2689,152 @@ components:
         by_day:
           type: array
           items: { $ref: "#/components/schemas/LlmOpsDayBreakdown" }
+
+    TokenConversationBreakdown:
+      type: object
+      required: [title, is_deleted, requests, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost_usd, cost_rub]
+      properties:
+        conversation_id: { type: [string, "null"] }
+        title: { type: string }
+        project_id: { type: [string, "null"] }
+        project_name: { type: [string, "null"] }
+        is_deleted: { type: boolean }
+        requests: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        reasoning_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+        last_used_at: { type: [string, "null"] }
+
+    TokenProjectBreakdown:
+      type: object
+      required: [project_name, is_deleted, requests, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost_usd, cost_rub]
+      properties:
+        project_id: { type: [string, "null"] }
+        project_name: { type: string }
+        is_deleted: { type: boolean }
+        requests: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        reasoning_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+
+    TokenModelBreakdown:
+      type: object
+      required: [provider_id, model_id, cost_tier, requests, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, cost_usd, cost_rub]
+      properties:
+        provider_id: { type: string }
+        model_id: { type: string }
+        cost_tier: { type: string }
+        requests: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        reasoning_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_rub: { type: number }
+
+    TokensSummaryResponse:
+      type: object
+      required:
+        - lifetime_requests
+        - lifetime_prompt_tokens
+        - lifetime_completion_tokens
+        - lifetime_reasoning_tokens
+        - lifetime_total_tokens
+        - lifetime_cost_usd
+        - lifetime_cost_rub
+        - deleted_conversations_tokens
+        - deleted_conversations_count
+        - fx_usd_rub
+        - by_conversation
+        - by_project
+        - by_model
+      properties:
+        lifetime_requests: { type: integer }
+        lifetime_prompt_tokens: { type: integer }
+        lifetime_completion_tokens: { type: integer }
+        lifetime_reasoning_tokens: { type: integer }
+        lifetime_total_tokens: { type: integer }
+        lifetime_cost_usd: { type: number }
+        lifetime_cost_rub: { type: number }
+        deleted_conversations_tokens: { type: integer }
+        deleted_conversations_count: { type: integer }
+        fx_usd_rub: { type: number }
+        by_conversation:
+          type: array
+          items: { $ref: "#/components/schemas/TokenConversationBreakdown" }
+        by_project:
+          type: array
+          items: { $ref: "#/components/schemas/TokenProjectBreakdown" }
+        by_model:
+          type: array
+          items: { $ref: "#/components/schemas/TokenModelBreakdown" }
+
+    ProviderLimitProfileUpdate:
+      type: object
+      required: [limit_5h_tokens, limit_7d_tokens, limit_30d_tokens, rpm_limit, rpd_requests]
+      properties:
+        limit_5h_tokens: { type: integer, minimum: 0 }
+        limit_7d_tokens: { type: integer, minimum: 0 }
+        limit_30d_tokens: { type: integer, minimum: 0 }
+        rpm_limit: { type: integer, minimum: 0 }
+        rpd_requests: { type: integer, minimum: 0 }
+
+    ProviderLimitProfile:
+      type: object
+      required: [provider_id, limit_5h_tokens, limit_7d_tokens, limit_30d_tokens, rpm_limit, rpd_requests]
+      properties:
+        provider_id: { type: string }
+        limit_5h_tokens: { type: integer }
+        limit_7d_tokens: { type: integer }
+        limit_30d_tokens: { type: integer }
+        rpm_limit: { type: integer }
+        rpd_requests: { type: integer }
+        updated_at: { type: [string, "null"] }
+
+    QuotaWindowUsage:
+      type: object
+      required: [window_key, label, unit, used, limit, exhausted]
+      properties:
+        window_key: { type: string, enum: ["5h", "7d", "30d", "rpm", "rpd"] }
+        label: { type: string }
+        unit: { type: string, enum: ["tokens", "requests"] }
+        used: { type: integer }
+        limit: { type: integer }
+        remaining: { type: [integer, "null"] }
+        pct_remaining: { type: [number, "null"] }
+        exhausted: { type: boolean }
+        reset_at: { type: [string, "null"] }
+        seconds_until_reset: { type: [integer, "null"] }
+
+    ProviderSlidingQuotaStatus:
+      type: object
+      required: [provider_id, display_name, contour, enabled, health, circuit_state, limits, windows, any_exhausted]
+      properties:
+        provider_id: { type: string }
+        display_name: { type: string }
+        contour: { $ref: "#/components/schemas/Contour" }
+        enabled: { type: boolean }
+        health: { type: string, enum: [HEALTHY, DEGRADED, UNAVAILABLE, GEO_BLOCKED] }
+        circuit_state: { $ref: "#/components/schemas/CircuitState" }
+        cooldown_until: { type: [string, "null"] }
+        limits: { $ref: "#/components/schemas/ProviderLimitProfile" }
+        windows:
+          type: array
+          items: { $ref: "#/components/schemas/QuotaWindowUsage" }
+        any_exhausted: { type: boolean }
+        min_pct_remaining: { type: [number, "null"] }
+
+    QuotasAnalyticsResponse:
+      type: object
+      required: [generated_at, providers]
+      properties:
+        generated_at: { type: string }
+        providers:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderSlidingQuotaStatus" }

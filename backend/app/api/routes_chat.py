@@ -150,8 +150,12 @@ def _receipt_ws_payload(
 async def _pick_next_fallback_route(
     container: AppContainer,
     remaining_candidates: list[SelectedRoute],
+    failed_providers: set[str] | None = None,
 ) -> tuple[int, SelectedRoute] | None:
+    blocked_providers = failed_providers or set()
     for offset, cand in enumerate(remaining_candidates):
+        if cand.provider.id in blocked_providers:
+            continue
         cb_ok, _, _ = await container.circuit_breaker.can_execute(cand.provider.id)
         if not cb_ok:
             continue
@@ -181,6 +185,7 @@ async def _stream_chat_task(
     active_idx = 0
     active_route = candidate_routes[0]
     active_receipt = receipt
+    failed_providers: set[str] = set()
 
     try:
         # Yield briefly so the HTTP 202 response can reach the client before deltas fly.
@@ -193,6 +198,23 @@ async def _stream_chat_task(
             current_route = candidate_routes[active_idx]
             active_route = current_route
             try:
+                cb_ok, _cb_state, cb_reason = await container.circuit_breaker.can_execute(
+                    current_route.provider.id
+                )
+                if not cb_ok:
+                    raise ProviderCallError(
+                        cb_reason or f"Circuit breaker OPEN for {current_route.provider.id}",
+                        error_code="CIRCUIT_OPEN",
+                    )
+                quota_ok, quota_reason = await container.quota_ledger.has_available_quota(
+                    current_route.provider.id
+                )
+                if not quota_ok:
+                    raise ProviderCallError(
+                        quota_reason or f"Quota exhausted for {current_route.provider.id}",
+                        error_code="QUOTA_EXHAUSTED",
+                    )
+
                 adapter = container.registry.resolve_adapter(current_route.provider)
                 if adapter is None:
                     raise ProviderCallError(
@@ -226,18 +248,24 @@ async def _stream_chat_task(
                 break
             except ProviderCallError as exc:
                 safe_msg = container.redactor.redact(exc.message)
-                await container.circuit_breaker.record_failure(
-                    current_route.provider.id,
-                    status_code=exc.status_code,
-                    error_code=exc.error_code,
-                    message=safe_msg,
-                    retry_after_sec=exc.retry_after_sec,
-                    geo_blocked=exc.is_geo_blocked,
-                )
+                failed_providers.add(current_route.provider.id)
+                if exc.error_code not in {"CIRCUIT_OPEN", "QUOTA_EXHAUSTED"}:
+                    await container.circuit_breaker.record_failure(
+                        current_route.provider.id,
+                        status_code=exc.status_code,
+                        error_code=exc.error_code,
+                        message=safe_msg,
+                        retry_after_sec=exc.retry_after_sec,
+                        geo_blocked=exc.is_geo_blocked,
+                    )
 
                 # Runtime automatic fallback only before first token arrives to client
                 next_pick = (
-                    await _pick_next_fallback_route(container, candidate_routes[active_idx + 1 :])
+                    await _pick_next_fallback_route(
+                        container,
+                        candidate_routes[active_idx + 1 :],
+                        failed_providers=failed_providers,
+                    )
                     if not accumulated
                     else None
                 )
@@ -329,6 +357,7 @@ async def _stream_chat_task(
             reasoning_tokens=reasoning_tokens,
             latency_ms=latency_ms,
             escalated=escalated,
+            conversation_id=conversation_id,
         )
 
         await container.ws_hub.broadcast(

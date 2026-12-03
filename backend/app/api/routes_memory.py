@@ -8,8 +8,12 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import ContainerDep
 from app.core.models import (
+    AuditSeverity,
     ObsidianConfigRequest,
+    ObsidianGraphResponse,
     ObsidianNoteDetail,
+    ObsidianNoteSaveRequest,
+    ObsidianNoteSaveResponse,
     ObsidianNoteSummary,
     ObsidianReindexRequest,
     ObsidianReindexResponse,
@@ -104,3 +108,46 @@ async def read_obsidian_note(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error_code": "NOTE_NOT_FOUND", "message": str(exc)},
         ) from exc
+
+
+@router.put("/note", response_model=ObsidianNoteSaveResponse)
+async def save_obsidian_note(
+    body: ObsidianNoteSaveRequest,
+    container: ContainerDep,
+) -> ObsidianNoteSaveResponse:
+    try:
+        saved = await container.obsidian_search.save_note(
+            raw_path=body.path,
+            content=body.content,
+        )
+    except PathSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "PATH_SECURITY_ERROR", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "INVALID_NOTE_PATH", "message": str(exc)},
+        ) from exc
+
+    await container.audit.log_event(
+        event_type="OBSIDIAN_NOTE_SAVED",
+        actor="user",
+        severity=AuditSeverity.INFO,
+        target_type="obsidian_note",
+        target_id=saved.rel_path,
+        payload={
+            "created": saved.created,
+            "chunks_count": saved.chunks_count,
+        },
+    )
+    return saved
+
+
+@router.get("/graph", response_model=ObsidianGraphResponse)
+async def get_obsidian_graph(
+    container: ContainerDep,
+    max_nodes: Annotated[int, Query(ge=1, le=1000)] = 250,
+) -> ObsidianGraphResponse:
+    return await container.obsidian_search.build_graph(max_nodes=max_nodes)

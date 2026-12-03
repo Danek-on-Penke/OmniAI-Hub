@@ -6,7 +6,7 @@ import math
 
 from app.memory.context_builder import extract_inline_mentions
 from app.memory.embeddings import EMBEDDING_DIM, LocalDeterministicEmbedder
-from app.memory.obsidian_parser import parse_obsidian_markdown
+from app.memory.obsidian_parser import extract_graph_links, parse_obsidian_markdown
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -102,3 +102,22 @@ def test_extract_inline_mentions_supports_quoted_and_unquoted_refs() -> None:
     assert skills == ["meta-feature-delivery"]
     assert obs == ["гибридный поиск", "notes/arch.md"]
     assert files == ["backend/app/main.py"]
+
+
+def test_extract_graph_links_parses_wikilinks_and_relative_markdown_links() -> None:
+    raw = """---
+tags: [graph]
+---
+See [[Target Note|Alias]] and [[Another#Heading]] plus [Guide](../Daily/Guide.md#step-1).
+Ignore [External](https://example.com/a.md), [Anchor](#local), and ![Img](pic.png).
+
+```markdown
+[[CodeFenceLink]] and [Code](ignored.md)
+```
+"""
+    links = extract_graph_links(raw)
+    assert links == [
+        ("Target Note", "wikilink"),
+        ("Another", "wikilink"),
+        ("../Daily/Guide.md", "markdown"),
+    ]

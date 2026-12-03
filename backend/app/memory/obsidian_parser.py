@@ -7,7 +7,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import unquote
 
 import yaml
 
@@ -20,6 +21,31 @@ _FRONTMATTER_RE = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.D
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\r\n]+)\)")
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_NON_NOTE_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".bmp",
+    ".ico",
+    ".pdf",
+    ".mp3",
+    ".wav",
+    ".ogg",
+    ".m4a",
+    ".mp4",
+    ".webm",
+    ".mov",
+    ".csv",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".zip",
+}
 _INLINE_TAG_RE = re.compile(
     r"(?:^|\s)#([A-Za-z\u0410-\u042f\u0430-\u044f\u0401\u0451_][A-Za-z\u0410-\u042f\u0430-\u044f\u0401\u04510-9_\-/]{0,63})"
 )
@@ -145,6 +171,81 @@ def _extract_wikilinks(body: str) -> list[str]:
                 ordered.append(target)
 
     return ordered
+
+
+def _normalize_wikilink_target(raw_link: str) -> str | None:
+    target = raw_link.strip().split("|", 1)[0].split("#", 1)[0].strip()
+    if not target:
+        return None
+    target = target.replace("\\", "/")
+    if Path(target).suffix.lower() in _NON_NOTE_EXTENSIONS:
+        return None
+    return target
+
+
+def _normalize_markdown_link_target(raw_href: str) -> str | None:
+    href = raw_href.strip()
+    if not href:
+        return None
+    if href.startswith("<") and ">" in href:
+        href = href[1 : href.index(">")].strip()
+    else:
+        title_match = re.match(r'^(.+?)\s+(?:"[^"]*"|\'[^\']*\')\s*$', href)
+        if title_match:
+            href = title_match.group(1).strip()
+
+    href = href.split("#", 1)[0].split("?", 1)[0].strip()
+    if not href:
+        return None
+    href = unquote(href).replace("\\", "/")
+    if href.startswith("//") or _URI_SCHEME_RE.match(href):
+        return None
+
+    suffix = Path(href).suffix.lower()
+    if suffix and suffix not in {".md", ".markdown"}:
+        return None
+    return href
+
+
+def extract_graph_links(raw_text: str) -> list[tuple[str, Literal["wikilink", "markdown"]]]:
+    """Extract normalized [[wikilink]] and relative [text](note.md) references outside code fences."""
+    _frontmatter, body = _split_frontmatter(raw_text)
+    links: list[tuple[str, Literal["wikilink", "markdown"]]] = []
+    seen: set[tuple[str, Literal["wikilink", "markdown"]]] = set()
+    in_fence = False
+    fence_marker = ""
+
+    for line in body.splitlines():
+        fence_match = _FENCE_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_marker = marker
+            elif marker == fence_marker:
+                in_fence = False
+                fence_marker = ""
+            continue
+        if in_fence:
+            continue
+
+        for match in _WIKILINK_RE.finditer(line):
+            normalized = _normalize_wikilink_target(match.group(1))
+            if normalized:
+                pair: tuple[str, Literal["wikilink", "markdown"]] = (normalized, "wikilink")
+                if pair not in seen:
+                    seen.add(pair)
+                    links.append(pair)
+
+        for match in _MD_LINK_RE.finditer(line):
+            normalized = _normalize_markdown_link_target(match.group(1))
+            if normalized:
+                pair = (normalized, "markdown")
+                if pair not in seen:
+                    seen.add(pair)
+                    links.append(pair)
+
+    return links
 
 
 def _split_blocks_preserving_code_and_tables(text: str) -> list[str]:

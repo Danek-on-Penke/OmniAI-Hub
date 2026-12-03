@@ -19,6 +19,8 @@ from app.core.models import (
     LlmOpsCategoryBreakdown,
     LlmOpsDayBreakdown,
     LlmOpsProviderBreakdown,
+    QuotasAnalyticsResponse,
+    TokensSummaryResponse,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["System"])
@@ -274,3 +276,13 @@ async def get_llmops_analytics(container: ContainerDep) -> LlmOpsAnalytics:
         by_category=by_category,
         by_day=by_day,
     )
+
+
+@router.get("/analytics/tokens/summary", response_model=TokensSummaryResponse, tags=["LLMOps"])
+async def get_tokens_summary(container: ContainerDep) -> TokensSummaryResponse:
+    return await container.quota_ledger.get_tokens_summary()
+
+
+@router.get("/analytics/quotas", response_model=QuotasAnalyticsResponse, tags=["LLMOps"])
+async def get_quotas_analytics(container: ContainerDep) -> QuotasAnalyticsResponse:
+    return await container.quota_ledger.get_quotas_analytics()

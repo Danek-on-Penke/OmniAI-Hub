@@ -1065,7 +1065,7 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
         )}
 
         {/* Top Grid: Launch Form (Left) & Live Stage Progress (Right) */}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="motion-stagger grid grid-cols-1 gap-5 xl:grid-cols-12">
           {/* Dynamic Form Card */}
           <section className="glass-inner-card rounded-[20px] p-5 xl:col-span-6">
             {selectedManifest ? (
@@ -1415,7 +1415,7 @@ export function PipelinesView({ apiClient, activeProject }: PipelinesViewProps) 
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="motion-stagger grid grid-cols-1 gap-4 xl:grid-cols-12">
             {/* Artifact List */}
             <div className="max-h-[540px] space-y-2 overflow-y-auto pr-1 xl:col-span-5">
               {filteredArtifacts.length === 0 ? (

@@ -185,6 +185,21 @@ def compute_audit_entry_hash(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _default_provider_limits(provider: ProviderConfig) -> tuple[int, int, int, int, int]:
+    """Return sensible default (5h, 7d, 30d, rpm, rpd) limits for seeded providers."""
+    if provider.id in {"mock", "mock_cli"} or provider.quota.quota_mode == QuotaMode.UNLIMITED_LOCAL:
+        return (0, 0, 0, 0, 0)
+    if provider.contour == Contour.CLI_AGENT_BRIDGE:
+        return (500_000, 3_500_000, 12_000_000, 20, 300)
+    if provider.contour == Contour.WEB_HANDOFF:
+        return (150_000, 900_000, 3_000_000, 10, 80)
+    if provider.id == "gemini":
+        return (400_000, 2_500_000, 10_000_000, 15, 500)
+    if provider.id == "openrouter":
+        return (500_000, 3_000_000, 10_000_000, 20, 200)
+    return (600_000, 4_000_000, 15_000_000, 30, 1000)
+
+
 class DatabaseManager:
     """Manages SQLite WAL initialization, short-lived connections, audit log, and registry sync."""
 
@@ -204,14 +219,127 @@ class DatabaseManager:
             vec_loaded = False if force_disable_vec else await try_load_sqlite_vec(conn)
             self.sqlite_vec_available = vec_loaded
 
+            # Pre-migrate usage_ledger columns if an existing Stage 0-1 DB is upgraded
+            # so indexes inside database.sql apply cleanly.
+            await self._migrate_usage_ledger_snapshots(conn, backfill=False)
             effective_sql = ddl_sql if vec_loaded else _VEC0_DDL_PATTERN.sub("", ddl_sql)
             await conn.executescript(effective_sql)
             await self._migrate_pipeline_artifacts_html_check(conn)
+            await self._migrate_usage_ledger_snapshots(conn, backfill=True)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
         finally:
             await conn.close()
+
+    @staticmethod
+    async def _migrate_usage_ledger_snapshots(
+        conn: aiosqlite.Connection,
+        *,
+        backfill: bool = True,
+    ) -> None:
+        """Idempotently add indestructible snapshot columns and backfill usage_ledger."""
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'usage_ledger';"
+        )
+        row = await cur.fetchone()
+        await cur.close()
+        if row is None:
+            return
+
+        info_cur = await conn.execute("PRAGMA table_info(usage_ledger);")
+        existing_cols = {str(col[1]) for col in await info_cur.fetchall()}
+        await info_cur.close()
+
+        migrations: list[tuple[str, str]] = [
+            ("conversation_id", "ALTER TABLE usage_ledger ADD COLUMN conversation_id TEXT;"),
+            (
+                "conversation_title_snapshot",
+                "ALTER TABLE usage_ledger ADD COLUMN conversation_title_snapshot TEXT NOT NULL DEFAULT '';",
+            ),
+            ("project_id", "ALTER TABLE usage_ledger ADD COLUMN project_id TEXT;"),
+            (
+                "project_name_snapshot",
+                "ALTER TABLE usage_ledger ADD COLUMN project_name_snapshot TEXT NOT NULL DEFAULT '';",
+            ),
+            ("total_tokens", "ALTER TABLE usage_ledger ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0;"),
+        ]
+        added_any = False
+        for col_name, ddl in migrations:
+            if col_name not in existing_cols:
+                await conn.execute(ddl)
+                added_any = True
+
+        if backfill:
+            # Backfill total_tokens and missing snapshots from live routing_receipts/conversations/projects.
+            await conn.execute(
+                """
+                UPDATE usage_ledger
+                SET total_tokens = prompt_tokens + completion_tokens + reasoning_tokens
+                WHERE total_tokens = 0 AND (prompt_tokens + completion_tokens + reasoning_tokens) > 0;
+                """
+            )
+            tbl_cur = await conn.execute(
+                """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'table' AND name IN ('routing_receipts', 'conversations', 'projects');
+                """
+            )
+            tbl_cnt = int((await tbl_cur.fetchone() or [0])[0])
+            await tbl_cur.close()
+            if tbl_cnt == 3:
+                await conn.execute(
+                    """
+                    UPDATE usage_ledger
+                    SET
+                        conversation_id = COALESCE(
+                            conversation_id,
+                            (SELECT rr.conversation_id FROM routing_receipts rr WHERE rr.id = usage_ledger.receipt_id)
+                        ),
+                        conversation_title_snapshot = CASE
+                            WHEN conversation_title_snapshot = '' THEN COALESCE(
+                                (
+                                    SELECT c.title
+                                    FROM routing_receipts rr
+                                    JOIN conversations c ON c.id = rr.conversation_id
+                                    WHERE rr.id = usage_ledger.receipt_id
+                                ),
+                                ''
+                            )
+                            ELSE conversation_title_snapshot
+                        END,
+                        project_id = COALESCE(
+                            project_id,
+                            (
+                                SELECT c.project_id
+                                FROM routing_receipts rr
+                                JOIN conversations c ON c.id = rr.conversation_id
+                                WHERE rr.id = usage_ledger.receipt_id
+                            )
+                        ),
+                        project_name_snapshot = CASE
+                            WHEN project_name_snapshot = '' THEN COALESCE(
+                                (
+                                    SELECT p.name
+                                    FROM routing_receipts rr
+                                    JOIN conversations c ON c.id = rr.conversation_id
+                                    JOIN projects p ON p.id = c.project_id
+                                    WHERE rr.id = usage_ledger.receipt_id
+                                ),
+                                ''
+                            )
+                            ELSE project_name_snapshot
+                        END
+                    WHERE receipt_id IS NOT NULL
+                      AND (conversation_id IS NULL OR conversation_title_snapshot = '');
+                    """
+                )
+        await conn.commit()
+        if added_any:
+            logger.info(
+                "Migrated usage_ledger with snapshot & total_tokens columns.",
+                extra={"event": "db_migrate_usage_ledger_snapshots"},
+            )
 
     @staticmethod
     async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:
@@ -519,6 +647,17 @@ class DatabaseManager:
                             now,
                         ),
                     )
+
+                lim_5h, lim_7d, lim_30d, lim_rpm, lim_rpd = _default_provider_limits(provider)
+                await conn.execute(
+                    """
+                    INSERT OR IGNORE INTO provider_limit_profiles (
+                        provider_id, limit_5h_tokens, limit_7d_tokens, limit_30d_tokens,
+                        rpm_limit, rpd_requests, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (provider.id, lim_5h, lim_7d, lim_30d, lim_rpm, lim_rpd, now),
+                )
 
             await conn.commit()
         finally:

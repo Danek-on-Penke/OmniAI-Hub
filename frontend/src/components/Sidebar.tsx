@@ -5,7 +5,6 @@ import {
   BarChart3,
   BrainCircuit,
   Check,
-  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   Folder,
@@ -28,7 +27,9 @@ import { useHubStore, type MainView } from "../store/useHubStore";
 import type {
   ConversationSummary,
   LlmOpsAnalytics,
+  ProviderSlidingQuotaStatus,
   ProviderStatus,
+  QuotasAnalyticsResponse,
 } from "../types/api";
 
 export type OrchestratorNavIndicator = "idle" | "running" | "approval";
@@ -38,6 +39,7 @@ interface SidebarProps {
   activeConversationId: string | null;
   providers: ProviderStatus[];
   analytics: LlmOpsAnalytics | undefined;
+  quotasAnalytics?: QuotasAnalyticsResponse;
   activeView: MainView;
   pendingApprovalsCount: number;
   orchestratorIndicator?: OrchestratorNavIndicator;
@@ -94,6 +96,7 @@ export function Sidebar({
   activeConversationId,
   providers,
   analytics,
+  quotasAnalytics,
   activeView,
   pendingApprovalsCount,
   orchestratorIndicator = "idle",
@@ -561,14 +564,27 @@ export function Sidebar({
 
   return (
     <aside className="glass-smoked lg-glass relative flex h-full w-64 shrink-0 flex-col rounded-[26px]">
-      {/* Brand + Smoked Glass New Chat Pill */}
+      {/* Brand (clickable -> Home Overview) + Smoked Glass New Chat Pill */}
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3.5">
-        <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => onChangeView("home")}
+          aria-current={activeView === "home" ? "page" : undefined}
+          title="Главная страница OmniAI Hub"
+          className={`tactile-btn -ml-1.5 flex items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/45 ${
+            activeView === "home"
+              ? "bg-[rgba(184,104,62,0.22)] ring-1 ring-[#D9956E]/55"
+              : "hover:bg-white/[0.06]"
+          }`}
+        >
           <div
             className="flex h-7 w-7 items-center justify-center rounded-full border shadow-sm"
             style={{
               background: "rgba(255, 255, 255, 0.08)",
-              borderColor: "rgba(217, 149, 110, 0.42)",
+              borderColor:
+                activeView === "home"
+                  ? "rgba(224, 152, 108, 0.72)"
+                  : "rgba(217, 149, 110, 0.42)",
               boxShadow: "inset 0 1px 0 rgba(255, 232, 218, 0.32)",
             }}
           >
@@ -582,7 +598,7 @@ export function Sidebar({
           <span className="text-sm font-semibold tracking-tight text-[var(--sidebar-text)]">
             OmniAI Hub
           </span>
-        </div>
+        </button>
 
         <button
           type="button"
@@ -681,11 +697,11 @@ export function Sidebar({
               aria-expanded={projectsSectionOpen}
               className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-[var(--sidebar-muted)] transition hover:text-[var(--sidebar-text)]"
             >
-              {projectsSectionOpen ? (
-                <ChevronDown className="h-3 w-3" />
-              ) : (
-                <ChevronRight className="h-3 w-3" />
-              )}
+              <ChevronRight
+                className={`h-3 w-3 transition-transform duration-[460ms] [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] ${
+                  projectsSectionOpen ? "rotate-90" : "rotate-0"
+                }`}
+              />
               <span>Проекты</span>
             </button>
 
@@ -730,109 +746,148 @@ export function Sidebar({
             </div>
           )}
 
-          {projectsSectionOpen && chatProjects.length > 0 && (
-            <ul className="space-y-1">
-              {chatProjects.map((proj) => {
-                const projDialogs = projectDialogsMap.get(proj.id) ?? [];
-                const isEditingProj = editingProjectId === proj.id;
-                return (
-                  <li key={proj.id}>
-                    <div className="group flex items-center justify-between gap-1 rounded-xl px-2 py-1 transition hover:bg-white/[0.06]">
-                      {isEditingProj ? (
-                        <input
-                          type="text"
-                          value={editingProjectName}
-                          autoFocus
-                          onChange={(e) =>
-                            setEditingProjectName(e.target.value)
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleRenameProjectSubmit(proj.id);
-                            } else if (e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              cancelInlineEditRef.current = true;
-                              setEditingProjectId(null);
-                              setEditingProjectName("");
-                            }
-                          }}
-                          onBlur={() => handleRenameProjectSubmit(proj.id)}
-                          aria-label="Переименовать проект"
-                          className="min-w-0 flex-1 rounded-lg border border-[#D9956E]/55 bg-black/25 px-2 py-0.5 text-xs text-[#FBF6F0] outline-none"
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => toggleChatProjectCollapsed(proj.id)}
-                          aria-expanded={!proj.collapsed}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-[var(--sidebar-secondary)] transition hover:text-[#FBF6F0]"
-                        >
-                          {proj.collapsed ? (
-                            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--sidebar-muted)]" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3 shrink-0 text-[var(--sidebar-muted)]" />
-                          )}
-                          {proj.collapsed ? (
-                            <Folder className="h-3.5 w-3.5 shrink-0 text-[#D9956E]" />
-                          ) : (
-                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#D9956E]" />
-                          )}
-                          <span className="truncate font-medium">
-                            {proj.name}
-                          </span>
-                        </button>
-                      )}
-
-                      {!isEditingProj && (
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-                          <button
-                            type="button"
-                            title="Переименовать проект"
-                            aria-label={`Переименовать проект ${proj.name}`}
-                            onClick={() => {
-                              cancelInlineEditRef.current = false;
-                              setEditingProjectId(proj.id);
-                              setEditingProjectName(proj.name);
-                            }}
-                            className="rounded-md p-1 text-[var(--sidebar-muted)] hover:bg-white/10 hover:text-[#FBF6F0]"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Удалить проект (чаты останутся в общем списке)"
-                            aria-label={`Удалить проект ${proj.name}`}
-                            onClick={() => deleteChatProject(proj.id)}
-                            className="rounded-md p-1 text-[var(--sidebar-muted)] hover:bg-rose-500/20 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {!proj.collapsed && (
-                      <div className="ml-2.5 mt-0.5 border-l border-white/10 pl-2">
-                        {projDialogs.length === 0 ? (
-                          <div className="px-2 py-1 text-[11px] text-[var(--sidebar-muted)]/75">
-                            Переместите чат через •••
-                          </div>
-                        ) : (
-                          <ul className="space-y-0.5">
-                            {projDialogs.map((conv) =>
-                              renderDialogRow(conv, true),
+          {chatProjects.length > 0 && (() => {
+            const hasOpenMenuInProjects = chatProjects.some((proj) =>
+              (projectDialogsMap.get(proj.id) ?? []).some(
+                (conv) => conv.id === openMenuDialogId,
+              ),
+            );
+            return (
+              <div
+                className="glass-accordion"
+                data-open={projectsSectionOpen ? "true" : "false"}
+                aria-hidden={!projectsSectionOpen}
+              >
+                <div
+                  className={`glass-accordion-inner ${
+                    projectsSectionOpen && hasOpenMenuInProjects
+                      ? "overflow-visible"
+                      : "overflow-hidden"
+                  }`}
+                >
+                  <ul className="space-y-1">
+                    {chatProjects.map((proj) => {
+                      const projDialogs = projectDialogsMap.get(proj.id) ?? [];
+                      const isEditingProj = editingProjectId === proj.id;
+                      const isExpanded = !proj.collapsed;
+                      const hasOpenMenuHere = projDialogs.some(
+                        (conv) => conv.id === openMenuDialogId,
+                      );
+                      return (
+                        <li key={proj.id}>
+                          <div className="group flex items-center justify-between gap-1 rounded-xl px-2 py-1 transition hover:bg-white/[0.06]">
+                            {isEditingProj ? (
+                              <input
+                                type="text"
+                                value={editingProjectName}
+                                autoFocus
+                                onChange={(e) =>
+                                  setEditingProjectName(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleRenameProjectSubmit(proj.id);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    cancelInlineEditRef.current = true;
+                                    setEditingProjectId(null);
+                                    setEditingProjectName("");
+                                  }
+                                }}
+                                onBlur={() => handleRenameProjectSubmit(proj.id)}
+                                aria-label="Переименовать проект"
+                                className="min-w-0 flex-1 rounded-lg border border-[#D9956E]/55 bg-black/25 px-2 py-0.5 text-xs text-[#FBF6F0] outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  toggleChatProjectCollapsed(proj.id)
+                                }
+                                aria-expanded={isExpanded}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-[var(--sidebar-secondary)] transition hover:text-[#FBF6F0]"
+                              >
+                                <ChevronRight
+                                  className={`h-3 w-3 shrink-0 text-[var(--sidebar-muted)] transition-transform duration-[460ms] [transition-timing-function:cubic-bezier(0.16,1,0.3,1)] ${
+                                    isExpanded ? "rotate-90" : "rotate-0"
+                                  }`}
+                                />
+                                {proj.collapsed ? (
+                                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#D9956E]" />
+                                ) : (
+                                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#D9956E]" />
+                                )}
+                                <span className="truncate font-medium">
+                                  {proj.name}
+                                </span>
+                              </button>
                             )}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+
+                            {!isEditingProj && (
+                              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                                <button
+                                  type="button"
+                                  title="Переименовать проект"
+                                  aria-label={`Переименовать проект ${proj.name}`}
+                                  onClick={() => {
+                                    cancelInlineEditRef.current = false;
+                                    setEditingProjectId(proj.id);
+                                    setEditingProjectName(proj.name);
+                                  }}
+                                  className="rounded-md p-1 text-[var(--sidebar-muted)] hover:bg-white/10 hover:text-[#FBF6F0]"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Удалить проект (чаты останутся в общем списке)"
+                                  aria-label={`Удалить проект ${proj.name}`}
+                                  onClick={() => deleteChatProject(proj.id)}
+                                  className="rounded-md p-1 text-[var(--sidebar-muted)] hover:bg-rose-500/20 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div
+                            className="glass-accordion"
+                            data-open={isExpanded ? "true" : "false"}
+                            aria-hidden={!isExpanded}
+                          >
+                            <div
+                              className={`glass-accordion-inner ${
+                                isExpanded && hasOpenMenuHere
+                                  ? "overflow-visible"
+                                  : "overflow-hidden"
+                              }`}
+                            >
+                              <div className="ml-2.5 mt-0.5 border-l border-white/10 pl-2">
+                                {projDialogs.length === 0 ? (
+                                  <div className="px-2 py-1 text-[11px] text-[var(--sidebar-muted)]/75">
+                                    Переместите чат через •••
+                                  </div>
+                                ) : (
+                                  <ul className="space-y-0.5">
+                                    {projDialogs.map((conv) =>
+                                      renderDialogRow(conv, true),
+                                    )}
+                                  </ul>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Unassigned Dialogs Section (pinned first) */}
@@ -894,6 +949,19 @@ export function Sidebar({
                 visibleProviders.map((prov) => {
                   const isOpen = prov.circuit_state !== "CLOSED";
                   const isGeoBlocked = prov.health === "GEO_BLOCKED";
+                  const sliding: ProviderSlidingQuotaStatus | undefined =
+                    quotasAnalytics?.providers.find(
+                      (q) => q.provider_id === prov.id,
+                    );
+                  const w5h = sliding?.windows.find(
+                    (w) => w.window_key === "5h" && w.limit > 0,
+                  );
+                  const w7d = sliding?.windows.find(
+                    (w) => w.window_key === "7d" && w.limit > 0,
+                  );
+                  const mainWin = w5h ?? w7d;
+                  const remPct = mainWin?.pct_remaining;
+
                   return (
                     <div
                       key={prov.id}
@@ -908,9 +976,42 @@ export function Sidebar({
                             {prov.display_name}
                           </span>
                         </div>
-                        <div className="tabular-nums mt-0.5 truncate pl-3.5 text-[11px] text-hub-textMuted">
-                          {formatQuotaSummary(prov)}
-                        </div>
+                        {mainWin &&
+                        remPct !== null &&
+                        remPct !== undefined ? (
+                          <div className="mt-1 pl-3.5">
+                            <div className="tabular-nums flex items-center justify-between gap-1 text-[10px] text-hub-textMuted">
+                              <span>
+                                {mainWin.window_key}: ост.{" "}
+                                {Math.round(remPct)}%
+                              </span>
+                              <span>
+                                {(mainWin.remaining ?? 0).toLocaleString(
+                                  "ru-RU",
+                                )}{" "}
+                                tok
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-[#DDD4CA]">
+                              <div
+                                className={`h-full rounded-full ${
+                                  mainWin.exhausted
+                                    ? "bg-rose-600"
+                                    : remPct < 25
+                                      ? "bg-amber-600"
+                                      : "bg-gradient-to-r from-[#9E522A] to-[#D9956E]"
+                                }`}
+                                style={{
+                                  width: `${Math.max(0, Math.min(100, remPct))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="tabular-nums mt-0.5 truncate pl-3.5 text-[11px] text-hub-textMuted">
+                            {formatQuotaSummary(prov)}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">

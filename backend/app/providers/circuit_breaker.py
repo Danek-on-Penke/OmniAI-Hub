@@ -223,7 +223,7 @@ class CircuitBreakerService:
                 new_health = ProviderHealth.GEO_BLOCKED
                 cooldown_until = None
                 opened_now = True
-            elif status_code == 429 or error_code == "RATE_LIMIT":
+            elif status_code in (429, 503) or error_code in {"RATE_LIMIT", "SERVICE_UNAVAILABLE", "QUOTA_EXHAUSTED"}:
                 new_state = CircuitState.OPEN
                 new_health = ProviderHealth.DEGRADED
                 delay = (

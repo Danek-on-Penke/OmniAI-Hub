@@ -189,6 +189,9 @@ class ContextBuilder:
                 )
                 seen_chunk_keys.add(dedupe_key)
                 obsidian_tokens_used += estimate_tokens(packed_chunk)
+                compact_snippet = " ".join(packed_chunk.split())
+                if len(compact_snippet) > 240:
+                    compact_snippet = compact_snippet[:237].rstrip() + "…"
                 obsidian_refs.append(
                     ObsidianRefItem(
                         rel_path=chunk.rel_path,
@@ -196,6 +199,7 @@ class ContextBuilder:
                         heading_path=chunk.heading_path,
                         citation=chunk.citation,
                         rrf_score=chunk.rrf_score,
+                        snippet=compact_snippet,
                     )
                 )
                 obsidian_blocks.append(

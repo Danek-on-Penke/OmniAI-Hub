@@ -15,6 +15,7 @@ from app.core.models import (
     ChatPromptRequest,
     Contour,
     CostPreference,
+    CostTier,
     ObsidianRefItem,
     Project,
     ProviderHealth,
@@ -233,6 +234,39 @@ class Stage1Router:
             if cr.min_complexity <= triage.complexity <= cr.max_complexity:
                 complexity_targets.extend(cr.preferred_targets)
 
+        text_chat_categories = {1, 3, 4, 5, 6, 7, 8, 14, 18, 19, 20, 21, 22, 23, 25}
+        cloud_free_pool = (
+            [
+                "openrouter/deepseek/deepseek-chat-v3-0324:free",
+                "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+                "gemini/gemini-2.5-flash-lite",
+            ]
+            if rule.category_id in text_chat_categories
+            else []
+        )
+        mid_tier_pool = (
+            [
+                "deepseek/deepseek-v3",
+                "deepseek/deepseek-r1",
+                "openrouter/mistralai/mistral-large",
+                "qwen/qwen-max",
+                "openai/gpt-4o-mini",
+                "gigachat/GigaChat-Max",
+            ]
+            if rule.category_id in text_chat_categories
+            else []
+        )
+        flagship_pool = (
+            [
+                "openrouter/anthropic/claude-sonnet-4",
+                "openai/gpt-6-astra",
+                "gemini/gemini-2.5-pro",
+                "moonshot_kimi/kimi-k3.1-pro",
+            ]
+            if rule.category_id in text_chat_categories
+            else []
+        )
+
         ordered: list[str] = []
         if request.cost_preference == CostPreference.LOCAL_ONLY:
             ordered.extend(
@@ -241,24 +275,50 @@ class Stage1Router:
                 if t.startswith("ollama_local/") or "local" in t.split("/", 1)[0]
             )
         elif request.cost_preference == CostPreference.ECO_FIRST:
+            ordered.extend(cloud_free_pool)
             ordered.extend(rule.free_local_targets)
             ordered.extend(complexity_targets)
             ordered.extend(rule.fallback_chain)
+            ordered.extend(mid_tier_pool)
             ordered.extend(rule.top_targets)
         elif request.cost_preference == CostPreference.QUALITY_FIRST:
             ordered.extend(rule.top_targets)
             ordered.extend(rule.escalation_targets)
+            ordered.extend(flagship_pool)
             ordered.extend(complexity_targets)
             ordered.extend(rule.fallback_chain)
             ordered.extend(rule.free_local_targets)
         else:
-            ordered.extend(complexity_targets)
-            ordered.extend(rule.top_targets)
-            ordered.extend(rule.fallback_chain)
-            ordered.extend(rule.free_local_targets)
+            # BALANCED: automatic tier waterfall matched to complexity (1-2: Free/Eco, 3: Balanced, 4-5: Flagship)
+            if triage.complexity <= 2:
+                ordered.extend(cloud_free_pool)
+                ordered.extend(complexity_targets)
+                ordered.extend(rule.free_local_targets)
+                ordered.extend(rule.fallback_chain)
+                ordered.extend(mid_tier_pool)
+                ordered.extend(rule.top_targets)
+            elif triage.complexity == 3:
+                ordered.extend(complexity_targets)
+                ordered.extend(mid_tier_pool)
+                ordered.extend(rule.fallback_chain)
+                ordered.extend(cloud_free_pool)
+                ordered.extend(rule.free_local_targets)
+                ordered.extend(rule.top_targets)
+                ordered.extend(flagship_pool)
+            else:
+                ordered.extend(complexity_targets)
+                ordered.extend(rule.top_targets)
+                ordered.extend(rule.escalation_targets)
+                ordered.extend(flagship_pool)
+                ordered.extend(rule.fallback_chain)
+                ordered.extend(mid_tier_pool)
+                ordered.extend(cloud_free_pool)
+                ordered.extend(rule.free_local_targets)
 
         if self._enable_mock and request.cost_preference != CostPreference.LOCAL_ONLY:
-            if request.cost_preference == CostPreference.QUALITY_FIRST:
+            if request.cost_preference == CostPreference.QUALITY_FIRST or (
+                request.cost_preference == CostPreference.BALANCED and triage.complexity >= 4
+            ):
                 ordered.extend(["mock/mock-reasoning", "mock/mock-fast"])
             else:
                 ordered.extend(["mock/mock-fast", "mock/mock-reasoning"])
@@ -271,12 +331,55 @@ class Stage1Router:
                 deduped.append(item)
         return deduped
 
+    @staticmethod
+    def _sort_refs_by_complexity_tier(
+        refs: list[str],
+        provider_map: dict[str, ProviderStatus],
+        complexity: int,
+    ) -> list[str]:
+        """In BALANCED auto-routing, stably group models by cost_tier for the prompt complexity."""
+        if complexity <= 2:
+            tier_rank = {
+                CostTier.LOCAL_FREE: 0,
+                CostTier.CHEAP_API: 1,
+                CostTier.SUBSCRIPTION: 2,
+                CostTier.FLAGSHIP_API: 3,
+            }
+        elif complexity == 3:
+            tier_rank = {
+                CostTier.CHEAP_API: 0,
+                CostTier.SUBSCRIPTION: 1,
+                CostTier.LOCAL_FREE: 2,
+                CostTier.FLAGSHIP_API: 3,
+            }
+        else:
+            tier_rank = {
+                CostTier.FLAGSHIP_API: 0,
+                CostTier.SUBSCRIPTION: 1,
+                CostTier.CHEAP_API: 2,
+                CostTier.LOCAL_FREE: 3,
+            }
+
+        def _ref_key(ref: str) -> int:
+            pid, slug = ref.split("/", 1) if "/" in ref else (ref, "*")
+            if pid == "mock":
+                return 99
+            prov = provider_map.get(pid)
+            if prov is None:
+                return 50
+            for m in prov.models:
+                if m.model_slug == slug or m.id == ref:
+                    return tier_rank.get(m.cost_tier, 10)
+            return 20
+
+        return sorted(refs, key=_ref_key)
+
     async def select_candidate_routes(
         self,
         request: ChatPromptRequest,
         *,
         extra_context_tokens: int = 0,
-        max_candidates: int = 6,
+        max_candidates: int = 10,
     ) -> tuple[TriageAssessment, list[SelectedRoute], list[str]]:
         """Classify prompt and resolve ordered list of eligible fallback-ready routes."""
         providers = await self._registry.list_providers()
@@ -312,8 +415,14 @@ class Stage1Router:
 
         triage = assessment.triage
         rule = assessment.rule
-        candidate_refs = self._build_candidate_refs(request, triage, rule)
         explicit_pinned = bool(request.explicit_provider_id or request.explicit_model_id)
+        candidate_refs = self._build_candidate_refs(request, triage, rule)
+        if not explicit_pinned and request.cost_preference == CostPreference.BALANCED:
+            candidate_refs = self._sort_refs_by_complexity_tier(
+                candidate_refs,
+                provider_map,
+                triage.complexity,
+            )
         estimated_input_tokens = estimate_tokens(request.prompt) + max(0, extra_context_tokens)
 
         rejection_reasons: list[str] = []
@@ -408,7 +517,20 @@ class Stage1Router:
                             f"({model.cost_tier.value}, {provider.proxy_policy.value}, {assessment.triage_source.value})"
                         )
                         if rejection_reasons:
-                            reason += f"; skipped: {'; '.join(rejection_reasons[:3])}"
+                            meaningful = [
+                                r
+                                for r in rejection_reasons
+                                if "API key not configured" not in r
+                                and "local runtime unavailable" not in r
+                                and "requires later stage" not in r
+                            ]
+                            other = [
+                                r
+                                for r in rejection_reasons
+                                if r not in meaningful
+                            ]
+                            shown_skips = [*dict.fromkeys([*meaningful, *other])][:4]
+                            reason += f"; skipped: {'; '.join(shown_skips)}"
 
                     escalations = list(rule.escalation_targets[:3])
                     if (

@@ -32,7 +32,10 @@ import type {
   McpToolCallResult,
   McpToolInfo,
   ObsidianConfigRequest,
+  ObsidianGraphResponse,
   ObsidianNoteDetail,
+  ObsidianNoteSaveRequest,
+  ObsidianNoteSaveResponse,
   ObsidianNoteSummary,
   ObsidianReindexResponse,
   ObsidianSearchRequest,
@@ -56,16 +59,20 @@ import type {
   ProjectCreateRequest,
   ProjectFileContentResponse,
   ProjectFileEntry,
+  ProviderLimitProfile,
+  ProviderLimitProfileUpdate,
   ProviderStatus,
   ProxyProfileStatus,
   QuotaBucketStatus,
   QuotaCalibrateRequest,
+  QuotasAnalyticsResponse,
   SkillCreateRequest,
   SkillDetail,
   SkillHeader,
   SkillReferenceResponse,
   SkillTemplateResponse,
   StopGenerationResponse,
+  TokensSummaryResponse,
   TriagePreviewResponse,
 } from "../types/api";
 
@@ -353,6 +360,19 @@ export class HubApiClient {
     );
   }
 
+  updateProviderLimits(
+    providerId: string,
+    body: ProviderLimitProfileUpdate,
+  ): Promise<ProviderLimitProfile> {
+    return this.request<ProviderLimitProfile>(
+      `/providers/${encodeURIComponent(providerId)}/limits`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
   listProxies(): Promise<ProxyProfileStatus[]> {
     return this.request<ProxyProfileStatus[]>("/proxies");
   }
@@ -368,6 +388,14 @@ export class HubApiClient {
 
   getLlmOpsAnalytics(): Promise<LlmOpsAnalytics> {
     return this.request<LlmOpsAnalytics>("/analytics/llmops");
+  }
+
+  getTokensSummary(): Promise<TokensSummaryResponse> {
+    return this.request<TokensSummaryResponse>("/analytics/tokens/summary");
+  }
+
+  getQuotasAnalytics(): Promise<QuotasAnalyticsResponse> {
+    return this.request<QuotasAnalyticsResponse>("/analytics/quotas");
   }
 
   listAuditLogs(options?: {
@@ -478,6 +506,24 @@ export class HubApiClient {
     if (section && section.trim()) params.set("section", section.trim());
     return this.request<ObsidianNoteDetail>(
       `/memory/obsidian/note?${params.toString()}`,
+    );
+  }
+
+  saveObsidianNote(
+    path: string,
+    content: string,
+  ): Promise<ObsidianNoteSaveResponse> {
+    const body: ObsidianNoteSaveRequest = { path, content };
+    return this.request<ObsidianNoteSaveResponse>("/memory/obsidian/note", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getObsidianGraph(maxNodes = 250): Promise<ObsidianGraphResponse> {
+    const params = new URLSearchParams({ max_nodes: String(maxNodes) });
+    return this.request<ObsidianGraphResponse>(
+      `/memory/obsidian/graph?${params.toString()}`,
     );
   }
 

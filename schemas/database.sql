@@ -408,26 +408,41 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
 -- 13. Биллинг, LLMOps-журнал и HITL-подтверждения
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS usage_ledger (
-    id                  TEXT PRIMARY KEY,
-    provider_id         TEXT NOT NULL REFERENCES providers(id),
-    model_id            TEXT NOT NULL REFERENCES models(id),
-    receipt_id          TEXT REFERENCES routing_receipts(id) ON DELETE SET NULL,
-    orchestrator_run_id TEXT REFERENCES orchestrator_runs(id) ON DELETE SET NULL,
-    pipeline_run_id     TEXT REFERENCES pipeline_runs(id) ON DELETE SET NULL,
-    category_id         INTEGER NOT NULL CHECK (category_id BETWEEN 1 AND 25),
-    quota_mode          TEXT NOT NULL CHECK (quota_mode IN ('exact_api', 'heuristic_window', 'unlimited_local')),
-    prompt_tokens       INTEGER NOT NULL DEFAULT 0,
-    completion_tokens   INTEGER NOT NULL DEFAULT 0,
-    reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
-    media_units         REAL NOT NULL DEFAULT 0.0,
-    original_currency   TEXT NOT NULL CHECK (original_currency IN ('USD', 'RUB', 'NONE')),
-    original_cost       REAL NOT NULL DEFAULT 0.0,
-    fx_usd_rub          REAL NOT NULL DEFAULT 100.0,
-    cost_usd            REAL NOT NULL DEFAULT 0.0,
-    cost_rub            REAL NOT NULL DEFAULT 0.0,
-    latency_ms          INTEGER NOT NULL DEFAULT 0,
-    escalated           INTEGER NOT NULL DEFAULT 0 CHECK (escalated IN (0, 1)),
-    created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    id                          TEXT PRIMARY KEY,
+    provider_id                 TEXT NOT NULL REFERENCES providers(id),
+    model_id                    TEXT NOT NULL REFERENCES models(id),
+    receipt_id                  TEXT REFERENCES routing_receipts(id) ON DELETE SET NULL,
+    orchestrator_run_id         TEXT REFERENCES orchestrator_runs(id) ON DELETE SET NULL,
+    pipeline_run_id             TEXT REFERENCES pipeline_runs(id) ON DELETE SET NULL,
+    conversation_id             TEXT,
+    conversation_title_snapshot TEXT NOT NULL DEFAULT '',
+    project_id                  TEXT,
+    project_name_snapshot       TEXT NOT NULL DEFAULT '',
+    category_id                 INTEGER NOT NULL CHECK (category_id BETWEEN 1 AND 25),
+    quota_mode                  TEXT NOT NULL CHECK (quota_mode IN ('exact_api', 'heuristic_window', 'unlimited_local')),
+    prompt_tokens               INTEGER NOT NULL DEFAULT 0,
+    completion_tokens           INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens            INTEGER NOT NULL DEFAULT 0,
+    total_tokens                INTEGER NOT NULL DEFAULT 0,
+    media_units                 REAL NOT NULL DEFAULT 0.0,
+    original_currency           TEXT NOT NULL CHECK (original_currency IN ('USD', 'RUB', 'NONE')),
+    original_cost               REAL NOT NULL DEFAULT 0.0,
+    fx_usd_rub                  REAL NOT NULL DEFAULT 100.0,
+    cost_usd                    REAL NOT NULL DEFAULT 0.0,
+    cost_rub                    REAL NOT NULL DEFAULT 0.0,
+    latency_ms                  INTEGER NOT NULL DEFAULT 0,
+    escalated                   INTEGER NOT NULL DEFAULT 0 CHECK (escalated IN (0, 1)),
+    created_at                  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS provider_limit_profiles (
+    provider_id      TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE,
+    limit_5h_tokens  INTEGER NOT NULL DEFAULT 0 CHECK (limit_5h_tokens >= 0),
+    limit_7d_tokens  INTEGER NOT NULL DEFAULT 0 CHECK (limit_7d_tokens >= 0),
+    limit_30d_tokens INTEGER NOT NULL DEFAULT 0 CHECK (limit_30d_tokens >= 0),
+    rpm_limit        INTEGER NOT NULL DEFAULT 0 CHECK (rpm_limit >= 0),
+    rpd_requests     INTEGER NOT NULL DEFAULT 0 CHECK (rpd_requests >= 0),
+    updated_at       TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS approval_requests (
@@ -488,5 +503,7 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_run_pinned ON pipeline_artifacts(pipeli
 CREATE INDEX IF NOT EXISTS idx_handoff_status_exp ON handoff_sessions(status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_obsidian_chunks_note ON obsidian_chunks(note_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_usage_ledger_created ON usage_ledger(created_at, provider_id, category_id);
+CREATE INDEX IF NOT EXISTS idx_usage_ledger_conv ON usage_ledger(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_ledger_proj ON usage_ledger(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_seq ON audit_logs(seq_no);

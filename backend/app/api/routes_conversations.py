@@ -295,6 +295,45 @@ async def delete_conversation(
 ) -> None:
     conn = await container.db.open_connection()
     try:
+        # Preserve conversation & project snapshots in usage_ledger BEFORE deleting
+        # (routing_receipts cascades on conversation delete, setting receipt_id = NULL).
+        await conn.execute(
+            """
+            UPDATE usage_ledger
+            SET
+                conversation_id = COALESCE(conversation_id, ?),
+                conversation_title_snapshot = COALESCE(
+                    NULLIF((SELECT title FROM conversations WHERE id = ?), ''),
+                    conversation_title_snapshot
+                ),
+                project_id = COALESCE(
+                    project_id,
+                    (SELECT project_id FROM conversations WHERE id = ?)
+                ),
+                project_name_snapshot = CASE
+                    WHEN project_name_snapshot = '' THEN COALESCE(
+                        (
+                            SELECT p.name
+                            FROM conversations c
+                            JOIN projects p ON p.id = c.project_id
+                            WHERE c.id = ?
+                        ),
+                        ''
+                    )
+                    ELSE project_name_snapshot
+                END
+            WHERE conversation_id = ?
+               OR receipt_id IN (SELECT id FROM routing_receipts WHERE conversation_id = ?);
+            """,
+            (
+                conversation_id,
+                conversation_id,
+                conversation_id,
+                conversation_id,
+                conversation_id,
+                conversation_id,
+            ),
+        )
         cur = await conn.execute("DELETE FROM conversations WHERE id = ?;", (conversation_id,))
         await conn.commit()
         deleted = cur.rowcount

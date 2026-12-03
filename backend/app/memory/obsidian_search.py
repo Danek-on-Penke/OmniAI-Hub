@@ -3,21 +3,34 @@
 from __future__ import annotations
 
 import json
+import os
+import posixpath
 import re
+from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from uuid import uuid4
 
 from app.core.database import DatabaseManager
 from app.core.models import (
     ObsidianEmbeddingMode,
+    ObsidianGraphEdge,
+    ObsidianGraphNode,
+    ObsidianGraphResponse,
+    ObsidianGraphStats,
     ObsidianNoteDetail,
+    ObsidianNoteSaveResponse,
     ObsidianNoteSummary,
     ObsidianSearchChunk,
     ObsidianSearchResponse,
 )
 from app.core.security import PathSecurityError
-from app.memory.obsidian_indexer import ObsidianIndexerService, _serialize_float32
-from app.memory.obsidian_parser import parse_obsidian_markdown
+from app.memory.obsidian_indexer import (
+    ObsidianIndexerService,
+    _is_ignored_rel_path,
+    _serialize_float32,
+)
+from app.memory.obsidian_parser import extract_graph_links, parse_obsidian_markdown
 
 _QUERY_TERM_RE = re.compile(r"[0-9A-Za-z\u0410-\u042f\u0430-\u044f\u0401\u0451_]+")
 RRF_K = 60.0
@@ -370,6 +383,63 @@ class ObsidianSearchService:
             content=content_out,
         )
 
+    async def save_note(self, *, raw_path: str, content: str) -> ObsidianNoteSaveResponse:
+        """Safely validate path within Vault, write UTF-8 atomically, and immediately reindex the note."""
+        resolver = self._indexer.resolver
+        vault = self._indexer.vault_path
+        if resolver is None or vault is None:
+            raise ValueError("Obsidian Vault is not configured.")
+
+        cleaned = raw_path.strip().replace("\\", "/")
+        if not cleaned or cleaned.endswith("/"):
+            raise ValueError("Note path must be a non-empty relative Markdown file path.")
+
+        # Block any '..' path-traversal segment explicitly before delegating to SafePathResolver
+        segments = [seg for seg in cleaned.split("/") if seg]
+        if any(seg == ".." for seg in segments):
+            raise PathSecurityError(f"Path traversal ('..') is forbidden: {raw_path!r}")
+
+        if cleaned.startswith("/") or (len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha()):
+            raise PathSecurityError(f"Absolute paths outside the relative vault namespace are forbidden: {raw_path!r}")
+
+        if Path(cleaned).suffix.lower() != ".md":
+            raise ValueError("Only Markdown (.md) note paths are allowed.")
+
+        dest_path = resolver.resolve(cleaned, must_exist=False)
+        norm_rel = dest_path.relative_to(vault).as_posix()
+        if _is_ignored_rel_path(norm_rel):
+            raise PathSecurityError(f"Writing inside reserved or hidden Vault folders is forbidden: {norm_rel!r}")
+
+        if dest_path.exists() and dest_path.is_dir():
+            raise ValueError(f"Target path is an existing directory: {norm_rel}")
+
+        existed_before = dest_path.exists()
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = dest_path.with_name(f".{dest_path.name}.{uuid4().hex}.tmp")
+        try:
+            tmp_path.write_text(content, encoding="utf-8")
+            os.replace(tmp_path, dest_path)
+        except Exception:
+            with suppress(OSError):
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            raise
+
+        _changed, chunks_count = await self._indexer.index_single_note(rel_path=norm_rel)
+        parsed = parse_obsidian_markdown(rel_path=norm_rel, raw_text=content)
+        return ObsidianNoteSaveResponse(
+            rel_path=parsed.rel_path,
+            title=parsed.title,
+            frontmatter=parsed.frontmatter,
+            tags=parsed.tags,
+            outgoing_links=parsed.outgoing_links,
+            sections=parsed.sections,
+            content=content,
+            created=not existed_before,
+            indexed=True,
+            chunks_count=chunks_count,
+        )
+
     async def resolve_note_or_query_chunks(
         self,
         ref: str,
@@ -447,3 +517,237 @@ class ObsidianSearchService:
 
         res = await self.search(query=cleaned, mode="hybrid", limit=limit)
         return res.chunks
+
+    async def build_graph(self, *, max_nodes: int = 250) -> ObsidianGraphResponse:
+        """Build a note relationship graph from indexed Obsidian notes, [[wikilinks]], and relative markdown links."""
+        vault = self._indexer.vault_path
+        if vault is None:
+            return ObsidianGraphResponse(
+                vault_configured=False,
+                nodes=[],
+                edges=[],
+                stats=ObsidianGraphStats(total_nodes=0, total_edges=0, folders=[]),
+            )
+
+        vault_str = str(vault)
+        conn = await self._db.open_connection()
+        try:
+            cur = await conn.execute(
+                """
+                SELECT id, rel_path, title, tags_json, outgoing_links_json
+                FROM obsidian_notes
+                WHERE vault_path = ?
+                ORDER BY updated_at DESC, rel_path ASC;
+                """,
+                (vault_str,),
+            )
+            note_rows = list(await cur.fetchall())
+            await cur.close()
+        finally:
+            await conn.close()
+
+        if not note_rows:
+            return ObsidianGraphResponse(
+                vault_configured=False,
+                nodes=[],
+                edges=[],
+                stats=ObsidianGraphStats(total_nodes=0, total_edges=0, folders=[]),
+            )
+
+        def _strip_md_ext(path_str: str) -> str:
+            low = path_str.lower()
+            if low.endswith(".markdown"):
+                return path_str[:-9]
+            if low.endswith(".md"):
+                return path_str[:-3]
+            return path_str
+
+        def _folder_of(rel_path: str) -> str:
+            parent = posixpath.dirname(rel_path)
+            return "" if parent in {"", "."} else parent
+
+        nodes_by_id: dict[str, ObsidianGraphNode] = {}
+        by_rel_lower: dict[str, str] = {}
+        by_no_ext_lower: dict[str, str] = {}
+        by_stem_lower: dict[str, list[str]] = {}
+        by_title_lower: dict[str, list[str]] = {}
+        stored_links_by_rel: dict[str, list[str]] = {}
+
+        for row in note_rows:
+            rel_path = str(row["rel_path"]).replace("\\", "/").lstrip("/")
+            title = str(row["title"] or Path(rel_path).stem)
+            tags = [str(t) for t in json.loads(str(row["tags_json"] or "[]")) if str(t).strip()]
+            stored_links = [
+                str(link)
+                for link in json.loads(str(row["outgoing_links_json"] or "[]"))
+                if str(link).strip()
+            ]
+            stored_links_by_rel[rel_path] = stored_links
+
+            node = ObsidianGraphNode(
+                id=rel_path,
+                title=title,
+                path=rel_path,
+                folder=_folder_of(rel_path),
+                tags=tags,
+                degree=0,
+                unresolved=False,
+            )
+            nodes_by_id[rel_path] = node
+            by_rel_lower[rel_path.lower()] = rel_path
+            by_no_ext_lower[_strip_md_ext(rel_path).lower()] = rel_path
+            by_stem_lower.setdefault(Path(rel_path).stem.lower(), []).append(rel_path)
+            by_title_lower.setdefault(title.strip().lower(), []).append(rel_path)
+
+        resolver = self._indexer.resolver
+
+        def _pick_candidate(candidates: list[str], src_folder: str) -> str:
+            if len(candidates) == 1 or not src_folder:
+                return candidates[0]
+            for cand in candidates:
+                if _folder_of(cand) == src_folder:
+                    return cand
+            return candidates[0]
+
+        def _resolve_target(
+            src_rel: str,
+            raw_target: str,
+            kind: Literal["wikilink", "markdown"],
+        ) -> str | None:
+            cleaned = raw_target.strip().replace("\\", "/")
+            if not cleaned:
+                return None
+
+            src_folder = _folder_of(src_rel)
+            is_explicit_root = cleaned.startswith("/")
+            rel_candidate = cleaned.lstrip("/")
+
+            # 1. Resolve relative to source folder (e.g., ../other.md or sub/note.md)
+            if not is_explicit_root and src_folder:
+                joined = posixpath.normpath(posixpath.join(src_folder, rel_candidate))
+                if not joined.startswith("..") and joined != ".":
+                    joined_low = joined.lower()
+                    if joined_low in by_rel_lower:
+                        return by_rel_lower[joined_low]
+                    joined_no_ext = _strip_md_ext(joined).lower()
+                    if joined_no_ext in by_no_ext_lower:
+                        return by_no_ext_lower[joined_no_ext]
+
+            # 2. Resolve relative to vault root
+            root_norm = posixpath.normpath(rel_candidate).lstrip("./")
+            if not root_norm.startswith("..") and root_norm != ".":
+                root_low = root_norm.lower()
+                if root_low in by_rel_lower:
+                    return by_rel_lower[root_low]
+                root_no_ext = _strip_md_ext(root_norm).lower()
+                if root_no_ext in by_no_ext_lower:
+                    return by_no_ext_lower[root_no_ext]
+
+            # 3. For wikilinks, match by note stem or display title
+            if kind == "wikilink":
+                stem_key = Path(_strip_md_ext(rel_candidate)).name.lower()
+                if stem_key in by_stem_lower:
+                    return _pick_candidate(by_stem_lower[stem_key], src_folder)
+                title_key = _strip_md_ext(rel_candidate).strip().lower()
+                if title_key in by_title_lower:
+                    return _pick_candidate(by_title_lower[title_key], src_folder)
+
+            # 4. Unresolved note target
+            if kind == "markdown" and not is_explicit_root and src_folder:
+                joined_unres = posixpath.normpath(posixpath.join(src_folder, rel_candidate))
+                if joined_unres.startswith(".."):
+                    return None
+                unresolved_rel = joined_unres
+            else:
+                unresolved_rel = root_norm if not root_norm.startswith("..") else rel_candidate
+
+            if not unresolved_rel or unresolved_rel == ".":
+                return None
+
+            norm_unres_path = (
+                unresolved_rel
+                if unresolved_rel.lower().endswith((".md", ".markdown"))
+                else f"{unresolved_rel}.md"
+            )
+            unres_id = f"unresolved:{_strip_md_ext(norm_unres_path).lower()}"
+            if unres_id not in nodes_by_id:
+                nodes_by_id[unres_id] = ObsidianGraphNode(
+                    id=unres_id,
+                    title=Path(_strip_md_ext(norm_unres_path)).name or unresolved_rel,
+                    path=norm_unres_path,
+                    folder=_folder_of(norm_unres_path),
+                    tags=[],
+                    degree=0,
+                    unresolved=True,
+                )
+            return unres_id
+
+        raw_edges: list[ObsidianGraphEdge] = []
+        seen_edges: set[tuple[str, str, Literal["wikilink", "markdown"]]] = set()
+        raw_degrees: dict[str, int] = {nid: 0 for nid in nodes_by_id}
+
+        for src_rel in list(stored_links_by_rel.keys()):
+            parsed_links: list[tuple[str, Literal["wikilink", "markdown"]]] | None = None
+            if resolver is not None:
+                try:
+                    safe_path = resolver.resolve(src_rel, must_exist=True)
+                    if safe_path.is_file():
+                        raw_text = safe_path.read_text(encoding="utf-8", errors="replace")
+                        parsed_links = extract_graph_links(raw_text)
+                except (PathSecurityError, OSError, ValueError):
+                    parsed_links = None
+
+            effective_links: list[tuple[str, Literal["wikilink", "markdown"]]] = (
+                parsed_links
+                if parsed_links is not None
+                else [
+                    (lnk.split("#", 1)[0].strip(), "wikilink")
+                    for lnk in stored_links_by_rel[src_rel]
+                    if lnk.split("#", 1)[0].strip()
+                ]
+            )
+
+            for raw_target, kind in effective_links:
+                target_id = _resolve_target(src_rel, raw_target, kind)
+                if target_id is None or target_id == src_rel:
+                    continue
+                edge_key = (src_rel, target_id, kind)
+                if edge_key in seen_edges:
+                    continue
+                seen_edges.add(edge_key)
+                raw_edges.append(ObsidianGraphEdge(source=src_rel, target=target_id, kind=kind))
+                raw_degrees[src_rel] = raw_degrees.get(src_rel, 0) + 1
+                raw_degrees[target_id] = raw_degrees.get(target_id, 0) + 1
+
+        all_nodes = list(nodes_by_id.values())
+        for n in all_nodes:
+            n.degree = raw_degrees.get(n.id, 0)
+
+        if len(all_nodes) > max_nodes:
+            all_nodes.sort(key=lambda n: (1 if n.unresolved else 0, -n.degree, n.path.lower()))
+            kept_nodes = all_nodes[:max_nodes]
+        else:
+            all_nodes.sort(key=lambda n: (1 if n.unresolved else 0, -n.degree, n.path.lower()))
+            kept_nodes = all_nodes
+
+        kept_ids = {n.id for n in kept_nodes}
+        kept_edges = [e for e in raw_edges if e.source in kept_ids and e.target in kept_ids]
+
+        final_degrees: dict[str, int] = {n.id: 0 for n in kept_nodes}
+        for edge in kept_edges:
+            final_degrees[edge.source] = final_degrees.get(edge.source, 0) + 1
+            final_degrees[edge.target] = final_degrees.get(edge.target, 0) + 1
+        for n in kept_nodes:
+            n.degree = final_degrees.get(n.id, 0)
+
+        folders = sorted({n.folder for n in kept_nodes if n.folder and not n.unresolved})
+        return ObsidianGraphResponse(
+            vault_configured=True,
+            nodes=kept_nodes,
+            edges=kept_edges,
+            stats=ObsidianGraphStats(
+                total_nodes=len(kept_nodes),
+                total_edges=len(kept_edges),
+                folders=folders,
+            ),
+        )
