@@ -46,6 +46,10 @@ def _detect_scenario(prompt: str, attempt: int) -> tuple[str, float]:
         return "boundary_violation", sleep_sec
     if "[mock_cli:boundary_violation_once]" in low:
         return ("boundary_violation" if attempt <= 1 else "success"), sleep_sec
+    if "[mock_cli:tester_bug_always]" in low:
+        return "tester_bug", sleep_sec
+    if "[mock_cli:tester_bug_once]" in low:
+        return ("tester_bug" if attempt <= 1 else "success"), sleep_sec
     if "[mock_cli:fail_always]" in low:
         return "fail", sleep_sec
     if "[mock_cli:fail_once]" in low:
@@ -139,7 +143,10 @@ def main(argv: list[str] | None = None) -> int:
             f"export const HUB_TASK_{args.task_key.upper().replace('-', '_')}_ID = '{digest}';\n"
         )
     elif target_rel.endswith(".py"):
-        extra = f"\nINTERACTIVE_NOTE = {interactive_note!r}\n" if interactive_note else ""
+        if scenario == "tester_bug":
+            extra = "\n# REVIEWER_FAIL: simulated edge-case defect found by Tester on cycle 1\nDEFECT_FLAG = True\n"
+        else:
+            extra = f"\nINTERACTIVE_NOTE = {interactive_note!r}\nDEFECT_FLAG = False\n" if interactive_note else "\nDEFECT_FLAG = False\n"
         body = (
             f'"""Offline worker output for task {args.task_key!r} (attempt {args.attempt})."""\n\n'
             f"# Кириллица UTF-8: изолированное изменение в worktree\n"
@@ -149,10 +156,11 @@ def main(argv: list[str] | None = None) -> int:
             f"{extra}"
         )
     else:
+        bug_line = "\n// REVIEWER_FAIL: simulated edge-case defect\n" if scenario == "tester_bug" else ""
         body = (
             f"# Task {args.task_key} (attempt {args.attempt})\n"
             f"digest={digest}\n"
-            f"{interactive_note}\n"
+            f"{interactive_note}{bug_line}\n"
         )
     target_abs.write_text(body, encoding="utf-8")
 

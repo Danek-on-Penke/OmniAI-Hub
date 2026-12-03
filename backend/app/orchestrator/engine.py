@@ -7,9 +7,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from app.core.approvals import ApprovalService, ApprovalStateError
@@ -20,6 +21,7 @@ from app.core.models import (
     AuditSeverity,
     CliConfig,
     Contour,
+    CostTier,
     DagPlan,
     DagTaskSpec,
     DagTaskStatus,
@@ -33,13 +35,14 @@ from app.core.models import (
     OrchestratorRunCreateRequest,
     OrchestratorRunStatus,
     OrchestratorTaskLogEntry,
+    ReviewerFeedbackEntry,
     WorktreeInfo,
     WorktreeStatus,
     WsDirection,
     WsEventType,
     utc_now_iso,
 )
-from app.core.security import SecretRedactor
+from app.core.security import SecretRedactor, SelfEditGuard
 from app.orchestrator.cli_runner import CliRunnerService
 from app.orchestrator.dag_planner import DagPlannerService, DagValidationError
 from app.orchestrator.path_guards import expected_task_report_path, is_path_within_boundaries
@@ -55,6 +58,18 @@ from app.providers.registry import ProviderRegistryService
 logger = logging.getLogger("omniai.orchestrator.engine")
 
 WsEmitCallback = Callable[[WsDirection, WsEventType, dict[str, Any]], Awaitable[Any]]
+ReviewerVerdictTuple = tuple[
+    Literal["APPROVED", "CHANGES_REQUESTED"],
+    str,
+    list[str],
+    float,
+]
+ReviewerCallable = Callable[
+    [DagTaskSpec, str, str, int],
+    Awaitable[ReviewerVerdictTuple],
+]
+
+_DIFF_ADDED_REVIEWER_FAIL_RE = re.compile(r"^\+.*REVIEWER_FAIL", re.MULTILINE)
 
 
 class OrchestratorError(RuntimeError):
@@ -86,6 +101,9 @@ class OrchestratorEngine:
         cli_runner: CliRunnerService,
         ws_emit: WsEmitCallback | None = None,
         max_concurrency: int = 4,
+        running_repo_root: Path | None = None,
+        obsidian_search: Any = None,
+        reviewer_caller: ReviewerCallable | None = None,
     ) -> None:
         self._db = db
         self._audit = audit
@@ -98,6 +116,11 @@ class OrchestratorEngine:
         self._cli_runner = cli_runner
         self._ws_emit = ws_emit
         self._max_concurrency = max(1, max_concurrency)
+        self._obsidian_search = obsidian_search
+        self._reviewer_caller = reviewer_caller
+        self._self_guard = SelfEditGuard(
+            running_repo_root=running_repo_root or self._planner._repo_root
+        )
 
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._task_inspections: dict[str, WorktreeDiffInspection] = {}
@@ -132,6 +155,11 @@ class OrchestratorEngine:
         boundary_ok: bool | None = None,
         boundary_violations: list[str] | None = None,
         error_summary: str | None = None,
+        tier_role: Literal["architect", "coder", "tester"] | None = None,
+        tier_label: str | None = None,
+        review_cycle: int | None = None,
+        max_review_cycles: int | None = None,
+        reviewer_verdict: str | None = None,
     ) -> None:
         if self._ws_emit is None:
             return
@@ -154,6 +182,16 @@ class OrchestratorEngine:
             payload["boundary_violations"] = list(boundary_violations)
         if error_summary is not None:
             payload["error_summary"] = self._redactor.redact(error_summary)
+        if tier_role is not None:
+            payload["tier_role"] = tier_role
+        if tier_label is not None:
+            payload["tier_label"] = tier_label
+        if review_cycle is not None:
+            payload["review_cycle"] = review_cycle
+        if max_review_cycles is not None:
+            payload["max_review_cycles"] = max_review_cycles
+        if reviewer_verdict is not None:
+            payload["reviewer_verdict"] = reviewer_verdict
         await self._ws_emit(WsDirection.SERVER_TO_CLIENT, WsEventType.DAG_TASK_UPDATE, payload)
 
     async def _resolve_planner_model_id(self, requested: str | None) -> str:
@@ -163,13 +201,19 @@ class OrchestratorEngine:
             if requested in all_models:
                 return requested
             raise OrchestratorError(f"Requested planner_model_id {requested!r} is unavailable.")
+        for p in providers:
+            if not p.enabled or p.id == "mock" or not p.has_secret:
+                continue
+            for m in p.models:
+                if m.enabled and m.cost_tier == CostTier.FLAGSHIP_API:
+                    return m.id
         if "mock/mock-reasoning" in all_models:
             return "mock/mock-reasoning"
         for p in providers:
             if not p.enabled:
                 continue
             for m in p.models:
-                if m.enabled and "code_planner" in m.role_tags:
+                if m.enabled and ("code_planner" in m.role_tags or m.cost_tier == CostTier.FLAGSHIP_API):
                     return m.id
         if all_models:
             return all_models[0]
@@ -229,7 +273,13 @@ class OrchestratorEngine:
                 merge_id = item.id
         return plan_id, merge_id
 
-    async def _insert_dag_tasks(self, run_id: str, tasks: Sequence[DagTaskSpec]) -> None:
+    async def _insert_dag_tasks(
+        self,
+        run_id: str,
+        tasks: Sequence[DagTaskSpec],
+        *,
+        max_review_cycles: int = 4,
+    ) -> None:
         conn = await self._db.open_connection()
         try:
             for spec in tasks:
@@ -245,8 +295,9 @@ class OrchestratorEngine:
                         id, run_id, task_key, title, description, depends_on_json,
                         assigned_provider_id, assigned_model_id, allowed_paths_json,
                         forbidden_paths_json, verification_commands_json, status,
-                        attempt_count, max_attempts
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?);
+                        attempt_count, max_attempts, tier_role, tier_label,
+                        review_cycle, max_review_cycles, review_history_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'coder', 'Кодер · Eco', 0, ?, '[]');
                     """,
                     (
                         task_id,
@@ -262,6 +313,7 @@ class OrchestratorEngine:
                         json.dumps(spec.verification_commands, ensure_ascii=False),
                         init_status,
                         spec.max_attempts,
+                        max_review_cycles,
                     ),
                 )
             await conn.commit()
@@ -357,7 +409,18 @@ class OrchestratorEngine:
                 overall_boundary_ok = False
                 all_violations.extend(insp.violations)
 
+            tr_d = dict(tr)
             acceptance = spec_by_key[tkey].acceptance_criteria if tkey in spec_by_key else []
+            raw_hist = json.loads(str(tr_d.get("review_history_json") or "[]"))
+            rev_history = [
+                ReviewerFeedbackEntry.model_validate(item)
+                for item in raw_hist
+                if isinstance(item, dict)
+            ]
+            raw_verdict = tr_d.get("reviewer_verdict")
+            raw_tier_role = str(tr_d.get("tier_role") or "coder")
+            if raw_tier_role not in {"architect", "coder", "tester"}:
+                raw_tier_role = "coder"
             tasks.append(
                 DagTaskStatusItem(
                     id=tid,
@@ -375,6 +438,12 @@ class OrchestratorEngine:
                     status=DagTaskStatus(str(tr["status"])),
                     attempt_count=int(tr["attempt_count"]),
                     max_attempts=int(tr["max_attempts"]),
+                    tier_role=raw_tier_role,  # type: ignore[arg-type]
+                    tier_label=str(tr_d.get("tier_label") or "Кодер · Eco"),
+                    review_cycle=int(tr_d.get("review_cycle") or 0),
+                    max_review_cycles=int(tr_d.get("max_review_cycles") or 4),
+                    reviewer_verdict=str(raw_verdict) if raw_verdict else None,  # type: ignore[arg-type]
+                    review_history=rev_history,
                     last_stderr=str(tr["last_stderr"]) if tr["last_stderr"] else None,
                     report_path=str(tr["report_path"]) if tr["report_path"] else None,
                     report_content=insp.report_content if insp is not None else None,
@@ -391,6 +460,16 @@ class OrchestratorEngine:
             )
 
         plan_approval_id, merge_approval_id = await self._find_run_approvals(run_id)
+        run_d = dict(run_row)
+        run_mode_raw = str(run_d.get("orchestration_mode") or "strict_three_tier")
+        run_mode: Literal["standard", "strict_three_tier"] = (
+            "standard" if run_mode_raw == "standard" else "strict_three_tier"
+        )
+        run_risk_raw = str(run_d.get("risk_level") or "NORMAL")
+        run_risk: Literal["NORMAL", "HIGH_RISK"] = (
+            "HIGH_RISK" if run_risk_raw == "HIGH_RISK" else "NORMAL"
+        )
+        raw_hits = json.loads(str(run_d.get("immutable_core_hits_json") or "[]"))
 
         return OrchestratorRun(
             id=str(run_row["id"]),
@@ -410,6 +489,13 @@ class OrchestratorEngine:
             boundary_ok=overall_boundary_ok,
             boundary_violations=all_violations,
             total_cost_usd=float(run_row["total_cost_usd"] or 0.0),
+            orchestration_mode=run_mode,
+            max_review_cycles=int(run_d.get("max_review_cycles") or 4),
+            budget_limit_usd=float(run_d.get("budget_limit_usd") or 5.0),
+            is_self_repo=bool(run_d.get("is_self_repo")),
+            risk_level=run_risk,
+            immutable_core_hits=[str(h) for h in raw_hits],
+            architect_tier_label="Архитектор · Flagship",
             created_at=str(run_row["created_at"]),
             updated_at=str(run_row["updated_at"]),
             completed_at=str(run_row["completed_at"]) if run_row["completed_at"] else None,
@@ -460,6 +546,27 @@ class OrchestratorEngine:
         planner_model_id = await self._resolve_planner_model_id(req.planner_model_id)
         cli_providers = await self._available_cli_providers()
 
+        agents_md_excerpt = ""
+        agents_file = preflight.repo_root / "AGENTS.md"
+        if agents_file.is_file():
+            with contextlib.suppress(OSError):
+                agents_md_excerpt = agents_file.read_text(encoding="utf-8", errors="replace")[:2500]
+
+        obsidian_snippets: list[str] = []
+        if self._obsidian_search is not None:
+            with contextlib.suppress(Exception):
+                search_res = await self._obsidian_search.search(query=req.prompt[:180], top_k=4)
+                chunks = getattr(search_res, "chunks", []) or []
+                for ch in chunks:
+                    title = getattr(ch, "note_title", "")
+                    snippet = getattr(ch, "content", "")[:240]
+                    if title or snippet:
+                        obsidian_snippets.append(f"[{title}] {snippet}")
+
+        effective_hint: str | None = req.execution_mode_hint
+        if effective_hint is None and req.orchestration_mode == "strict_three_tier":
+            effective_hint = "strict_three_tier"
+
         plan, levels = await self._planner.build_plan(
             run_id=run_id,
             project_id=project.id,
@@ -468,7 +575,9 @@ class OrchestratorEngine:
             base_branch=preflight.base_branch,
             planner_model_id=planner_model_id,
             available_cli_providers=cli_providers,
-            execution_mode_hint=req.execution_mode_hint,
+            execution_mode_hint=effective_hint,
+            agents_md_excerpt=agents_md_excerpt,
+            obsidian_snippets=obsidian_snippets,
         )
 
         # Ensure every task provider exists in providers table
@@ -479,6 +588,32 @@ class OrchestratorEngine:
                     f"Assigned provider {t.assigned_provider_id!r} is not registered."
                 )
 
+        # SelfEditGuard initial evaluation on planned paths and target repo root
+        planned_paths: list[str] = [p for t in plan.tasks for p in t.allowed_paths]
+        planned_paths.extend(p for step in plan.contract_freeze_steps for p in step.target_files)
+        self_assess = self._self_guard.assess_paths(
+            planned_paths,
+            target_repo_root=preflight.repo_root,
+        )
+        if self_assess.is_self_repo:
+            await self._audit.log_event(
+                event_type="SELF_EDIT_GUARD_ACTIVE",
+                actor="self_edit_guard",
+                severity=AuditSeverity.INFO,
+                target_type="orchestrator_run",
+                target_id=run_id,
+                payload={"repo_root": str(preflight.repo_root), "reason": self_assess.reason},
+            )
+        if self_assess.risk_level == "HIGH_RISK":
+            await self._audit.log_event(
+                event_type="IMMUTABLE_CORE_RISK_DETECTED",
+                actor="self_edit_guard",
+                severity=AuditSeverity.SECURITY_BLOCK,
+                target_type="orchestrator_run",
+                target_id=run_id,
+                payload={"hits": self_assess.immutable_core_hits},
+            )
+
         now = utc_now_iso()
         conn = await self._db.open_connection()
         try:
@@ -487,8 +622,10 @@ class OrchestratorEngine:
                 INSERT INTO orchestrator_runs (
                     id, project_id, conversation_id, planner_model_id,
                     base_branch, base_commit, rollback_tag, status,
-                    dag_plan_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    dag_plan_json, orchestration_mode, max_review_cycles,
+                    budget_limit_usd, is_self_repo, risk_level,
+                    immutable_core_hits_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     run_id,
@@ -500,6 +637,12 @@ class OrchestratorEngine:
                     preflight.rollback_tag,
                     OrchestratorRunStatus.AWAITING_PLAN_APPROVAL.value,
                     plan.model_dump_json(),
+                    req.orchestration_mode,
+                    req.max_review_cycles,
+                    req.budget_limit_usd,
+                    1 if self_assess.is_self_repo else 0,
+                    self_assess.risk_level,
+                    json.dumps(self_assess.immutable_core_hits, ensure_ascii=False),
                     now,
                     now,
                 ),
@@ -508,7 +651,7 @@ class OrchestratorEngine:
         finally:
             await conn.close()
 
-        await self._insert_dag_tasks(run_id, plan.tasks)
+        await self._insert_dag_tasks(run_id, plan.tasks, max_review_cycles=req.max_review_cycles)
 
         await self._approvals.create_approval(
             approval_type=ApprovalType.DAG_PLAN,
@@ -575,19 +718,41 @@ class OrchestratorEngine:
             if t.assigned_provider_id not in all_providers:
                 raise DagValidationError([f"Unknown assigned_provider_id {t.assigned_provider_id!r}."])
 
+        planned_paths = [p for t in validated_plan.tasks for p in t.allowed_paths]
+        planned_paths.extend(p for step in validated_plan.contract_freeze_steps for p in step.target_files)
+        self_assess = self._self_guard.assess_paths(planned_paths)
+
         now = utc_now_iso()
         conn = await self._db.open_connection()
         try:
             await conn.execute(
-                "UPDATE orchestrator_runs SET dag_plan_json = ?, updated_at = ? WHERE id = ?;",
-                (validated_plan.model_dump_json(), now, run_id),
+                """
+                UPDATE orchestrator_runs
+                SET dag_plan_json = ?,
+                    risk_level = CASE WHEN ? = 'HIGH_RISK' THEN 'HIGH_RISK' ELSE risk_level END,
+                    immutable_core_hits_json = CASE WHEN ? != '[]' THEN ? ELSE immutable_core_hits_json END,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                (
+                    validated_plan.model_dump_json(),
+                    self_assess.risk_level,
+                    json.dumps(self_assess.immutable_core_hits, ensure_ascii=False),
+                    json.dumps(self_assess.immutable_core_hits, ensure_ascii=False),
+                    now,
+                    run_id,
+                ),
             )
             await conn.execute("DELETE FROM dag_tasks WHERE run_id = ?;", (run_id,))
             await conn.commit()
         finally:
             await conn.close()
 
-        await self._insert_dag_tasks(run_id, validated_plan.tasks)
+        await self._insert_dag_tasks(
+            run_id,
+            validated_plan.tasks,
+            max_review_cycles=run.max_review_cycles,
+        )
         hydrated = await self._hydrate_run(run_id)
         assert hydrated is not None
         return hydrated
@@ -683,6 +848,11 @@ class OrchestratorEngine:
         exit_code: int | None = None,
         started_at: str | None = None,
         completed_at: str | None = None,
+        tier_role: Literal["architect", "coder", "tester"] | None = None,
+        tier_label: str | None = None,
+        review_cycle: int | None = None,
+        reviewer_verdict: str | None = None,
+        review_history: Sequence[ReviewerFeedbackEntry] | None = None,
     ) -> None:
         conn = await self._db.open_connection()
         try:
@@ -706,6 +876,26 @@ class OrchestratorEngine:
             if completed_at is not None:
                 fields.append("completed_at = ?")
                 params.append(completed_at)
+            if tier_role is not None:
+                fields.append("tier_role = ?")
+                params.append(tier_role)
+            if tier_label is not None:
+                fields.append("tier_label = ?")
+                params.append(tier_label)
+            if review_cycle is not None:
+                fields.append("review_cycle = ?")
+                params.append(review_cycle)
+            if reviewer_verdict is not None:
+                fields.append("reviewer_verdict = ?")
+                params.append(reviewer_verdict)
+            if review_history is not None:
+                fields.append("review_history_json = ?")
+                params.append(
+                    json.dumps(
+                        [item.model_dump(mode="json") for item in review_history],
+                        ensure_ascii=False,
+                    )
+                )
             params.append(dag_task_id)
             await conn.execute(
                 f"UPDATE dag_tasks SET {', '.join(fields)} WHERE id = ?;",
@@ -714,6 +904,108 @@ class OrchestratorEngine:
             await conn.commit()
         finally:
             await conn.close()
+
+    async def _record_run_cost_and_risk(
+        self,
+        run_id: str,
+        *,
+        add_cost_usd: float = 0.0,
+        new_hits: Sequence[str] = (),
+    ) -> float:
+        now = utc_now_iso()
+        conn = await self._db.open_connection()
+        try:
+            cur = await conn.execute(
+                "SELECT total_cost_usd, risk_level, immutable_core_hits_json FROM orchestrator_runs WHERE id = ?;",
+                (run_id,),
+            )
+            row = await cur.fetchone()
+            await cur.close()
+            if row is None:
+                return 0.0
+            updated_cost = round(float(row["total_cost_usd"] or 0.0) + max(0.0, add_cost_usd), 6)
+            existing_hits = json.loads(str(row["immutable_core_hits_json"] or "[]"))
+            merged_hits = sorted({*(str(x) for x in existing_hits), *(str(x) for x in new_hits)})
+            risk = "HIGH_RISK" if (merged_hits or str(row["risk_level"]) == "HIGH_RISK") else "NORMAL"
+            await conn.execute(
+                """
+                UPDATE orchestrator_runs
+                SET total_cost_usd = ?,
+                    risk_level = ?,
+                    immutable_core_hits_json = ?,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                (updated_cost, risk, json.dumps(merged_hits, ensure_ascii=False), now, run_id),
+            )
+            await conn.commit()
+            return updated_cost
+        finally:
+            await conn.close()
+
+    async def _resolve_role_model_label(
+        self,
+        *,
+        provider_id: str,
+        requested_model_id: str | None,
+        prefer_tiers: tuple[CostTier, ...],
+        fallback_label: str,
+    ) -> str:
+        if requested_model_id:
+            return requested_model_id
+        providers = await self._registry.list_providers()
+        for p in providers:
+            if p.id == provider_id and p.models:
+                return p.models[0].id
+        for p in providers:
+            if not p.enabled:
+                continue
+            for m in p.models:
+                if m.enabled and m.cost_tier in prefer_tiers:
+                    return m.id
+        return fallback_label
+
+    async def _evaluate_tester_review(
+        self,
+        *,
+        spec: DagTaskSpec,
+        worker_exit_code: int,
+        inspection: WorktreeDiffInspection,
+        verify_logs: str,
+        failure_reasons: list[str],
+        cycle: int,
+    ) -> ReviewerVerdictTuple:
+        """Level 3 (Balanced) Tester/Reviewer evaluation of verify_commands logs + git diff."""
+        if failure_reasons:
+            fixes: list[str] = []
+            for reason in failure_reasons:
+                if "PATH_BOUNDARY_VIOLATION" in reason:
+                    fixes.append("Откатить изменения вне allowed_paths и работать только в разрешённых файлах.")
+                elif "Verification command" in reason:
+                    fixes.append("Исправить ошибки тестов/линтера в коде и добиться exit code 0 для verify_commands.")
+                else:
+                    fixes.append(f"Устранить ошибку выполнения: {reason[:180]}")
+            return ("CHANGES_REQUESTED", "\n".join(failure_reasons), fixes, 0.0004)
+
+        if self._reviewer_caller is not None:
+            return await self._reviewer_caller(spec, inspection.diff_patch, verify_logs, cycle)
+
+        # Deterministic diff review against Architect criteria & defect markers
+        if _DIFF_ADDED_REVIEWER_FAIL_RE.search(inspection.diff_patch):
+            return (
+                "CHANGES_REQUESTED",
+                (
+                    f"Ревью Тестировщика (Круг {cycle}): в git diff обнаружен дефект (# REVIEWER_FAIL). "
+                    "Код не соответствует acceptance criteria Архитектора и требует доработки."
+                ),
+                [
+                    "Удалить дефектный фрагмент / исправить логику обработки граничных случаев.",
+                    "Убедиться, что все команды проверки (verify_commands) зелёные.",
+                ],
+                0.0006,
+            )
+
+        return ("APPROVED", "", [], 0.0005)
 
     async def _sanitize_worktree_violations(
         self,
@@ -777,6 +1069,9 @@ class OrchestratorEngine:
         task: DagTaskStatusItem,
         spec: DagTaskSpec,
         sem: asyncio.Semaphore,
+        orchestration_mode: Literal["standard", "strict_three_tier"] = "strict_three_tier",
+        max_review_cycles: int = 4,
+        budget_limit_usd: float = 5.0,
     ) -> DagTaskStatus:
         async with sem:
             wt_info = await self._worktrees.create_worktree(
@@ -788,10 +1083,32 @@ class OrchestratorEngine:
             )
             wt_path = Path(wt_info.worktree_path)
             started_ts = utc_now_iso()
+            strict_mode = orchestration_mode == "strict_three_tier"
+            effective_cycles = (
+                (1 if spec.max_attempts == 1 else max(1, max_review_cycles))
+                if strict_mode
+                else spec.max_attempts
+            )
+            coder_model = await self._resolve_role_model_label(
+                provider_id=spec.assigned_provider_id,
+                requested_model_id=spec.assigned_model_id,
+                prefer_tiers=(CostTier.LOCAL_FREE, CostTier.CHEAP_API),
+                fallback_label="eco-coder",
+            )
+            tester_model = await self._resolve_role_model_label(
+                provider_id="",
+                requested_model_id=None,
+                prefer_tiers=(CostTier.CHEAP_API, CostTier.SUBSCRIPTION),
+                fallback_label="balanced-reviewer",
+            )
+
             await self._update_task_row(
                 task.id,
                 status_val=DagTaskStatus.WORKTREE_READY,
                 started_at=started_ts,
+                tier_role="coder",
+                tier_label="Кодер · Eco",
+                review_cycle=0,
             )
             await self._emit_task_update(
                 run_id=run_id,
@@ -801,35 +1118,48 @@ class OrchestratorEngine:
                 attempt_count=0,
                 worktree_path=wt_info.worktree_path,
                 branch_name=wt_info.branch_name,
+                tier_role="coder",
+                tier_label="Кодер · Eco",
+                review_cycle=0,
+                max_review_cycles=effective_cycles,
             )
 
             cli_cfg, secret_ref, quota_pats = await self._load_provider_cli_metadata(
                 spec.assigned_provider_id
             )
             last_feedback = ""
+            last_fixes: list[str] = []
             last_inspection: WorktreeDiffInspection | None = None
+            review_history: list[ReviewerFeedbackEntry] = []
 
-            for attempt in range(1, spec.max_attempts + 1):
+            for cycle in range(1, effective_cycles + 1):
                 phase_status = (
-                    DagTaskStatus.RUNNING if attempt == 1 else DagTaskStatus.SELF_HEALING
+                    DagTaskStatus.RUNNING if cycle == 1 else DagTaskStatus.SELF_HEALING
                 )
                 await self._update_task_row(
                     task.id,
                     status_val=phase_status,
-                    attempt_count=attempt,
+                    attempt_count=cycle,
+                    tier_role="coder",
+                    tier_label="Кодер · Eco",
+                    review_cycle=cycle,
                 )
                 await self._emit_task_update(
                     run_id=run_id,
                     dag_task_id=task.id,
                     task_key=task.task_key,
                     status_val=phase_status,
-                    attempt_count=attempt,
+                    attempt_count=cycle,
                     worktree_path=wt_info.worktree_path,
                     branch_name=wt_info.branch_name,
+                    tier_role="coder",
+                    tier_label="Кодер · Eco",
+                    review_cycle=cycle,
+                    max_review_cycles=effective_cycles,
                 )
 
-                # Reset out-of-bounds files from prior failed attempt before self-heal re-runs.
-                if attempt > 1 and last_inspection is not None and not last_inspection.boundary_ok:
+                # Reset out-of-bounds files from prior failed attempt before re-running.
+                if cycle > 1 and last_inspection is not None and not last_inspection.boundary_ok:
                     await self._sanitize_worktree_violations(
                         worktree_path=wt_path,
                         task_key=task.task_key,
@@ -840,10 +1170,12 @@ class OrchestratorEngine:
 
                 worker_prompt = spec.description
                 if last_feedback:
+                    fixes_block = "\n".join(f"- {fx}" for fx in last_fixes)
                     worker_prompt = (
                         f"{spec.description}\n\n"
-                        f"[SELF-HEAL FEEDBACK attempt={attempt}/{spec.max_attempts}]:\n"
-                        f"{last_feedback}"
+                        f"[TESTER REVIEW BUG REPORT cycle={cycle}/{effective_cycles}]:\n"
+                        f"{last_feedback}\n"
+                        + (f"\nТребуемые правки:\n{fixes_block}\n" if fixes_block else "")
                     )
 
                 result = await self._cli_runner.run_worker_task(
@@ -857,7 +1189,7 @@ class OrchestratorEngine:
                     worktree_path=wt_path,
                     prompt=worker_prompt,
                     allowed_paths=spec.allowed_paths,
-                    attempt=attempt,
+                    attempt=cycle,
                     timeout_sec=float(spec.timeout_sec),
                 )
 
@@ -865,7 +1197,7 @@ class OrchestratorEngine:
                     await self._update_task_row(
                         task.id,
                         status_val=DagTaskStatus.FAILED,
-                        attempt_count=attempt,
+                        attempt_count=cycle,
                         last_stderr="Aborted by user or shutdown.",
                         exit_code=result.exit_code,
                         completed_at=utc_now_iso(),
@@ -875,19 +1207,33 @@ class OrchestratorEngine:
                         dag_task_id=task.id,
                         task_key=task.task_key,
                         status_val=DagTaskStatus.FAILED,
-                        attempt_count=attempt,
+                        attempt_count=cycle,
                         error_summary="Aborted",
+                        tier_role="coder",
+                        tier_label="Кодер · Eco",
+                        review_cycle=cycle,
+                        max_review_cycles=effective_cycles,
                     )
                     return DagTaskStatus.FAILED
 
-                # Verification Phase for this node
-                await self._update_task_row(task.id, status_val=DagTaskStatus.VERIFYING)
+                # Level 3 — Balanced Tester / Reviewer phase
+                await self._update_task_row(
+                    task.id,
+                    status_val=DagTaskStatus.VERIFYING,
+                    tier_role="tester",
+                    tier_label="Тестировщик · Balanced",
+                    review_cycle=cycle,
+                )
                 await self._emit_task_update(
                     run_id=run_id,
                     dag_task_id=task.id,
                     task_key=task.task_key,
                     status_val=DagTaskStatus.VERIFYING,
-                    attempt_count=attempt,
+                    attempt_count=cycle,
+                    tier_role="tester",
+                    tier_label="Тестировщик · Balanced",
+                    review_cycle=cycle,
+                    max_review_cycles=effective_cycles,
                 )
 
                 inspection = await self._worktrees.inspect_worktree(
@@ -899,6 +1245,30 @@ class OrchestratorEngine:
                 )
                 self._task_inspections[task.id] = inspection
                 last_inspection = inspection
+
+                # Check Immutable Guardrail Lock hits immediately on touched files
+                changed_paths = [df.path for df in inspection.changed_files]
+                core_assess = self._self_guard.assess_paths(
+                    changed_paths,
+                    target_repo_root=project_root,
+                )
+                if core_assess.immutable_core_hits:
+                    await self._record_run_cost_and_risk(
+                        run_id,
+                        new_hits=core_assess.immutable_core_hits,
+                    )
+                    await self._audit.log_event(
+                        event_type="IMMUTABLE_CORE_HIGH_RISK",
+                        actor=spec.assigned_provider_id,
+                        severity=AuditSeverity.SECURITY_BLOCK,
+                        target_type="dag_task",
+                        target_id=task.id,
+                        payload={
+                            "run_id": run_id,
+                            "task_key": task.task_key,
+                            "hits": core_assess.immutable_core_hits,
+                        },
+                    )
 
                 failure_reasons: list[str] = []
                 if result.exit_code != 0:
@@ -918,7 +1288,7 @@ class OrchestratorEngine:
                         payload={
                             "run_id": run_id,
                             "task_key": task.task_key,
-                            "attempt": attempt,
+                            "attempt": cycle,
                             "violations": inspection.violations,
                         },
                     )
@@ -927,6 +1297,8 @@ class OrchestratorEngine:
                         f"Missing or empty worker report at {inspection.report_rel_path}"
                     )
 
+                verify_logs_parts: list[str] = []
+                verify_ok = True
                 if not failure_reasons:
                     for cmd in spec.verification_commands:
                         v_res = await self._cli_runner.run_verification_command(
@@ -935,13 +1307,62 @@ class OrchestratorEngine:
                             command=cmd,
                             cwd=wt_path,
                         )
+                        verify_logs_parts.append(
+                            f"$ {cmd} (exit {v_res.exit_code})\n{v_res.stdout_text[-600:]}\n{v_res.stderr_text[-400:]}"
+                        )
                         if v_res.exit_code != 0:
+                            verify_ok = False
                             failure_reasons.append(
                                 f"Verification command `{cmd}` failed (exit {v_res.exit_code}): {v_res.stderr_text.strip()}"
                             )
                             break
 
-                if not failure_reasons:
+                verify_logs = "\n---\n".join(verify_logs_parts)
+
+                if strict_mode:
+                    verdict, bug_report, suggested_fixes, review_cost = await self._evaluate_tester_review(
+                        spec=spec,
+                        worker_exit_code=result.exit_code,
+                        inspection=inspection,
+                        verify_logs=verify_logs,
+                        failure_reasons=failure_reasons,
+                        cycle=cycle,
+                    )
+                else:
+                    verdict = "APPROVED" if not failure_reasons else "CHANGES_REQUESTED"
+                    bug_report = "\n".join(failure_reasons)
+                    suggested_fixes = []
+                    review_cost = 0.0
+
+                total_run_cost = await self._record_run_cost_and_risk(
+                    run_id,
+                    add_cost_usd=0.0003 + review_cost,
+                )
+
+                budget_exceeded = budget_limit_usd > 0 and total_run_cost >= budget_limit_usd
+                will_escalate = (
+                    verdict != "APPROVED"
+                    and (cycle >= effective_cycles or budget_exceeded)
+                )
+                entry_verdict: Literal["APPROVED", "CHANGES_REQUESTED", "ESCALATED"] = (
+                    "ESCALATED" if will_escalate else verdict
+                )
+                review_history.append(
+                    ReviewerFeedbackEntry(
+                        cycle=cycle,
+                        coder_model=coder_model,
+                        tester_model=tester_model,
+                        verify_passed=verify_ok and not failure_reasons,
+                        verdict=entry_verdict,
+                        bug_report=bug_report,
+                        suggested_fixes=suggested_fixes,
+                        test_logs_excerpt=verify_logs[:600],
+                        cost_usd=review_cost,
+                        created_at=utc_now_iso(),
+                    )
+                )
+
+                if verdict == "APPROVED" and not failure_reasons:
                     try:
                         final_insp = await self._worktrees.commit_worktree_if_dirty(
                             worktree_id=wt_info.id,
@@ -955,66 +1376,150 @@ class OrchestratorEngine:
                         self._task_inspections[task.id] = final_insp
                     except BoundaryViolationError as exc:
                         failure_reasons.append(str(exc))
+                        verdict = "CHANGES_REQUESTED"
+                        bug_report = str(exc)
 
-                if not failure_reasons:
+                if verdict == "APPROVED" and not failure_reasons:
                     await self._update_task_row(
                         task.id,
                         status_val=DagTaskStatus.COMPLETED,
-                        attempt_count=attempt,
+                        attempt_count=cycle,
                         last_stderr="",
                         report_path=inspection.report_rel_path if inspection.report_exists else None,
                         exit_code=0,
                         completed_at=utc_now_iso(),
+                        tier_role="tester",
+                        tier_label="Тестировщик · Balanced",
+                        review_cycle=cycle,
+                        reviewer_verdict="APPROVED",
+                        review_history=review_history,
                     )
                     await self._emit_task_update(
                         run_id=run_id,
                         dag_task_id=task.id,
                         task_key=task.task_key,
                         status_val=DagTaskStatus.COMPLETED,
-                        attempt_count=attempt,
-                        verification_summary=f"Passed ({len(inspection.changed_files)} changed files, allowed_paths OK)",
+                        attempt_count=cycle,
+                        verification_summary=(
+                            f"APPROVED на круге {cycle}/{effective_cycles} "
+                            f"({len(inspection.changed_files)} файлов, verify_commands OK)"
+                        ),
                         worktree_path=wt_info.worktree_path,
                         branch_name=wt_info.branch_name,
                         boundary_ok=True,
                         boundary_violations=[],
+                        tier_role="tester",
+                        tier_label="Тестировщик · Balanced",
+                        review_cycle=cycle,
+                        max_review_cycles=effective_cycles,
+                        reviewer_verdict="APPROVED",
                     )
                     return DagTaskStatus.COMPLETED
 
-                last_feedback = "\n".join(failure_reasons)
+                last_feedback = bug_report or "\n".join(failure_reasons)
+                last_fixes = suggested_fixes
+                if will_escalate:
+                    reason_tag = (
+                        f"Превышен бюджет (${total_run_cost:.4f} >= ${budget_limit_usd:.2f})"
+                        if budget_exceeded
+                        else f"Исчерпан лимит кругов ревью ({cycle}/{effective_cycles})"
+                    )
+                    await self._update_task_row(
+                        task.id,
+                        status_val=DagTaskStatus.ESCALATED,
+                        attempt_count=cycle,
+                        last_stderr=f"{reason_tag}\n{last_feedback}",
+                        report_path=inspection.report_rel_path if inspection.report_exists else None,
+                        exit_code=result.exit_code,
+                        completed_at=utc_now_iso(),
+                        tier_role="tester",
+                        tier_label="Тестировщик · Balanced",
+                        review_cycle=cycle,
+                        reviewer_verdict="ESCALATED",
+                        review_history=review_history,
+                    )
+                    await self._approvals.create_approval(
+                        approval_type=ApprovalType.ESCALATION_OVERRIDE,
+                        title=f"Эскалация {task.task_key} ({reason_tag})",
+                        description=last_feedback[:500] or "Требуется вмешательство пользователя или Flagship.",
+                        payload={
+                            "run_id": run_id,
+                            "dag_task_id": task.id,
+                            "task_key": task.task_key,
+                            "review_cycle": cycle,
+                            "max_review_cycles": effective_cycles,
+                            "budget_exceeded": budget_exceeded,
+                            "bug_report": last_feedback[:1500],
+                        },
+                    )
+                    await self._audit.log_event(
+                        event_type="ORCHESTRATOR_BUDGET_EXCEEDED"
+                        if budget_exceeded
+                        else "ORCHESTRATOR_REVIEW_CYCLE_LIMIT",
+                        actor="orchestrator_reviewer",
+                        severity=AuditSeverity.WARN,
+                        target_type="dag_task",
+                        target_id=task.id,
+                        payload={
+                            "run_id": run_id,
+                            "task_key": task.task_key,
+                            "cycle": cycle,
+                            "max_review_cycles": effective_cycles,
+                            "total_cost_usd": total_run_cost,
+                        },
+                    )
+                    await self._emit_task_update(
+                        run_id=run_id,
+                        dag_task_id=task.id,
+                        task_key=task.task_key,
+                        status_val=DagTaskStatus.ESCALATED,
+                        attempt_count=cycle,
+                        verification_summary=f"{reason_tag}; эскалация в HITL.",
+                        worktree_path=wt_info.worktree_path,
+                        branch_name=wt_info.branch_name,
+                        boundary_ok=inspection.boundary_ok,
+                        boundary_violations=list(inspection.violations),
+                        error_summary=last_feedback,
+                        tier_role="tester",
+                        tier_label="Тестировщик · Balanced",
+                        review_cycle=cycle,
+                        max_review_cycles=effective_cycles,
+                        reviewer_verdict="ESCALATED",
+                    )
+                    return DagTaskStatus.ESCALATED
+
                 await self._update_task_row(
                     task.id,
-                    status_val=(
-                        DagTaskStatus.SELF_HEALING
-                        if attempt < spec.max_attempts
-                        else DagTaskStatus.ESCALATED
-                    ),
-                    attempt_count=attempt,
+                    status_val=DagTaskStatus.SELF_HEALING,
+                    attempt_count=cycle,
                     last_stderr=last_feedback,
                     report_path=inspection.report_rel_path if inspection.report_exists else None,
                     exit_code=result.exit_code,
+                    tier_role="tester",
+                    tier_label="Тестировщик · Balanced",
+                    review_cycle=cycle,
+                    reviewer_verdict="CHANGES_REQUESTED",
+                    review_history=review_history,
+                )
+                await self._emit_task_update(
+                    run_id=run_id,
+                    dag_task_id=task.id,
+                    task_key=task.task_key,
+                    status_val=DagTaskStatus.SELF_HEALING,
+                    attempt_count=cycle,
+                    verification_summary=f"Круг {cycle}/{effective_cycles}: замечания Тестировщика -> возврат Кодеру.",
+                    worktree_path=wt_info.worktree_path,
+                    branch_name=wt_info.branch_name,
+                    boundary_ok=inspection.boundary_ok,
+                    boundary_violations=list(inspection.violations),
+                    error_summary=last_feedback,
+                    tier_role="tester",
+                    tier_label="Тестировщик · Balanced",
+                    review_cycle=cycle,
+                    max_review_cycles=effective_cycles,
+                    reviewer_verdict="CHANGES_REQUESTED",
                 )
 
-            # All max_attempts exhausted -> ESCALATED
-            await self._update_task_row(
-                task.id,
-                status_val=DagTaskStatus.ESCALATED,
-                attempt_count=spec.max_attempts,
-                last_stderr=last_feedback,
-                completed_at=utc_now_iso(),
-            )
-            await self._emit_task_update(
-                run_id=run_id,
-                dag_task_id=task.id,
-                task_key=task.task_key,
-                status_val=DagTaskStatus.ESCALATED,
-                attempt_count=spec.max_attempts,
-                verification_summary="Exhausted Self-Heal attempts; escalation required.",
-                worktree_path=wt_info.worktree_path,
-                branch_name=wt_info.branch_name,
-                boundary_ok=last_inspection.boundary_ok if last_inspection else False,
-                boundary_violations=list(last_inspection.violations) if last_inspection else [],
-                error_summary=last_feedback,
-            )
             return DagTaskStatus.ESCALATED
 
     async def _execute_run_pipeline(self, run_id: str) -> None:
@@ -1100,6 +1605,9 @@ class OrchestratorEngine:
                             task=t_item,
                             spec=spec_map[key],
                             sem=sem,
+                            orchestration_mode=run.orchestration_mode,
+                            max_review_cycles=run.max_review_cycles,
+                            budget_limit_usd=run.budget_limit_usd,
                         )
                     )
                     running_futures[fut] = key
@@ -1233,7 +1741,8 @@ class OrchestratorEngine:
             raise OrchestratorNotFoundError(f"Project {run.project_id!r} not found.")
         project_root = Path(project.root_path)
 
-        # Re-audit boundaries across all active worktrees before merging
+        # Re-audit boundaries and SelfEditGuard across all active worktrees before merging
+        all_changed_paths: list[str] = []
         for t in run.tasks:
             if not t.worktree_path:
                 raise OrchestratorConflictError(f"Task {t.task_key!r} is missing a worktree.")
@@ -1247,6 +1756,7 @@ class OrchestratorEngine:
                     forbidden_paths=t.forbidden_paths,
                 )
                 self._task_inspections[t.id] = insp
+                all_changed_paths.extend(df.path for df in insp.changed_files)
                 if not insp.boundary_ok:
                     await self._audit.log_event(
                         event_type="ORCHESTRATOR_BOUNDARY_VIOLATION",
@@ -1260,20 +1770,61 @@ class OrchestratorEngine:
                         f"Merge Gate blocked by PATH_BOUNDARY_VIOLATION in {t.task_key}: {insp.violations}"
                     )
 
+        guard_check = self._self_guard.assess_paths(
+            all_changed_paths,
+            target_repo_root=project_root,
+        )
+        effective_hits = sorted({*run.immutable_core_hits, *guard_check.immutable_core_hits})
+        effective_high_risk = (
+            run.risk_level == "HIGH_RISK"
+            or guard_check.risk_level == "HIGH_RISK"
+            or bool(effective_hits)
+        )
+        effective_self_repo = run.is_self_repo or guard_check.is_self_repo
+
         # HITL Approval verification / resolution
         approval_id = (body.approval_id if body and body.approval_id else None) or run.merge_approval_id
-        if approval_id:
-            app_item = await self._approvals.get_approval(approval_id)
-            if app_item is not None:
-                if app_item.status == ApprovalStatus.REJECTED:
-                    raise OrchestratorConflictError("Merge approval was rejected by user.")
-                if app_item.status == ApprovalStatus.PENDING:
-                    with contextlib.suppress(ApprovalStateError):
-                        await self._approvals.resolve_approval(
-                            approval_id=app_item.id,
-                            decision="APPROVED",
-                            decision_note=body.decision_note if body else None,
-                        )
+        app_item = await self._approvals.get_approval(approval_id) if approval_id else None
+
+        if effective_high_risk or effective_self_repo:
+            if app_item is None or app_item.status != ApprovalStatus.APPROVED:
+                event_name = (
+                    "IMMUTABLE_CORE_MERGE_BLOCKED"
+                    if effective_high_risk
+                    else "SELF_REPO_HITL_REQUIRED"
+                )
+                await self._audit.log_event(
+                    event_type=event_name,
+                    actor="self_edit_guard",
+                    severity=AuditSeverity.SECURITY_BLOCK,
+                    target_type="orchestrator_run",
+                    target_id=run_id,
+                    payload={
+                        "is_self_repo": effective_self_repo,
+                        "risk_level": "HIGH_RISK" if effective_high_risk else "NORMAL",
+                        "immutable_core_hits": effective_hits,
+                        "approval_status": app_item.status.value if app_item else "NONE",
+                    },
+                )
+                if effective_high_risk:
+                    raise OrchestratorConflictError(
+                        "Merge Gate blocked by Immutable Guardrail Lock (HIGH_RISK): "
+                        f"explicit HITL approval is required for protected paths ({', '.join(effective_hits[:5])})."
+                    )
+                raise OrchestratorConflictError(
+                    "Merge Gate blocked by SelfEditGuard (is_self_repo=True): "
+                    "explicit HITL approval is required before merging into running OmniAI Hub repository."
+                )
+        elif app_item is not None:
+            if app_item.status == ApprovalStatus.REJECTED:
+                raise OrchestratorConflictError("Merge approval was rejected by user.")
+            if app_item.status == ApprovalStatus.PENDING:
+                with contextlib.suppress(ApprovalStateError):
+                    await self._approvals.resolve_approval(
+                        approval_id=app_item.id,
+                        decision="APPROVED",
+                        decision_note=body.decision_note if body else None,
+                    )
 
         await self._update_run_status(run_id, OrchestratorRunStatus.MERGING)
         await self._emit_run_status(

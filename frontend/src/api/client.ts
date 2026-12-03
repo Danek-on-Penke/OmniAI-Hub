@@ -31,6 +31,8 @@ import type {
   McpToolCallRequest,
   McpToolCallResult,
   McpToolInfo,
+  MegapromptPrepareRequest,
+  MegapromptPrepareResponse,
   ObsidianConfigRequest,
   ObsidianGraphResponse,
   ObsidianNoteDetail,
@@ -274,6 +276,15 @@ export class HubApiClient {
 
   previewTriage(body: ChatPromptRequest): Promise<TriagePreviewResponse> {
     return this.request<TriagePreviewResponse>("/chat/triage", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  prepareMegaprompt(
+    body: MegapromptPrepareRequest,
+  ): Promise<MegapromptPrepareResponse> {
+    return this.request<MegapromptPrepareResponse>("/chat/megaprompt/prepare", {
       method: "POST",
       body: JSON.stringify(body),
     });

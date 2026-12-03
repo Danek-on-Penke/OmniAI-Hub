@@ -50,12 +50,14 @@ import {
   type MemoryTab,
   type WorkspaceMode,
 } from "../store/useHubStore";
+import { GlassCheckbox } from "./GlassCheckbox";
 import { GlassSelect, type GlassSelectOption } from "./GlassSelect";
 import { ChatWorkbench } from "./ChatWorkbench";
 import { ModelSelector } from "./ModelSelector";
 import type { MediaStudioKind } from "./workbench/MediaWorkbenchPanel";
 import type {
   ChatMessage,
+  MegapromptPrepareResponse,
   MessageUsage,
   ObsidianNoteSummary,
   ObsidianRefItem,
@@ -1395,6 +1397,15 @@ export function ChatView({
   const [triagePreviewError, setTriagePreviewError] = useState<string | null>(
     null,
   );
+  const [megapromptEnabled, setMegapromptEnabled] = useState(false);
+  const [megapromptAutoSend, setMegapromptAutoSend] = useState(false);
+  const [megapromptStep, setMegapromptStep] = useState<
+    "idle" | "deconstructing" | "architecting"
+  >("idle");
+  const [megapromptDraft, setMegapromptDraft] =
+    useState<MegapromptPrepareResponse | null>(null);
+  const [megapromptEditedText, setMegapromptEditedText] = useState("");
+  const [megapromptError, setMegapromptError] = useState<string | null>(null);
   const [remoteProjectFiles, setRemoteProjectFiles] = useState<
     ProjectFileEntry[]
   >([]);
@@ -1549,6 +1560,10 @@ export function ChatView({
     setTriagePreview(null);
     setTriagePreviewError(null);
     setTriageDetailsOpen(false);
+    setMegapromptDraft(null);
+    setMegapromptEditedText("");
+    setMegapromptError(null);
+    setMegapromptStep("idle");
     const savedLen =
       useHubStore.getState().draftsByDialogId[dialogKey]?.text.length ?? 0;
     setCursorPos(savedLen);
@@ -2000,33 +2015,93 @@ export function ChatView({
     [activeProject?.name, addChip],
   );
 
+  const sendResolvedPrompt = useCallback(
+    (promptToSend: string) => {
+      const detectedFromPrompt = detectPromptWorkspaceMode(promptToSend);
+      if (detectedFromPrompt) {
+        autoOpenWorkspaceMode(dialogKey, detectedFromPrompt);
+      }
+      const effectivePrompt = formatPromptForWorkspace(promptToSend);
+      const payload: SendChatPayload = {
+        ...buildPayload(effectivePrompt),
+        draftKeyToClear: dialogKey,
+      };
+      onSendMessage(payload);
+      setCursorPos(0);
+      setDismissedAtPos(null);
+      setTriagePreview(null);
+      setTriagePreviewError(null);
+      setTriageDetailsOpen(false);
+      setMegapromptDraft(null);
+      setMegapromptEditedText("");
+      setMegapromptError(null);
+    },
+    [
+      autoOpenWorkspaceMode,
+      buildPayload,
+      dialogKey,
+      formatPromptForWorkspace,
+      onSendMessage,
+    ],
+  );
+
   const handleSubmit = useCallback(() => {
     const trimmed = input.trim();
-    if (!trimmed || isSending || isStreaming) return;
-    const detectedFromPrompt = detectPromptWorkspaceMode(trimmed);
-    if (detectedFromPrompt) {
-      autoOpenWorkspaceMode(dialogKey, detectedFromPrompt);
+    if (!trimmed || isSending || isStreaming || megapromptStep !== "idle") {
+      return;
     }
-    const effectivePrompt = formatPromptForWorkspace(trimmed);
-    const payload: SendChatPayload = {
-      ...buildPayload(effectivePrompt),
-      draftKeyToClear: dialogKey,
-    };
-    onSendMessage(payload);
-    setCursorPos(0);
-    setDismissedAtPos(null);
-    setTriagePreview(null);
-    setTriagePreviewError(null);
-    setTriageDetailsOpen(false);
+    if (megapromptEnabled && apiClient) {
+      void (async () => {
+        setMegapromptError(null);
+        setMegapromptStep("deconstructing");
+        const phaseTimer = window.setTimeout(() => {
+          setMegapromptStep((prev) =>
+            prev === "deconstructing" ? "architecting" : prev,
+          );
+        }, 550);
+        try {
+          const basePayload = buildPayload(formatPromptForWorkspace(trimmed));
+          const res = await apiClient.prepareMegaprompt({
+            prompt: trimmed,
+            conversation_id:
+              dialogKey === NEW_CHAT_DRAFT_KEY ? null : dialogKey,
+            project_id: basePayload.project_id ?? null,
+            mentioned_files: basePayload.mentioned_files,
+            mentioned_obsidian_notes: basePayload.mentioned_obsidian_notes,
+            mentioned_skills: basePayload.mentioned_skills,
+          });
+          if (megapromptAutoSend) {
+            sendResolvedPrompt(res.prepared_megaprompt);
+          } else {
+            setMegapromptDraft(res);
+            setMegapromptEditedText(res.prepared_megaprompt);
+          }
+        } catch (err) {
+          setMegapromptError(
+            err instanceof Error
+              ? err.message
+              : "Ошибка подготовки мегапромпта",
+          );
+        } finally {
+          window.clearTimeout(phaseTimer);
+          setMegapromptStep("idle");
+        }
+      })();
+      return;
+    }
+    sendResolvedPrompt(trimmed);
   }, [
-    autoOpenWorkspaceMode,
+    apiClient,
     buildPayload,
     dialogKey,
     formatPromptForWorkspace,
     input,
     isSending,
     isStreaming,
-    onSendMessage,
+    megapromptAutoSend,
+    megapromptEnabled,
+    megapromptStep,
+    sendResolvedPrompt,
   ]);
 
   const handlePreviewTriage = useCallback(async () => {
@@ -2706,6 +2781,116 @@ export function ChatView({
             </div>
           )}
 
+          {/* Step-by-Step Megaprompt Preparation & Editable Glass Card */}
+          {megapromptError && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-hub-err/30 bg-hub-errBg/95 px-3.5 py-2 text-xs text-hub-err backdrop-blur-md">
+              <span>Мегапромпт: {megapromptError}</span>
+              <button
+                type="button"
+                onClick={() => setMegapromptError(null)}
+                aria-label="Скрыть ошибку мегапромпта"
+                className="rounded-full p-0.5 hover:bg-hub-err/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {megapromptStep !== "idle" && (
+            <div className="glass-island mb-2.5 flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-xs text-hub-text">
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8C4A28]" />
+                <span className="font-medium">
+                  {megapromptStep === "deconstructing"
+                    ? "Шаг 1/2 · Деконструктор анализирует требования и контекст…"
+                    : "Шаг 2/2 · Промпт-архитектор собирает мегапромпт…"}
+                </span>
+              </div>
+              <span className="font-mono text-[10px] text-hub-textMuted">
+                Eco → Balanced/Flagship
+              </span>
+            </div>
+          )}
+
+          {megapromptDraft && (
+            <div className="glass-island mb-2.5 space-y-2.5 rounded-2xl px-4 py-3 text-xs text-hub-text">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-hub-text">
+                    <Sparkles className="h-3.5 w-3.5 text-[#8C4A28]" />
+                    <span>Мегапромпт готов к проверке</span>
+                  </span>
+                  <span className="rounded-full border border-[#B8A898]/40 bg-white/65 px-2 py-0.5 font-mono text-[10px] text-hub-textSecondary">
+                    {megapromptDraft.deconstructor_model_id} →{" "}
+                    {megapromptDraft.architect_model_id}
+                  </span>
+                  {megapromptDraft.obsidian_refs.length > 0 && (
+                    <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.1)] px-2 py-0.5 text-[10px] text-[#8C4A28]">
+                      Obsidian: {megapromptDraft.obsidian_refs.length}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMegapromptDraft(null);
+                    setMegapromptEditedText("");
+                  }}
+                  aria-label="Закрыть черновик мегапромпта"
+                  className="rounded-full p-1 text-hub-textMuted transition hover:bg-white/65 hover:text-hub-text"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-[#B8A898]/30 bg-white/55 px-3 py-2 text-[11px] text-hub-textSecondary">
+                <span className="font-semibold text-hub-text">Цель: </span>
+                {megapromptDraft.deconstruction.goal}
+              </div>
+
+              <textarea
+                rows={7}
+                value={megapromptEditedText}
+                onChange={(e) => setMegapromptEditedText(e.target.value)}
+                aria-label="Редактируемый мегапромпт"
+                className="glass-input max-h-60 min-h-[120px] w-full resize-y rounded-xl p-3 font-mono text-[11px] leading-relaxed text-hub-text"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <GlassCheckbox
+                  checked={megapromptAutoSend}
+                  onChange={setMegapromptAutoSend}
+                  label="Авто-отправка без паузы"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSending || isStreaming}
+                    onClick={() => sendResolvedPrompt(input.trim())}
+                    className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text disabled:opacity-45"
+                  >
+                    <span>Отправить исходный</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !megapromptEditedText.trim() || isSending || isStreaming
+                    }
+                    onClick={() =>
+                      sendResolvedPrompt(megapromptEditedText.trim())
+                    }
+                    className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>Отправить исполнителю</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Compact Triage Preview Pill */}
           {triagePreviewError && (
             <div className="mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-hub-err/30 bg-hub-errBg/95 px-3.5 py-2 text-xs text-hub-err backdrop-blur-md">
@@ -2943,9 +3128,9 @@ export function ChatView({
               className="max-h-44 min-h-[34px] w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-relaxed text-[#FFFAF4] placeholder:text-[#EFE4D8]/80 focus:outline-none"
             />
 
-            {/* Bottom Row: Single Model Selector (left) & Triage Icon + Send CTA (right) */}
+            {/* Bottom Row: Model Selector & Megaprompt Toggle (left) & Triage Icon + Send CTA (right) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center">
+              <div className="flex items-center gap-1.5">
                 <ModelSelector
                   providers={providers}
                   selectionMode={selectionMode}
@@ -2959,6 +3144,22 @@ export function ChatView({
                   variant="dock"
                   anchorRef={composerDockRef}
                 />
+                {apiClient && (
+                  <button
+                    type="button"
+                    onClick={() => setMegapromptEnabled((prev) => !prev)}
+                    aria-pressed={megapromptEnabled}
+                    title="Пошаговые мегапромпты: Деконструктор -> Промпт-архитектор (выкл. по умолчанию)"
+                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A379]/50 ${
+                      megapromptEnabled
+                        ? "border-[#E5A379]/80 bg-[rgba(196,118,78,0.28)] text-[#FFFAF4] shadow-sm"
+                        : "border-[#C4764E]/35 bg-white/[0.06] text-[#EFE4D8]/85 hover:border-[#E2A076]/60 hover:bg-white/[0.12] hover:text-[#FFFAF4]"
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3 text-[#E5A379]" />
+                    <span>Мегапромпт</span>
+                  </button>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
@@ -2991,16 +3192,26 @@ export function ChatView({
                 ) : (
                   <button
                     type="button"
-                    disabled={!input.trim() || isSending}
+                    disabled={
+                      !input.trim() ||
+                      isSending ||
+                      megapromptStep !== "idle"
+                    }
                     onClick={handleSubmit}
                     className="btn-amber-glass tactile-btn inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/40 disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    {isSending ? (
+                    {isSending || megapromptStep !== "idle" ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : megapromptEnabled && apiClient ? (
+                      <Sparkles className="h-3.5 w-3.5" />
                     ) : (
                       <Send className="h-3.5 w-3.5" />
                     )}
-                    <span>Отправить</span>
+                    <span>
+                      {megapromptEnabled && apiClient
+                        ? "Собрать мегапромпт"
+                        : "Отправить"}
+                    </span>
                   </button>
                 )}
               </div>

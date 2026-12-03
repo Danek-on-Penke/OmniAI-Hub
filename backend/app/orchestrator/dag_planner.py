@@ -449,11 +449,15 @@ class DagPlannerService:
         planner_model_id: str,
         available_cli_providers: Sequence[str],
         execution_mode_hint: str | None = None,
+        agents_md_excerpt: str = "",
+        obsidian_snippets: Sequence[str] = (),
     ) -> tuple[DagPlan, list[list[str]]]:
         """Generate and validate a Zero-Collision DAG plan (LLM-backed if wired, else deterministic)."""
         if self._llm_caller is not None and not planner_model_id.startswith("mock/"):
             sys_prompt = (
-                "You are the OmniAI Hub DAG Code Orchestrator Planner. "
+                "You are the Level-1 Flagship Architect of OmniAI Hub Code Orchestrator. "
+                "Decompose the task into isolated subtasks with exact file/glob boundaries (allowed_paths), "
+                "contracts, step-by-step instructions, and real verification_commands (typecheck, lint, pytest, build). "
                 "Return ONLY valid JSON matching schemas/dag-plan.schema.json. "
                 "Parallel tasks MUST have strictly disjoint allowed_paths and MUST NEVER "
                 f"include shared files: {', '.join(self._shared_forbidden)}."
@@ -468,6 +472,8 @@ class DagPlannerService:
                     "available_cli_providers": list(available_cli_providers),
                     "candidate_dirs": dirs,
                     "top_files": files[:30],
+                    "agents_md_excerpt": agents_md_excerpt[:2500],
+                    "obsidian_context": list(obsidian_snippets)[:6],
                     "task_prompt": prompt,
                     "os": os.name,
                 },
@@ -481,6 +487,21 @@ class DagPlannerService:
                     parsed["project_id"] = project_id
                     parsed["base_branch"] = base_branch
                     parsed["planner_model_id"] = planner_model_id
+                    raw_tasks = parsed.get("tasks")
+                    if isinstance(raw_tasks, list):
+                        for item in raw_tasks:
+                            if not isinstance(item, dict):
+                                continue
+                            if "allowed_files" in item and "allowed_paths" not in item:
+                                item["allowed_paths"] = item.pop("allowed_files")
+                            if "verify_commands" in item and "verification_commands" not in item:
+                                item["verification_commands"] = item.pop("verify_commands")
+                            item.setdefault("depends_on", [])
+                            item.setdefault("forbidden_paths", list(self._shared_forbidden))
+                            if not item.get("verification_commands"):
+                                item["verification_commands"] = ["git status --short"]
+                            if not item.get("acceptance_criteria"):
+                                item["acceptance_criteria"] = ["Pass all verification commands and stay in allowed_paths"]
                     return self.validate_plan(parsed)
             except Exception as exc:
                 logger.warning(
@@ -489,11 +510,17 @@ class DagPlannerService:
                     extra={"event": "dag_planner_llm_fallback"},
                 )
 
+        enriched_prompt = prompt
+        if agents_md_excerpt.strip():
+            enriched_prompt = f"{prompt}\n\n[Контракт AGENTS.md учтён Архитектором]"
+        if obsidian_snippets:
+            enriched_prompt = f"{enriched_prompt}\n[Контекст Obsidian RAG: {len(obsidian_snippets)} заметок]"
+
         offline_plan = self._build_offline_plan(
             run_id=run_id,
             project_id=project_id,
             project_root=project_root,
-            prompt=prompt,
+            prompt=enriched_prompt if execution_mode_hint == "strict_three_tier" else prompt,
             base_branch=base_branch,
             planner_model_id=planner_model_id,
             available_cli_providers=available_cli_providers,

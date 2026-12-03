@@ -291,7 +291,12 @@
               "branch_name": { "type": ["string", "null"] },
               "boundary_ok": { "type": "boolean" },
               "boundary_violations": { "type": "array", "items": { "type": "string" } },
-              "error_summary": { "type": ["string", "null"] }
+              "error_summary": { "type": ["string", "null"] },
+              "tier_role": { "type": "string", "enum": ["architect", "coder", "tester"] },
+              "tier_label": { "type": "string" },
+              "review_cycle": { "type": "integer", "minimum": 0 },
+              "max_review_cycles": { "type": "integer", "minimum": 1 },
+              "reviewer_verdict": { "type": ["string", "null"] }
             }
           }
         }

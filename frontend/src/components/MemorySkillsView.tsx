@@ -205,6 +205,7 @@ function ObsidianTab({
 
   const [openedNote, setOpenedNote] = useState<ObsidianNoteDetail | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteLoading, setNoteLoading] = useState(false);
   const [noteEditorMode, setNoteEditorMode] = useState<"view" | "edit">("view");
   const [noteDraftContent, setNoteDraftContent] = useState("");
   const [noteDraftPath, setNoteDraftPath] = useState<string | null>(null);
@@ -236,17 +237,23 @@ function ObsidianTab({
     setNoteEditorMode("edit");
   };
 
-  const openNote = async (relPath: string) => {
+  const openNote = async (
+    relPath: string,
+    initialMode: "view" | "edit" = "view",
+  ) => {
     setNoteError(null);
     setNoteSaveError(null);
+    setNoteLoading(true);
     try {
       const detail = await apiClient.readObsidianNote(relPath);
       setOpenedNote(detail);
       setNoteDraftPath(null);
       setNoteDraftContent(detail.content);
-      setNoteEditorMode("view");
+      setNoteEditorMode(initialMode);
     } catch (err) {
       setNoteError(extractErrorMessage(err));
+    } finally {
+      setNoteLoading(false);
     }
   };
 
@@ -296,7 +303,7 @@ function ObsidianTab({
       setNoteDraftContent(saved.content);
       setNoteEditorMode("view");
       setSelectedGraphNodeId(saved.rel_path);
-      void queryClient.invalidateQueries({ queryKey: ["obsidian-graph"] });
+      void queryClient.refetchQueries({ queryKey: ["obsidian-graph"] });
       void queryClient.invalidateQueries({ queryKey: ["obsidian-notes"] });
       void queryClient.invalidateQueries({ queryKey: ["obsidian-status"] });
       void queryClient.invalidateQueries({ queryKey: ["home-obsidian-graph"] });
@@ -398,6 +405,15 @@ function ObsidianTab({
     : (openedNote?.title ?? "Ошибка открытия заметки");
 
   const renderNoteEditorOrViewer = ({ compactViewer }: { compactViewer: boolean }) => {
+    if (noteLoading) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center py-12 text-center text-xs text-hub-textMuted">
+          <Loader2 className="mb-2 h-5 w-5 animate-spin text-[#8C4A28]" />
+          <span>Загрузка заметки...</span>
+        </div>
+      );
+    }
+
     if (!activeNotePath) {
       if (noteError) {
         return <div className="mt-3 text-xs text-hub-err">{noteError}</div>;
@@ -419,104 +435,106 @@ function ObsidianTab({
     }
 
     return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-2 border-b border-[#B8A898]/30 pb-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h4 className="truncate text-sm font-semibold text-hub-text">
-                {activeNoteTitle}
-              </h4>
-              {isNoteDirty && (
-                <span className="shrink-0 rounded-full border border-amber-700/30 bg-amber-100/80 px-2 py-0.5 text-[10px] font-medium text-amber-900">
-                  Не сохранено
-                </span>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 border-b border-[#B8A898]/30 pb-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <h4 className="truncate text-sm font-semibold text-hub-text">
+                  {activeNoteTitle}
+                </h4>
+                {isNoteDirty && (
+                  <span className="shrink-0 rounded-full border border-amber-700/30 bg-amber-100/80 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                    Не сохранено
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-hub-textMuted">
+                {activeNotePath}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onSendObsidianToChat && !isCreatingNewNote && openedNote && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSendObsidianToChat(openedNote.rel_path, openedNote.title)
+                  }
+                  className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                >
+                  <Send className="h-3 w-3 text-[#7C3B1A]" />
+                  <span>В чат</span>
+                </button>
               )}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] text-hub-textMuted">
-              {activeNotePath}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {onSendObsidianToChat && !isCreatingNewNote && openedNote && (
               <button
                 type="button"
-                onClick={() =>
-                  onSendObsidianToChat(openedNote.rel_path, openedNote.title)
-                }
-                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                onClick={() => {
+                  setOpenedNote(null);
+                  setNoteError(null);
+                  setNoteDraftPath(null);
+                  setNoteEditorMode("view");
+                  setNoteSaveError(null);
+                  setSelectedGraphNodeId(null);
+                }}
+                aria-label="Закрыть заметку"
+                className="topbar-glass-pill tactile-btn rounded-full p-1 text-hub-textMuted hover:text-hub-text"
               >
-                <Send className="h-3 w-3 text-[#7C3B1A]" />
-                <span>В чат</span>
+                <X className="h-3.5 w-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setOpenedNote(null);
-                setNoteError(null);
-                setNoteDraftPath(null);
-                setNoteEditorMode("view");
-                setNoteSaveError(null);
-                setSelectedGraphNodeId(null);
-              }}
-              aria-label="Закрыть заметку"
-              className="topbar-glass-pill tactile-btn rounded-full p-1 text-hub-textMuted hover:text-hub-text"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* Mode Switcher: Просмотр | Редактировать */}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="Режим панели заметки"
-            className="glass-segmented inline-flex items-center gap-0.5 rounded-xl p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={noteEditorMode === "view"}
-              onClick={() => setNoteEditorMode("view")}
-              className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
-                noteEditorMode === "view"
-                  ? "glass-segmented-tab-active text-hub-text"
-                  : "text-hub-textSecondary hover:text-hub-text"
-              }`}
+          {/* Sticky Visible Mode Switcher: Просмотр | Редактировать */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Режим панели заметки"
+              className="glass-segmented inline-flex items-center gap-0.5 rounded-xl p-0.5"
             >
-              <Eye className="h-3 w-3 text-[#8C4A28]" />
-              <span>Просмотр</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={noteEditorMode === "edit"}
-              onClick={() => {
-                setNoteDraftContent(
+              <button
+                type="button"
+                role="tab"
+                aria-selected={noteEditorMode === "view"}
+                onClick={() => setNoteEditorMode("view")}
+                className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
+                  noteEditorMode === "view"
+                    ? "glass-segmented-tab-active text-hub-text"
+                    : "text-hub-textSecondary hover:text-hub-text"
+                }`}
+              >
+                <Eye className="h-3 w-3 text-[#8C4A28]" />
+                <span>Просмотр</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={noteEditorMode === "edit"}
+                onClick={() => {
+                  setNoteDraftContent(
+                    noteEditorMode === "edit"
+                      ? noteDraftContent
+                      : (openedNote?.content ?? noteDraftContent),
+                  );
+                  setNoteSaveError(null);
+                  setNoteEditorMode("edit");
+                }}
+                className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
                   noteEditorMode === "edit"
-                    ? noteDraftContent
-                    : (openedNote?.content ?? noteDraftContent),
-                );
-                setNoteSaveError(null);
-                setNoteEditorMode("edit");
-              }}
-              className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
-                noteEditorMode === "edit"
-                  ? "glass-segmented-tab-active text-hub-text"
-                  : "text-hub-textSecondary hover:text-hub-text"
-              }`}
-            >
-              <Pencil className="h-3 w-3 text-[#8C4A28]" />
-              <span>Редактировать</span>
-            </button>
-          </div>
+                    ? "glass-segmented-tab-active text-hub-text"
+                    : "text-hub-textSecondary hover:text-hub-text"
+                }`}
+              >
+                <Pencil className="h-3 w-3 text-[#8C4A28]" />
+                <span>Редактировать</span>
+              </button>
+            </div>
 
-          {isCreatingNewNote && (
-            <span className="rounded-full border border-[#9E522A]/35 bg-[rgba(158,82,42,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#7C3B1A]">
-              Создание .md
-            </span>
-          )}
+            {isCreatingNewNote && (
+              <span className="rounded-full border border-[#9E522A]/35 bg-[rgba(158,82,42,0.12)] px-2 py-0.5 text-[10px] font-medium text-[#7C3B1A]">
+                Создание .md
+              </span>
+            )}
+          </div>
         </div>
 
         {noteError && (
@@ -729,18 +747,35 @@ function ObsidianTab({
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => void graphQuery.refetch()}
-                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 text-[#8C4A28] ${
-                    graphQuery.isFetching ? "animate-spin" : ""
-                  }`}
-                />
-                <span>Обновить</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {graphQuery.data?.vault_configured && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      startCreateUnresolvedNote(
+                        `Note-${new Date().toISOString().slice(0, 10)}.md`,
+                        "Новая заметка",
+                      )
+                    }
+                    className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-[#7C3B1A]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Новая заметка</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void graphQuery.refetch()}
+                  className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-[#8C4A28] ${
+                      graphQuery.isFetching ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>Обновить</span>
+                </button>
+              </div>
             </div>
 
             <ObsidianGraphCanvas
@@ -759,10 +794,11 @@ function ObsidianTab({
                     startCreateUnresolvedNote(node.path, node.title);
                   }
                 } else if (graphQuery.data?.vault_configured) {
-                  void openNote(node.path);
+                  void openNote(node.path, "view");
                 }
               }}
-              onOpenNote={(relPath) => void openNote(relPath)}
+              onOpenNote={(relPath) => void openNote(relPath, "view")}
+              onEditNote={(relPath) => void openNote(relPath, "edit")}
               onCreateNote={(relPath, title) =>
                 startCreateUnresolvedNote(relPath, title)
               }
@@ -773,7 +809,7 @@ function ObsidianTab({
           </section>
 
           {/* Side Note Preview & Editor Panel in Graph Mode */}
-          <aside className="glass-inner-card flex flex-col rounded-[20px] p-5 lg:col-span-4">
+          <aside className="glass-inner-card flex min-h-[540px] max-h-[660px] flex-col overflow-hidden rounded-[20px] p-5 lg:col-span-4">
             {renderNoteEditorOrViewer({ compactViewer: true })}
           </aside>
         </div>

@@ -385,6 +385,11 @@ export function OrchestratorView({
   const [executionModeHint, setExecutionModeHint] = useState<
     "auto" | "multi_agent_orchestrator" | "single_cli_agent"
   >("auto");
+  const [orchestrationMode, setOrchestrationMode] = useState<
+    "strict_three_tier" | "standard"
+  >("strict_three_tier");
+  const [maxReviewCycles, setMaxReviewCycles] = useState<number>(4);
+  const [budgetLimitUsd, setBudgetLimitUsd] = useState<number>(5.0);
   const [showNewRunForm, setShowNewRunForm] = useState(runs.length === 0);
   const [createErrors, setCreateErrors] = useState<string[]>([]);
 
@@ -466,6 +471,15 @@ export function OrchestratorView({
         errorSummary: wsUpd?.error_summary ?? task.last_stderr,
         exitCode: exitInfo?.exitCode ?? task.exit_code,
         killedByTimeout: exitInfo?.killedByTimeout ?? false,
+        tierRole: wsUpd?.tier_role ?? task.tier_role ?? "coder",
+        tierLabel: wsUpd?.tier_label ?? task.tier_label ?? "Кодер · Eco",
+        reviewCycle: wsUpd?.review_cycle ?? task.review_cycle ?? 0,
+        maxReviewCycles:
+          wsUpd?.max_review_cycles ?? task.max_review_cycles ?? 4,
+        reviewerVerdict:
+          wsUpd?.reviewer_verdict !== undefined
+            ? wsUpd.reviewer_verdict
+            : (task.reviewer_verdict ?? null),
       };
     },
     [orchestratorTaskUpdates, orchestratorExitCodes],
@@ -619,6 +633,9 @@ export function OrchestratorView({
         planner_model_id: plannerModelId || "mock/mock-reasoning",
         execution_mode_hint:
           executionModeHint === "auto" ? null : executionModeHint,
+        orchestration_mode: orchestrationMode,
+        max_review_cycles: Math.min(10, Math.max(1, maxReviewCycles)),
+        budget_limit_usd: Math.min(100, Math.max(0.5, budgetLimitUsd)),
       }),
     onSuccess: async (created) => {
       setCreateErrors([]);
@@ -680,6 +697,44 @@ export function OrchestratorView({
     },
   });
 
+  const pendingApprovalsQuery = useQuery({
+    queryKey: ["approvals", "PENDING", run?.id],
+    queryFn: () => apiClient.listApprovals("PENDING"),
+    enabled: Boolean(
+      run?.merge_approval_id &&
+        (run.risk_level === "HIGH_RISK" || run.is_self_repo),
+    ),
+    refetchInterval: 4000,
+  });
+
+  const isMergeGuardPending = Boolean(
+    run?.merge_approval_id &&
+      pendingApprovalsQuery.data?.some((a) => a.id === run.merge_approval_id),
+  );
+
+  const resolveGuardrailMutation = useMutation({
+    mutationFn: () => {
+      if (!run?.merge_approval_id) {
+        throw new Error("Отсутствует ID подтверждения HITL.");
+      }
+      return apiClient.resolveApproval(run.merge_approval_id, {
+        decision: "APPROVED",
+        decision_note:
+          "Явное HITL-подтверждение SelfEditGuard / Guardrail Lock из UI",
+      });
+    },
+    onSuccess: async () => {
+      setActionErrors([]);
+      await queryClient.invalidateQueries({ queryKey: ["approvals"] });
+      if (run?.id) {
+        await invalidateRunQueries(run.id);
+      }
+    },
+    onError: (err) => {
+      setActionErrors(extractApiErrorMessages(err));
+    },
+  });
+
   const mergeRunMutation = useMutation({
     mutationFn: () =>
       apiClient.mergeOrchestratorRun(run!.id, {
@@ -723,6 +778,7 @@ export function OrchestratorView({
 
   const isMutatingRun =
     approveRunMutation.isPending ||
+    resolveGuardrailMutation.isPending ||
     mergeRunMutation.isPending ||
     rollbackRunMutation.isPending ||
     cleanupRunMutation.isPending;
@@ -930,6 +986,70 @@ export function OrchestratorView({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    3-уровневый цикл (Role Tiers)
+                  </label>
+                  <GlassSelect
+                    ariaLabel="Цикл оркестрации"
+                    size="sm"
+                    value={orchestrationMode}
+                    onChange={setOrchestrationMode}
+                    options={[
+                      {
+                        value: "strict_three_tier",
+                        label: "Strict 3-Tier (Архитектор → Кодер ↔ Тестер)",
+                      },
+                      {
+                        value: "standard",
+                        label: "Стандартный DAG (без цикла ревью)",
+                      },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    Макс. кругов ревью (Тестер ↔ Кодер)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={1}
+                    disabled={orchestrationMode !== "strict_three_tier"}
+                    value={maxReviewCycles}
+                    onChange={(e) =>
+                      setMaxReviewCycles(
+                        Math.min(10, Math.max(1, Number(e.target.value) || 4)),
+                      )
+                    }
+                    className="glass-input w-full rounded-xl px-3 py-1.5 text-xs tabular-nums disabled:opacity-50"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                    Лимит бюджета прогона (USD)
+                  </label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={100}
+                    step={0.5}
+                    value={budgetLimitUsd}
+                    onChange={(e) =>
+                      setBudgetLimitUsd(
+                        Math.min(100, Math.max(0.5, Number(e.target.value) || 5)),
+                      )
+                    }
+                    className="glass-input w-full rounded-xl px-3 py-1.5 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
               <div className="flex flex-col gap-2 md:flex-row">
                 <textarea
                   rows={2}
@@ -1020,6 +1140,33 @@ export function OrchestratorView({
                   <GitBranch className="h-3 w-3 text-[#8C4A28]" />
                   <span>{run.base_branch}</span>
                 </span>
+
+                {(run.orchestration_mode ?? "strict_three_tier") ===
+                  "strict_three_tier" && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#B56840]/35 bg-[rgba(181,104,64,0.12)] px-2.5 py-0.5 text-[10px] font-semibold text-[#8C4A28]">
+                    <span>{run.architect_tier_label ?? "Архитектор · Flagship"}</span>
+                  </span>
+                )}
+
+                {run.is_self_repo && (
+                  <span
+                    title="Самоизменение текущего репозитория OmniAI Hub защищено контуром SelfEditGuard"
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-700/35 bg-amber-100/85 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                  >
+                    <ShieldAlert className="h-3 w-3" />
+                    <span>SELF-REPO</span>
+                  </span>
+                )}
+
+                {run.risk_level === "HIGH_RISK" && (
+                  <span
+                    title={`Immutable Guardrail Lock: ${(run.immutable_core_hits ?? []).join(", ")}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-hub-err/35 bg-hub-errBg px-2.5 py-0.5 text-[10px] font-semibold text-hub-err"
+                  >
+                    <ShieldAlert className="h-3 w-3" />
+                    <span>HIGH_RISK · Guardrail Lock</span>
+                  </span>
+                )}
               </div>
 
               <div className="truncate text-xs font-medium text-hub-text">
@@ -1034,6 +1181,24 @@ export function OrchestratorView({
 
             {/* Action Buttons */}
             <div className="flex flex-wrap items-center gap-2">
+              {effectiveRunStatus === "AWAITING_MERGE_APPROVAL" &&
+                isMergeGuardPending && (
+                  <button
+                    type="button"
+                    disabled={isMutatingRun}
+                    onClick={() => resolveGuardrailMutation.mutate()}
+                    title="Самозащита требует отдельного HITL-одобрения перед слиянием"
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-xl border border-hub-err/35 bg-hub-errBg px-3 py-1.5 text-xs font-semibold text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {resolveGuardrailMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                    )}
+                    <span>Одобрить Guardrail Lock (HITL)</span>
+                  </button>
+                )}
+
               {effectiveRunStatus === "AWAITING_MERGE_APPROVAL" && (
                 <div className="glass-code-surface rounded-xl px-2.5 py-1.5">
                   <GlassCheckbox
@@ -1046,14 +1211,16 @@ export function OrchestratorView({
 
               <button
                 type="button"
-                disabled={!canMerge || isMutatingRun}
+                disabled={!canMerge || isMergeGuardPending || isMutatingRun}
                 onClick={() => mergeRunMutation.mutate()}
                 title={
-                  effectiveRunStatus !== "AWAITING_MERGE_APPROVAL"
-                    ? "Слияние доступно после завершения верификации всех задач"
-                    : !effectiveRunBoundaryOk
-                      ? "Слияние заблокировано из-за нарушения границ allowed_paths"
-                      : "Утвердить слияние worktree-веток в целевую ветку"
+                  isMergeGuardPending
+                    ? "Сначала подтвердите HITL Guardrail Lock (HIGH_RISK / Self-Repo)"
+                    : effectiveRunStatus !== "AWAITING_MERGE_APPROVAL"
+                      ? "Слияние доступно после завершения верификации всех задач"
+                      : !effectiveRunBoundaryOk
+                        ? "Слияние заблокировано из-за нарушения границ allowed_paths"
+                        : "Утвердить слияние worktree-веток в целевую ветку"
                 }
                 className="tactile-btn inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-[#DDD4CA] disabled:text-hub-textMuted disabled:shadow-none"
               >
@@ -1255,6 +1422,42 @@ export function OrchestratorView({
                                 <div className="mt-1.5 line-clamp-2 text-xs font-semibold text-hub-text">
                                   {task.title}
                                 </div>
+
+                                {(run.orchestration_mode ?? "strict_three_tier") ===
+                                  "strict_three_tier" && (
+                                  <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px]">
+                                    <span
+                                      className={`rounded-full border px-2 py-0.5 font-semibold ${
+                                        live.tierRole === "tester"
+                                          ? "border-amber-700/30 bg-amber-100/75 text-amber-900"
+                                          : live.tierRole === "architect"
+                                            ? "border-[#B56840]/35 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]"
+                                            : "border-emerald-700/25 bg-emerald-50/80 text-emerald-800"
+                                      }`}
+                                    >
+                                      {live.tierLabel}
+                                    </span>
+                                    <span className="rounded-full border border-[#B8A898]/40 bg-white/60 px-2 py-0.5 font-mono tabular-nums text-hub-textSecondary">
+                                      Круг{" "}
+                                      {Math.max(
+                                        1,
+                                        live.reviewCycle || live.attemptCount,
+                                      )}{" "}
+                                      / {live.maxReviewCycles}
+                                    </span>
+                                    {live.reviewerVerdict && (
+                                      <span
+                                        className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                                          live.reviewerVerdict === "APPROVED"
+                                            ? "bg-hub-okBg text-hub-ok"
+                                            : "bg-hub-errBg text-hub-err"
+                                        }`}
+                                      >
+                                        {live.reviewerVerdict}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
 
                                 <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-hub-textMuted">
                                   <span className="rounded-full border border-[#B8A898]/40 bg-[#EAE3DA]/75 px-2 py-0.5 font-mono text-hub-textSecondary">
@@ -1530,13 +1733,28 @@ export function OrchestratorView({
                   <div className="border-b border-[#B8A898]/25 bg-white/25 px-4 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-semibold text-[#8C4A28]">
                             {selectedTask.task_key}
                           </span>
                           <span className="truncate text-xs font-semibold text-hub-text">
                             {selectedTask.title}
                           </span>
+                          <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-2 py-0.5 text-[10px] font-semibold text-[#8C4A28]">
+                            {selectedTaskLive.tierLabel}
+                          </span>
+                          {(run.orchestration_mode ?? "strict_three_tier") ===
+                            "strict_three_tier" && (
+                            <span className="rounded-full border border-[#B8A898]/40 bg-white/60 px-2 py-0.5 font-mono text-[10px] tabular-nums text-hub-textSecondary">
+                              Круг{" "}
+                              {Math.max(
+                                1,
+                                selectedTaskLive.reviewCycle ||
+                                  selectedTaskLive.attemptCount,
+                              )}
+                              /{selectedTaskLive.maxReviewCycles}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-hub-textMuted">
                           {selectedTaskLive.branchName && (
@@ -1818,6 +2036,67 @@ export function OrchestratorView({
 
                   {inspectorTab === "report" && (
                     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+                      {selectedTask.review_history &&
+                        selectedTask.review_history.length > 0 && (
+                          <div className="glass-inner-card rounded-[20px] p-5">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8A898]/25 pb-2.5">
+                              <span className="text-xs font-semibold text-hub-text">
+                                История ревью (Тестировщик · Balanced ↔ Кодер ·
+                                Eco)
+                              </span>
+                              <span className="font-mono text-[11px] text-hub-textMuted tabular-nums">
+                                {selectedTask.review_history.length} кругов
+                              </span>
+                            </div>
+                            <div className="space-y-2.5">
+                              {selectedTask.review_history.map((rev, idx) => (
+                                <div
+                                  key={`${rev.cycle}-${idx}`}
+                                  className="rounded-xl border border-[#B8A898]/35 bg-white/55 p-3 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-hub-text">
+                                      Круг #{rev.cycle}
+                                      {rev.reviewer_model_id && (
+                                        <span className="ml-2 font-mono text-[10px] font-normal text-hub-textMuted">
+                                          {rev.reviewer_model_id}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                        rev.verdict === "APPROVED"
+                                          ? "bg-hub-okBg text-hub-ok"
+                                          : "bg-hub-errBg text-hub-err"
+                                      }`}
+                                    >
+                                      {rev.verdict}
+                                    </span>
+                                  </div>
+                                  {rev.summary && (
+                                    <div className="mt-1.5 text-hub-textSecondary">
+                                      {rev.summary}
+                                    </div>
+                                  )}
+                                  {rev.bug_report && (
+                                    <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-hub-err/25 bg-hub-errBg/70 p-2 font-mono text-[11px] text-hub-err">
+                                      {rev.bug_report}
+                                    </pre>
+                                  )}
+                                  {rev.suggested_fixes &&
+                                    rev.suggested_fixes.length > 0 && (
+                                      <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-hub-textSecondary">
+                                        {rev.suggested_fixes.map((fix, fIdx) => (
+                                          <li key={fIdx}>{fix}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                       <div className="glass-inner-card rounded-[20px] p-5">
                         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8A898]/25 pb-2.5">
                           <span className="text-xs font-semibold text-hub-text">

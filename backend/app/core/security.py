@@ -8,8 +8,9 @@ import re
 import stat
 import threading
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import keyring
 
@@ -375,3 +376,123 @@ class SafePathResolver:
             raise FileNotFoundError(f"Resolved path does not exist: {resolved_target}")
 
         return resolved_target
+
+
+IMMUTABLE_CORE_PREFIXES: tuple[str, ...] = (
+    "backend/app/core/security.py",
+    "backend/app/core/guardrails.py",
+    "backend/app/guardrails/",
+    "backend/app/api/middleware.py",
+    "backend/app/core/database.py",
+    "scripts/dev.ps1",
+)
+
+_IMMUTABLE_CORE_TOKEN_RE = re.compile(
+    r"(^|/)(?:\.env(?:\.[^/]+)?|[^/]*(?:audit|auth)[^/]*)(?:/|$)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(slots=True)
+class SelfEditAssessment:
+    """Risk evaluation for self-editing OmniAI Hub repository or immutable core paths."""
+
+    is_self_repo: bool
+    risk_level: Literal["NORMAL", "HIGH_RISK"]
+    immutable_core_hits: list[str] = field(default_factory=list)
+    requires_hitl_approval: bool = False
+    reason: str = "Normal non-core paths."
+
+
+class SelfEditGuard:
+    """Detects self-repo edits and protects Immutable Guardrail Lock paths with HIGH_RISK gating."""
+
+    def __init__(self, running_repo_root: Path | None = None) -> None:
+        self._running_repo_root = (
+            Path(running_repo_root).resolve(strict=False)
+            if running_repo_root is not None
+            else Path(__file__).resolve().parents[3]
+        )
+        self._running_repo_norm = _norm_case_path(self._running_repo_root)
+
+    @property
+    def running_repo_root(self) -> Path:
+        return self._running_repo_root
+
+    def is_self_repo(self, target_repo_root: Path) -> bool:
+        """Return True when target_repo_root points to the running OmniAI Hub repository."""
+        resolved = Path(target_repo_root).resolve(strict=False)
+        target_norm = _norm_case_path(resolved)
+        if target_norm == self._running_repo_norm:
+            return True
+        return bool(target_norm.is_relative_to(self._running_repo_norm))
+
+    @staticmethod
+    def normalize_rel(raw_path: str) -> str:
+        cleaned = raw_path.strip().replace("\\", "/")
+        while cleaned.startswith("./"):
+            cleaned = cleaned[2:]
+        return re.sub(r"/+", "/", cleaned).strip("/")
+
+    @classmethod
+    def is_path_immutable_core(cls, rel_path: str) -> bool:
+        """Return True if repo-relative path or glob touches Immutable Guardrail Lock paths."""
+        norm = cls.normalize_rel(rel_path)
+        if not norm:
+            return False
+        low = norm.lower()
+        for prefix in IMMUTABLE_CORE_PREFIXES:
+            p_low = prefix.lower().rstrip("/")
+            if low == p_low or low.startswith(f"{p_low}/"):
+                return True
+            # Match targeted sub-globs like `scripts/**` or `backend/app/core/**`
+            # without false-positiving broad workspace globs like `backend/**`.
+            if "*" in low or "?" in low:
+                glob_base = low.split("*", 1)[0].split("?", 1)[0].rstrip("/")
+                if glob_base and (
+                    (glob_base.count("/") >= 1 or glob_base == "scripts")
+                    and (p_low == glob_base or p_low.startswith(f"{glob_base}/"))
+                ):
+                    return True
+        return bool(_IMMUTABLE_CORE_TOKEN_RE.search(low))
+
+    def assess_paths(
+        self,
+        paths: Sequence[str],
+        *,
+        target_repo_root: Path | None = None,
+    ) -> SelfEditAssessment:
+        """Evaluate paths for self-repo containment and Immutable Guardrail Lock hits."""
+        self_repo = self.is_self_repo(target_repo_root) if target_repo_root is not None else False
+        hits: list[str] = []
+        seen: set[str] = set()
+        for raw in paths:
+            norm = self.normalize_rel(raw)
+            if not norm or norm in seen:
+                continue
+            if self.is_path_immutable_core(norm):
+                seen.add(norm)
+                hits.append(norm)
+
+        risk_level: Literal["NORMAL", "HIGH_RISK"] = "HIGH_RISK" if hits else "NORMAL"
+        requires_hitl = bool(self_repo or hits)
+        if hits:
+            reason = (
+                f"HIGH_RISK: touched immutable core paths ({', '.join(hits[:5])}); "
+                "explicit HITL approval is mandatory."
+            )
+        elif self_repo:
+            reason = (
+                "Self-Edit Guard active: target matches running OmniAI Hub repo; "
+                "only isolated shadow worktree + green checks + HITL approval permitted."
+            )
+        else:
+            reason = "Normal isolated project execution."
+
+        return SelfEditAssessment(
+            is_self_repo=self_repo,
+            risk_level=risk_level,
+            immutable_core_hits=hits,
+            requires_hitl_approval=requires_hitl,
+            reason=reason,
+        )

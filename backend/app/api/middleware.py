@@ -141,6 +141,52 @@ class GatewaySecurityMiddleware:
         method = str(scope.get("method") or "GET").upper()
         path = str(scope.get("path") or "/")
 
+        # 0. Anti-Recursion Guard for spawned CLI agents (X-OmniAI-Recursion-Depth max = 1)
+        raw_recursion_depth = _get_header(headers, "x-omniai-recursion-depth")
+        if raw_recursion_depth is not None:
+            try:
+                depth_val = int(raw_recursion_depth.strip())
+            except ValueError:
+                depth_val = 999
+            if depth_val > 1:
+                await container.audit.log_event(
+                    event_type="RECURSION_DEPTH_EXCEEDED",
+                    actor="gateway_middleware",
+                    severity=AuditSeverity.SECURITY_BLOCK,
+                    payload={
+                        "path": path,
+                        "method": method,
+                        "recursion_depth": raw_recursion_depth.strip(),
+                        "max_depth": 1,
+                    },
+                )
+                if scope_type == "http":
+                    payload = (
+                        ErrorResponse(
+                            error_code="RECURSION_LIMIT_EXCEEDED",
+                            message=(
+                                f"X-OmniAI-Recursion-Depth={depth_val} exceeds maximum allowed depth of 1."
+                            ),
+                        )
+                        .model_dump_json()
+                        .encode("utf-8")
+                    )
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 429,
+                            "headers": [
+                                (b"content-type", b"application/json; charset=utf-8"),
+                                (b"retry-after", b"60"),
+                                (b"content-length", str(len(payload)).encode("ascii")),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": payload})
+                else:
+                    await _reject_ws(send, scope, 429, 4429, "Recursion limit exceeded")
+                return
+
         # 1. Host Header Check (anti-DNS-rebinding)
         host_header = _get_header(headers, "host")
         if host_header:
@@ -183,7 +229,10 @@ class GatewaySecurityMiddleware:
         if scope_type == "http" and method == "OPTIONS":
             cors_headers = [
                 (b"access-control-allow-methods", b"GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-                (b"access-control-allow-headers", b"Authorization, Content-Type"),
+                (
+                    b"access-control-allow-headers",
+                    b"Authorization, Content-Type, X-OmniAI-Recursion-Depth",
+                ),
                 (b"access-control-max-age", b"600"),
                 (b"content-length", b"0"),
             ]

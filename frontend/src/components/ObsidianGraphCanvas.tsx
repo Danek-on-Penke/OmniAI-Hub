@@ -4,6 +4,7 @@ import {
   Folder,
   Maximize2,
   Minus,
+  Pencil,
   Plus,
   Send,
   Sparkles,
@@ -32,6 +33,7 @@ export interface ObsidianGraphCanvasProps {
   selectedNodeId?: string | null;
   onSelectNode?: (node: ObsidianGraphNode | null) => void;
   onOpenNote?: (relPath: string, title?: string) => void;
+  onEditNote?: (relPath: string, title?: string) => void;
   onCreateNote?: (relPath: string, title?: string) => void;
   onSendToChat?: (relPath: string, title: string) => void;
   onConfigureVault?: () => void;
@@ -213,6 +215,7 @@ export function ObsidianGraphCanvas({
   selectedNodeId: controlledSelectedId,
   onSelectNode,
   onOpenNote,
+  onEditNote,
   onCreateNote,
   onSendToChat,
   onConfigureVault,
@@ -1154,24 +1157,46 @@ export function ObsidianGraphCanvas({
                 <span>Создать заметку</span>
               </button>
             ) : (
-              onOpenNote && (
-                <button
-                  type="button"
-                  disabled={selectedNode.unresolved || isShowingDemo}
-                  title={
-                    selectedNode.unresolved
-                      ? "Файл заметки ещё не создан"
-                      : isShowingDemo
-                        ? "Подключите Vault для чтения заметок"
-                        : "Открыть заметку в Памяти"
-                  }
-                  onClick={() => onOpenNote(selectedNode.path, selectedNode.title)}
-                  className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <BookOpen className="h-3 w-3" />
-                  <span>Открыть заметку</span>
-                </button>
-              )
+              <>
+                {onOpenNote && (
+                  <button
+                    type="button"
+                    disabled={selectedNode.unresolved || isShowingDemo}
+                    title={
+                      selectedNode.unresolved
+                        ? "Файл заметки ещё не создан"
+                        : isShowingDemo
+                          ? "Подключите Vault для чтения заметок"
+                          : "Открыть заметку в Памяти"
+                    }
+                    onClick={() =>
+                      onOpenNote(selectedNode.path, selectedNode.title)
+                    }
+                    className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    <span>Просмотр</span>
+                  </button>
+                )}
+                {onEditNote && (
+                  <button
+                    type="button"
+                    disabled={selectedNode.unresolved || isShowingDemo}
+                    title={
+                      isShowingDemo
+                        ? "Подключите Vault для редактирования заметок"
+                        : "Открыть заметку в режиме редактирования"
+                    }
+                    onClick={() =>
+                      onEditNote(selectedNode.path, selectedNode.title)
+                    }
+                    className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-[#7C3B1A] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Pencil className="h-3 w-3 text-[#8C4A28]" />
+                    <span>Редактировать</span>
+                  </button>
+                )}
+              </>
             )}
             {onSendToChat && (
               <button

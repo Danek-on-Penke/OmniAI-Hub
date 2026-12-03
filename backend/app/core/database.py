@@ -226,6 +226,7 @@ class DatabaseManager:
             await conn.executescript(effective_sql)
             await self._migrate_pipeline_artifacts_html_check(conn)
             await self._migrate_usage_ledger_snapshots(conn, backfill=True)
+            await self._migrate_orchestrator_three_tier(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -340,6 +341,88 @@ class DatabaseManager:
                 "Migrated usage_ledger with snapshot & total_tokens columns.",
                 extra={"event": "db_migrate_usage_ledger_snapshots"},
             )
+
+    @staticmethod
+    async def _migrate_orchestrator_three_tier(conn: aiosqlite.Connection) -> None:
+        """Idempotently add strict_three_tier & SelfEditGuard columns to orchestrator tables."""
+        run_cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_runs';"
+        )
+        has_runs = (await run_cur.fetchone()) is not None
+        await run_cur.close()
+        if has_runs:
+            info_cur = await conn.execute("PRAGMA table_info(orchestrator_runs);")
+            run_cols = {str(col[1]) for col in await info_cur.fetchall()}
+            await info_cur.close()
+            run_migrations = [
+                (
+                    "orchestration_mode",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN orchestration_mode TEXT NOT NULL DEFAULT 'strict_three_tier';",
+                ),
+                (
+                    "max_review_cycles",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN max_review_cycles INTEGER NOT NULL DEFAULT 4;",
+                ),
+                (
+                    "budget_limit_usd",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN budget_limit_usd REAL NOT NULL DEFAULT 5.0;",
+                ),
+                (
+                    "is_self_repo",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN is_self_repo INTEGER NOT NULL DEFAULT 0;",
+                ),
+                (
+                    "risk_level",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN risk_level TEXT NOT NULL DEFAULT 'NORMAL';",
+                ),
+                (
+                    "immutable_core_hits_json",
+                    "ALTER TABLE orchestrator_runs ADD COLUMN immutable_core_hits_json TEXT NOT NULL DEFAULT '[]';",
+                ),
+            ]
+            for col_name, ddl in run_migrations:
+                if col_name not in run_cols:
+                    await conn.execute(ddl)
+
+        task_cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'dag_tasks';"
+        )
+        has_tasks = (await task_cur.fetchone()) is not None
+        await task_cur.close()
+        if has_tasks:
+            tinfo_cur = await conn.execute("PRAGMA table_info(dag_tasks);")
+            task_cols = {str(col[1]) for col in await tinfo_cur.fetchall()}
+            await tinfo_cur.close()
+            task_migrations = [
+                (
+                    "tier_role",
+                    "ALTER TABLE dag_tasks ADD COLUMN tier_role TEXT NOT NULL DEFAULT 'coder';",
+                ),
+                (
+                    "tier_label",
+                    "ALTER TABLE dag_tasks ADD COLUMN tier_label TEXT NOT NULL DEFAULT 'Кодер · Eco';",
+                ),
+                (
+                    "review_cycle",
+                    "ALTER TABLE dag_tasks ADD COLUMN review_cycle INTEGER NOT NULL DEFAULT 0;",
+                ),
+                (
+                    "max_review_cycles",
+                    "ALTER TABLE dag_tasks ADD COLUMN max_review_cycles INTEGER NOT NULL DEFAULT 4;",
+                ),
+                (
+                    "reviewer_verdict",
+                    "ALTER TABLE dag_tasks ADD COLUMN reviewer_verdict TEXT;",
+                ),
+                (
+                    "review_history_json",
+                    "ALTER TABLE dag_tasks ADD COLUMN review_history_json TEXT NOT NULL DEFAULT '[]';",
+                ),
+            ]
+            for col_name, ddl in task_migrations:
+                if col_name not in task_cols:
+                    await conn.execute(ddl)
+        await conn.commit()
 
     @staticmethod
     async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:

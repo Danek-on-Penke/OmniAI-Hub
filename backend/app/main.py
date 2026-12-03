@@ -285,6 +285,8 @@ def create_app(
             worktree_manager=worktree_manager,
             cli_runner=cli_runner,
             ws_emit=ws_hub.broadcast,
+            running_repo_root=resolved_settings.repo_root,
+            obsidian_search=obsidian_search,
         )
 
         pipeline_registry = PipelineRegistry(

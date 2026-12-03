@@ -1224,6 +1224,51 @@ class OrchestratorRunCreateRequest(BaseModel):
     prompt: str = Field(min_length=5)
     planner_model_id: str | None = None
     execution_mode_hint: Literal["single_cli_agent", "multi_agent_orchestrator"] | None = None
+    orchestration_mode: Literal["standard", "strict_three_tier"] = "strict_three_tier"
+    max_review_cycles: int = Field(default=4, ge=1, le=8)
+    budget_limit_usd: float = Field(default=5.0, ge=0.0, le=500.0)
+
+
+class ReviewerFeedbackEntry(BaseModel):
+    cycle: int = Field(ge=1)
+    coder_model: str
+    tester_model: str
+    verify_passed: bool
+    verdict: Literal["APPROVED", "CHANGES_REQUESTED", "ESCALATED"]
+    bug_report: str = ""
+    suggested_fixes: list[str] = Field(default_factory=list)
+    test_logs_excerpt: str = ""
+    cost_usd: float = 0.0
+    created_at: str = ""
+
+
+class MegapromptPrepareRequest(BaseModel):
+    prompt: str = Field(min_length=1)
+    conversation_id: str | None = None
+    project_id: str | None = None
+    mentioned_files: list[str] = Field(default_factory=list)
+    mentioned_obsidian_notes: list[str] = Field(default_factory=list)
+    mentioned_skills: list[str] = Field(default_factory=list)
+
+
+class MegapromptDeconstruction(BaseModel):
+    goal: str
+    constraints: list[str] = Field(default_factory=list)
+    hidden_requirements: list[str] = Field(default_factory=list)
+    quality_criteria: list[str] = Field(default_factory=list)
+    context_summary: str = ""
+
+
+class MegapromptPrepareResponse(BaseModel):
+    original_prompt: str
+    deconstructor_model_id: str
+    architect_model_id: str
+    deconstruction: MegapromptDeconstruction
+    prepared_megaprompt: str
+    obsidian_refs: list[ObsidianRefItem] = Field(default_factory=list)
+    attached_files: list[str] = Field(default_factory=list)
+    used_llm: bool = False
+    latency_ms: int = 0
 
 
 class OrchestratorPlanUpdateRequest(BaseModel):
@@ -1291,6 +1336,12 @@ class DagTaskStatusItem(BaseModel):
     status: DagTaskStatus
     attempt_count: int = 0
     max_attempts: int = 3
+    tier_role: Literal["architect", "coder", "tester"] = "coder"
+    tier_label: str = "Кодер · Eco"
+    review_cycle: int = 0
+    max_review_cycles: int = 4
+    reviewer_verdict: Literal["APPROVED", "CHANGES_REQUESTED", "ESCALATED"] | None = None
+    review_history: list[ReviewerFeedbackEntry] = Field(default_factory=list)
     last_stderr: str | None = None
     report_path: str | None = None
     report_content: str | None = None
@@ -1338,6 +1389,13 @@ class OrchestratorRun(BaseModel):
     boundary_ok: bool = True
     boundary_violations: list[str] = Field(default_factory=list)
     total_cost_usd: float = 0.0
+    orchestration_mode: Literal["standard", "strict_three_tier"] = "strict_three_tier"
+    max_review_cycles: int = 4
+    budget_limit_usd: float = 5.0
+    is_self_repo: bool = False
+    risk_level: Literal["NORMAL", "HIGH_RISK"] = "NORMAL"
+    immutable_core_hits: list[str] = Field(default_factory=list)
+    architect_tier_label: str = "Архитектор · Flagship"
     created_at: str = ""
     updated_at: str = ""
     completed_at: str | None = None

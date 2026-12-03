@@ -159,6 +159,11 @@ export interface DagTaskUpdatePayload {
   boundary_ok?: boolean;
   boundary_violations?: string[];
   error_summary?: string | null;
+  tier_role?: "architect" | "coder" | "tester";
+  tier_label?: string;
+  review_cycle?: number;
+  max_review_cycles?: number;
+  reviewer_verdict?: "APPROVED" | "CHANGES_REQUESTED" | "ESCALATED" | null;
 }
 
 export interface PtyOutputPayload {

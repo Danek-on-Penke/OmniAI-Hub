@@ -247,6 +247,35 @@ export interface TriagePreviewResponse {
   receipt_preview: RoutingReceipt;
 }
 
+export interface MegapromptPrepareRequest {
+  prompt: string;
+  conversation_id?: string | null;
+  project_id?: string | null;
+  mentioned_files?: string[];
+  mentioned_obsidian_notes?: string[];
+  mentioned_skills?: string[];
+}
+
+export interface MegapromptDeconstruction {
+  goal: string;
+  constraints: string[];
+  hidden_requirements: string[];
+  quality_criteria: string[];
+  context_summary: string;
+}
+
+export interface MegapromptPrepareResponse {
+  original_prompt: string;
+  deconstructor_model_id: string;
+  architect_model_id: string;
+  deconstruction: MegapromptDeconstruction;
+  prepared_megaprompt: string;
+  obsidian_refs: ObsidianRefItem[];
+  attached_files: string[];
+  used_llm: boolean;
+  latency_ms: number;
+}
+
 export interface MessageUsage {
   provider_id: string;
   model_id: string;
@@ -749,6 +778,9 @@ export interface OrchestratorRunCreateRequest {
   prompt: string;
   planner_model_id?: string | null;
   execution_mode_hint?: "single_cli_agent" | "multi_agent_orchestrator" | null;
+  orchestration_mode?: "standard" | "strict_three_tier";
+  max_review_cycles?: number;
+  budget_limit_usd?: number;
 }
 
 export interface OrchestratorPlanUpdateRequest {
@@ -800,6 +832,17 @@ export interface WorktreeInfo {
   removed_at?: string | null;
 }
 
+export interface ReviewerFeedbackEntry {
+  cycle: number;
+  verdict: "APPROVED" | "CHANGES_REQUESTED" | "ESCALATED";
+  reviewer_model_id?: string;
+  summary?: string;
+  bug_report?: string | null;
+  suggested_fixes?: string[];
+  command_results?: Array<Record<string, unknown>>;
+  created_at?: string;
+}
+
 export interface DagTaskStatusItem {
   id: string;
   run_id: string;
@@ -816,6 +859,12 @@ export interface DagTaskStatusItem {
   status: DagTaskStatus;
   attempt_count: number;
   max_attempts: number;
+  tier_role?: "architect" | "coder" | "tester";
+  tier_label?: string;
+  review_cycle?: number;
+  max_review_cycles?: number;
+  reviewer_verdict?: "APPROVED" | "CHANGES_REQUESTED" | "ESCALATED" | null;
+  review_history?: ReviewerFeedbackEntry[];
   last_stderr?: string | null;
   report_path?: string | null;
   report_content?: string | null;
@@ -864,6 +913,13 @@ export interface OrchestratorRun {
   boundary_ok: boolean;
   boundary_violations: string[];
   total_cost_usd: number;
+  orchestration_mode?: "standard" | "strict_three_tier";
+  max_review_cycles?: number;
+  budget_limit_usd?: number;
+  is_self_repo?: boolean;
+  risk_level?: "NORMAL" | "HIGH_RISK";
+  immutable_core_hits?: string[];
+  architect_tier_label?: string;
   created_at: string;
   updated_at: string;
   completed_at?: string | null;

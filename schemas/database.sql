@@ -188,21 +188,27 @@ CREATE TABLE IF NOT EXISTS routing_receipts (
 -- 8. Мультиагентный Оркестратор кода (DAG, Tasks, Git Worktrees)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS orchestrator_runs (
-    id                TEXT PRIMARY KEY,
-    project_id        TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    conversation_id   TEXT REFERENCES conversations(id) ON DELETE SET NULL,
-    planner_model_id  TEXT NOT NULL REFERENCES models(id),
-    base_branch       TEXT NOT NULL,
-    base_commit       TEXT NOT NULL,
-    rollback_tag      TEXT NOT NULL,
-    status            TEXT NOT NULL DEFAULT 'PLANNING'
-                      CHECK (status IN ('PLANNING', 'AWAITING_PLAN_APPROVAL', 'CONTRACT_FREEZING', 'EXECUTING', 'VERIFYING', 'AWAITING_MERGE_APPROVAL', 'MERGING', 'COMPLETED', 'FAILED', 'ROLLED_BACK', 'CANCELLED')),
-    dag_plan_json     TEXT NOT NULL,
-    summary_report_md TEXT,
-    total_cost_usd    REAL NOT NULL DEFAULT 0.0,
-    created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    completed_at      TEXT
+    id                       TEXT PRIMARY KEY,
+    project_id               TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    conversation_id          TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    planner_model_id         TEXT NOT NULL REFERENCES models(id),
+    base_branch              TEXT NOT NULL,
+    base_commit              TEXT NOT NULL,
+    rollback_tag             TEXT NOT NULL,
+    status                   TEXT NOT NULL DEFAULT 'PLANNING'
+                             CHECK (status IN ('PLANNING', 'AWAITING_PLAN_APPROVAL', 'CONTRACT_FREEZING', 'EXECUTING', 'VERIFYING', 'AWAITING_MERGE_APPROVAL', 'MERGING', 'COMPLETED', 'FAILED', 'ROLLED_BACK', 'CANCELLED')),
+    dag_plan_json            TEXT NOT NULL,
+    summary_report_md        TEXT,
+    total_cost_usd           REAL NOT NULL DEFAULT 0.0,
+    orchestration_mode       TEXT NOT NULL DEFAULT 'strict_three_tier',
+    max_review_cycles        INTEGER NOT NULL DEFAULT 4,
+    budget_limit_usd         REAL NOT NULL DEFAULT 5.0,
+    is_self_repo             INTEGER NOT NULL DEFAULT 0 CHECK (is_self_repo IN (0, 1)),
+    risk_level               TEXT NOT NULL DEFAULT 'NORMAL' CHECK (risk_level IN ('NORMAL', 'HIGH_RISK')),
+    immutable_core_hits_json TEXT NOT NULL DEFAULT '[]',
+    created_at               TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at               TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    completed_at             TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dag_tasks (
@@ -221,6 +227,12 @@ CREATE TABLE IF NOT EXISTS dag_tasks (
                                CHECK (status IN ('PENDING', 'BLOCKED', 'WORKTREE_READY', 'RUNNING', 'VERIFYING', 'SELF_HEALING', 'COMPLETED', 'FAILED', 'ESCALATED', 'SKIPPED')),
     attempt_count              INTEGER NOT NULL DEFAULT 0,
     max_attempts               INTEGER NOT NULL DEFAULT 3,
+    tier_role                  TEXT NOT NULL DEFAULT 'coder',
+    tier_label                 TEXT NOT NULL DEFAULT 'Кодер · Eco',
+    review_cycle               INTEGER NOT NULL DEFAULT 0,
+    max_review_cycles          INTEGER NOT NULL DEFAULT 4,
+    reviewer_verdict           TEXT,
+    review_history_json        TEXT NOT NULL DEFAULT '[]',
     last_stderr                TEXT,
     report_path                TEXT,
     exit_code                  INTEGER,

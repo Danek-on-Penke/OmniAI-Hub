@@ -406,6 +406,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TriagePreviewResponse" }
 
+  /chat/megaprompt/prepare:
+    post:
+      tags: [Chat & Router]
+      summary: Двухшаговая сборка структурированного мегапромпта (Деконструктор -> Промпт-архитектор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MegapromptPrepareRequest" }
+      responses:
+        "200":
+          description: Структурированный мегапромпт и декомпозиция
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MegapromptPrepareResponse" }
+
   /chat/completions:
     post:
       tags: [Chat & Router]
@@ -695,6 +711,20 @@ paths:
                 execution_mode_hint:
                   type: string
                   enum: [single_cli_agent, multi_agent_orchestrator]
+                orchestration_mode:
+                  type: string
+                  enum: [standard, strict_three_tier]
+                  default: strict_three_tier
+                max_review_cycles:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  default: 4
+                budget_limit_usd:
+                  type: number
+                  minimum: 0.1
+                  maximum: 100.0
+                  default: 5.0
       responses:
         "201":
           description: Прогон создан и ожидает утверждения плана
@@ -1802,6 +1832,48 @@ components:
         escalation_recommended: { type: boolean }
         receipt_preview: { $ref: "#/components/schemas/RoutingReceipt" }
 
+    MegapromptPrepareRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt: { type: string, minLength: 1 }
+        conversation_id: { type: [string, "null"] }
+        project_id: { type: [string, "null"] }
+        mentioned_files: { type: array, items: { type: string } }
+        mentioned_obsidian_notes: { type: array, items: { type: string } }
+        mentioned_skills: { type: array, items: { type: string } }
+
+    MegapromptDeconstruction:
+      type: object
+      required: [goal]
+      properties:
+        goal: { type: string }
+        constraints: { type: array, items: { type: string } }
+        hidden_requirements: { type: array, items: { type: string } }
+        quality_criteria: { type: array, items: { type: string } }
+        context_summary: { type: string }
+
+    MegapromptPrepareResponse:
+      type: object
+      required:
+        - original_prompt
+        - deconstructor_model_id
+        - architect_model_id
+        - deconstruction
+        - prepared_megaprompt
+      properties:
+        original_prompt: { type: string }
+        deconstructor_model_id: { type: string }
+        architect_model_id: { type: string }
+        deconstruction: { $ref: "#/components/schemas/MegapromptDeconstruction" }
+        prepared_megaprompt: { type: string }
+        obsidian_refs:
+          type: array
+          items: { $ref: "#/components/schemas/ObsidianRefItem" }
+        attached_files: { type: array, items: { type: string } }
+        used_llm: { type: boolean }
+        latency_ms: { type: integer, minimum: 0 }
+
     ProviderModel:
       type: object
       required: [id, provider_id, model_slug, display_name, cost_tier, modalities, context_window, max_output_tokens, currency, billing_unit, input_price, output_price, unit_price, latency_class, enabled]
@@ -2120,6 +2192,19 @@ components:
         created_at: { type: string, format: date-time }
         removed_at: { type: [string, "null"], format: date-time }
 
+    ReviewerFeedbackEntry:
+      type: object
+      required: [cycle, verdict]
+      properties:
+        cycle: { type: integer, minimum: 1 }
+        verdict: { type: string, enum: [APPROVED, CHANGES_REQUESTED, ESCALATED] }
+        reviewer_model_id: { type: string }
+        summary: { type: string }
+        bug_report: { type: [string, "null"] }
+        suggested_fixes: { type: array, items: { type: string } }
+        command_results: { type: array, items: { type: object } }
+        created_at: { type: string }
+
     DagTaskStatusItem:
       type: object
       required:
@@ -2152,6 +2237,14 @@ components:
         status: { $ref: "#/components/schemas/DagTaskStatus" }
         attempt_count: { type: integer }
         max_attempts: { type: integer }
+        tier_role: { type: string, enum: [architect, coder, tester], default: coder }
+        tier_label: { type: string }
+        review_cycle: { type: integer, default: 0 }
+        max_review_cycles: { type: integer, default: 4 }
+        reviewer_verdict: { type: [string, "null"], enum: [APPROVED, CHANGES_REQUESTED, ESCALATED, null] }
+        review_history:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewerFeedbackEntry" }
         last_stderr: { type: [string, "null"] }
         report_path: { type: [string, "null"] }
         report_content: { type: [string, "null"] }
@@ -2213,6 +2306,13 @@ components:
         boundary_ok: { type: boolean, default: true }
         boundary_violations: { type: array, items: { type: string } }
         total_cost_usd: { type: number }
+        orchestration_mode: { type: string, enum: [standard, strict_three_tier], default: strict_three_tier }
+        max_review_cycles: { type: integer, default: 4 }
+        budget_limit_usd: { type: number, default: 5.0 }
+        is_self_repo: { type: boolean, default: false }
+        risk_level: { type: string, enum: [NORMAL, HIGH_RISK], default: NORMAL }
+        immutable_core_hits: { type: array, items: { type: string } }
+        architect_tier_label: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         completed_at: { type: [string, "null"], format: date-time }

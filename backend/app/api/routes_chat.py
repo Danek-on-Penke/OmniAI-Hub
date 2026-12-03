@@ -16,9 +16,16 @@ from app.api.deps import AppContainer, ContainerDep
 from app.core.models import (
     AuditSeverity,
     ChatPromptRequest,
+    CircuitState,
     Contour,
     CostPreference,
+    CostTier,
     ExecutionMode,
+    MegapromptDeconstruction,
+    MegapromptPrepareRequest,
+    MegapromptPrepareResponse,
+    ProviderModel,
+    ProviderStatus,
     RoutingReceipt,
     TriageSource,
     WsDirection,
@@ -809,4 +816,403 @@ async def escalate_chat_completion(
         container=container,
         req=req,
         escalated_from_receipt_id=str(rec["id"]),
+    )
+
+
+def _extract_json_object(raw: str) -> str:
+    text = raw.strip()
+    if "```" in text:
+        parts = text.split("```")
+        for part in parts:
+            cleaned = part.strip()
+            if cleaned.startswith("json"):
+                cleaned = cleaned[4:].strip()
+            if cleaned.startswith("{") and "}" in cleaned:
+                text = cleaned
+                break
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        return text[start : end + 1]
+    return text
+
+
+def _pick_megaprompt_pair(
+    providers: list[ProviderStatus],
+) -> tuple[tuple[ProviderStatus | None, str], tuple[ProviderStatus | None, str]]:
+    candidates: list[tuple[ProviderStatus, ProviderModel, bool]] = []
+    for provider in providers:
+        if not provider.enabled:
+            continue
+        if provider.circuit_state == CircuitState.OPEN:
+            continue
+        if provider.contour not in {Contour.DIRECT_API, Contour.LOCAL_RUNTIME} and provider.id != "mock":
+            continue
+        live_ready = provider.id != "mock" and (
+            provider.contour != Contour.DIRECT_API or provider.has_secret
+        )
+        for model in provider.models:
+            if not model.enabled:
+                continue
+            if model.modalities and "text" not in model.modalities and "code" not in model.modalities:
+                continue
+            candidates.append((provider, model, live_ready))
+
+    if not candidates:
+        return (None, "mock/mock-eco"), (None, "mock/mock-flagship")
+
+    eco_order = {
+        CostTier.LOCAL_FREE: 0,
+        CostTier.CHEAP_API: 1,
+        CostTier.SUBSCRIPTION: 2,
+        CostTier.FLAGSHIP_API: 3,
+    }
+    architect_order = {
+        CostTier.FLAGSHIP_API: 0,
+        CostTier.SUBSCRIPTION: 1,
+        CostTier.CHEAP_API: 2,
+        CostTier.LOCAL_FREE: 3,
+    }
+    decon_p, decon_m, _ = min(
+        candidates,
+        key=lambda item: (0 if item[2] else 1, eco_order.get(item[1].cost_tier, 9), item[1].id),
+    )
+    arch_p, arch_m, _ = min(
+        candidates,
+        key=lambda item: (0 if item[2] else 1, architect_order.get(item[1].cost_tier, 9), item[1].id),
+    )
+    return (decon_p, decon_m.id), (arch_p, arch_m.id)
+
+
+async def _run_megaprompt_llm_step(
+    *,
+    container: AppContainer,
+    provider: ProviderStatus | None,
+    model_id: str,
+    system_prompt: str,
+    user_prompt: str,
+    timeout_sec: float = 18.0,
+) -> str | None:
+    if provider is None or provider.id == "mock":
+        return None
+    if provider.contour == Contour.DIRECT_API and not provider.has_secret:
+        return None
+    adapter = container.registry.resolve_adapter(provider)
+    if adapter is None:
+        return None
+
+    model_slug = model_id
+    for candidate in provider.models:
+        if candidate.id == model_id:
+            model_slug = candidate.model_slug
+            break
+
+    async def _collect() -> str:
+        chunks: list[str] = []
+        async for chunk in adapter.stream_chat(
+            provider=provider,
+            model_slug=model_slug,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        ):
+            if chunk.delta_text and not chunk.is_reasoning:
+                chunks.append(chunk.delta_text)
+        return "".join(chunks).strip()
+
+    try:
+        text = await asyncio.wait_for(_collect(), timeout=timeout_sec)
+        return text or None
+    except Exception:
+        return None
+
+
+def _build_offline_deconstruction(
+    *,
+    req: MegapromptPrepareRequest,
+    category_slug: str,
+    complexity: int,
+    project_name: str | None,
+    obsidian_titles: list[str],
+    attached_files: list[str],
+    activated_skills: list[str],
+) -> MegapromptDeconstruction:
+    clean_prompt = " ".join(req.prompt.strip().split())
+    goal = clean_prompt if len(clean_prompt) <= 220 else f"{clean_prompt[:217].rstrip()}..."
+    constraints = [
+        "Сохранить совместимость существующих контрактов и не затрагивать несвязанные модули.",
+        "Соблюдать требования безопасности (без утечки секретов, при строгой валидации путей и входов).",
+    ]
+    if complexity >= 3:
+        constraints.append("Разбить решение на проверяемые атомарные шаги и зафиксировать верификацию.")
+
+    hidden_requirements = [
+        "Обработать граничные случаи, ошибки ввода и пустые состояния.",
+        "Проверить согласованность типов/схем и подготовить краткий отчёт по результатам.",
+    ]
+    if attached_files:
+        hidden_requirements.append(
+            f"Опереться на фактическое содержимое прикреплённых файлов ({len(attached_files)} шт.) без домыслов."
+        )
+    if obsidian_titles:
+        hidden_requirements.append(
+            f"Учесть проектные заметки и решения из Obsidian ({len(obsidian_titles)} шт.)."
+        )
+
+    quality_criteria = [
+        f"Решение полностью закрывает исходную цель в домене `{category_slug}`.",
+        "Код / ответ структурирован, воспроизводим и проверен без регрессий.",
+    ]
+    if activated_skills:
+        quality_criteria.append(
+            f"Учтены инструкции активированных скиллов: {', '.join(activated_skills)}."
+        )
+
+    context_parts: list[str] = []
+    if project_name:
+        context_parts.append(f"Проект: {project_name}")
+    if obsidian_titles:
+        context_parts.append(f"Obsidian: {', '.join(obsidian_titles[:4])}")
+    if attached_files:
+        context_parts.append(f"Файлы: {', '.join(attached_files[:4])}")
+    if activated_skills:
+        context_parts.append(f"Скиллы: {', '.join(activated_skills[:4])}")
+    context_summary = " | ".join(context_parts) or "Локальный контекст без внешних ссылок"
+
+    return MegapromptDeconstruction(
+        goal=goal,
+        constraints=constraints,
+        hidden_requirements=hidden_requirements,
+        quality_criteria=quality_criteria,
+        context_summary=context_summary,
+    )
+
+
+def _format_offline_megaprompt(
+    *,
+    original_prompt: str,
+    decon: MegapromptDeconstruction,
+    obsidian_titles: list[str],
+    attached_files: list[str],
+    activated_skills: list[str],
+) -> str:
+    lines: list[str] = [
+        f"# Задача\n{original_prompt.strip()}",
+        f"## 1. Цель\n{decon.goal}",
+        f"## 2. Контекст\n{decon.context_summary}",
+    ]
+    if obsidian_titles or attached_files or activated_skills:
+        refs_lines: list[str] = []
+        if obsidian_titles:
+            refs_lines.append(f"- Заметки Obsidian: {', '.join(obsidian_titles)}")
+        if attached_files:
+            refs_lines.append(f"- Прикреплённые файлы: {', '.join(attached_files)}")
+        if activated_skills:
+            refs_lines.append(f"- Активированные скиллы: {', '.join(activated_skills)}")
+        lines.append("\n".join(refs_lines))
+
+    lines.append(
+        "## 3. Ограничения и скрытые требования\n"
+        + "\n".join(f"- {item}" for item in [*decon.constraints, *decon.hidden_requirements])
+    )
+    lines.append(
+        "## 4. Пошаговый план исполнения\n"
+        "1. Изучи релевантный контекст, контракты и указанные файлы без предположений.\n"
+        "2. Реализуй решение минимальными чистыми изменениями, соблюдая все ограничения.\n"
+        "3. Проверь граничные случаи, корректность типов и критерии приёмки."
+    )
+    lines.append(
+        "## 5. Критерии приёмки\n"
+        + "\n".join(f"- [ ] {item}" for item in decon.quality_criteria)
+    )
+    return "\n\n".join(lines).strip()
+
+
+@router.post("/megaprompt/prepare", response_model=MegapromptPrepareResponse)
+async def prepare_megaprompt(
+    req: MegapromptPrepareRequest,
+    container: ContainerDep,
+) -> MegapromptPrepareResponse:
+    """Two-step Megaprompt architect: Deconstructor (Eco/Balanced) -> Prompt Architect (Balanced/Flagship)."""
+    t0 = time.perf_counter()
+
+    conv_project_id = req.project_id
+    if req.conversation_id and conv_project_id is None:
+        conn_check = await container.db.open_connection()
+        try:
+            cur = await conn_check.execute(
+                "SELECT project_id FROM conversations WHERE id = ?;",
+                (req.conversation_id,),
+            )
+            row = await cur.fetchone()
+            await cur.close()
+        finally:
+            await conn_check.close()
+        if row is not None and row["project_id"]:
+            conv_project_id = str(row["project_id"])
+
+    chat_req = ChatPromptRequest(
+        conversation_id=req.conversation_id,
+        project_id=conv_project_id,
+        prompt=req.prompt,
+        mentioned_files=req.mentioned_files,
+        mentioned_obsidian_notes=req.mentioned_obsidian_notes,
+        mentioned_skills=req.mentioned_skills,
+    )
+
+    try:
+        assessment, _candidates, _reasons = await container.router.select_candidate_routes(
+            chat_req,
+            max_candidates=4,
+        )
+    except RouteExhaustedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error_code": "ROUTE_EXHAUSTED",
+                "message": exc.message,
+                "details": {"reasons": exc.reasons},
+            },
+        ) from exc
+
+    try:
+        assembled = await container.context_builder.build(
+            request=chat_req,
+            triage=assessment.triage,
+            conversation_project_id=conv_project_id,
+        )
+    except PathSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "PATH_SECURITY_ERROR", "message": str(exc)},
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "CONTEXT_NOT_FOUND", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "CONTEXT_ERROR", "message": str(exc)},
+        ) from exc
+
+    providers = await container.registry.list_providers()
+    (decon_provider, decon_model_id), (arch_provider, arch_model_id) = _pick_megaprompt_pair(providers)
+
+    obsidian_titles = [ref.note_title or ref.rel_path for ref in assembled.obsidian_refs]
+    used_llm = False
+
+    # Step 1: Deconstructor (Eco / Balanced)
+    decon = _build_offline_deconstruction(
+        req=req,
+        category_slug=assessment.triage.category_slug,
+        complexity=assessment.triage.complexity,
+        project_name=assembled.project_name,
+        obsidian_titles=obsidian_titles,
+        attached_files=assembled.attached_files,
+        activated_skills=assembled.activated_skills,
+    )
+    step1_sys = (
+        "You are the Level-1 Request Deconstructor. Extract structured engineering requirements "
+        "from the user prompt and assembled project context. "
+        'Reply ONLY with JSON matching {"goal": str, "constraints": [str], '
+        '"hidden_requirements": [str], "quality_criteria": [str], "context_summary": str}.'
+    )
+    step1_user = json.dumps(
+        {
+            "user_prompt": req.prompt,
+            "project_name": assembled.project_name,
+            "obsidian_titles": obsidian_titles,
+            "attached_files": assembled.attached_files,
+            "activated_skills": assembled.activated_skills,
+            "context_excerpt": assembled.system_prompt[:2500],
+        },
+        ensure_ascii=False,
+    )
+    step1_raw = await _run_megaprompt_llm_step(
+        container=container,
+        provider=decon_provider,
+        model_id=decon_model_id,
+        system_prompt=step1_sys,
+        user_prompt=step1_user,
+    )
+    if step1_raw:
+        with contextlib.suppress(Exception):
+            parsed = json.loads(_extract_json_object(step1_raw))
+            if isinstance(parsed, dict) and parsed.get("goal"):
+                decon = MegapromptDeconstruction(
+                    goal=str(parsed["goal"]),
+                    constraints=[str(x) for x in parsed.get("constraints", []) if x],
+                    hidden_requirements=[str(x) for x in parsed.get("hidden_requirements", []) if x],
+                    quality_criteria=[str(x) for x in parsed.get("quality_criteria", []) if x],
+                    context_summary=str(parsed.get("context_summary") or decon.context_summary),
+                )
+                used_llm = True
+
+    # Step 2: Prompt Architect (Balanced / Flagship)
+    step2_sys = (
+        "You are a Senior Prompt Architect. Transform the original user prompt and deconstruction "
+        "into a crisp, high-signal, executable specification (Megaprompt) ready for an autonomous model. "
+        "Write in the same language as the user's request, preserve all factual file paths and Obsidian notes, "
+        "and include Goal, Context, Constraints & Edge Cases, Step-by-Step Plan, and Acceptance Criteria."
+    )
+    step2_user = json.dumps(
+        {
+            "original_prompt": req.prompt,
+            "deconstruction": decon.model_dump(mode="json"),
+            "obsidian_notes": [ref.model_dump(mode="json") for ref in assembled.obsidian_refs],
+            "attached_files": assembled.attached_files,
+            "activated_skills": assembled.activated_skills,
+            "context_excerpt": assembled.system_prompt[:3000],
+        },
+        ensure_ascii=False,
+    )
+    step2_raw = await _run_megaprompt_llm_step(
+        container=container,
+        provider=arch_provider,
+        model_id=arch_model_id,
+        system_prompt=step2_sys,
+        user_prompt=step2_user,
+    )
+    if step2_raw:
+        prepared_megaprompt = step2_raw
+        used_llm = True
+    else:
+        prepared_megaprompt = _format_offline_megaprompt(
+            original_prompt=req.prompt,
+            decon=decon,
+            obsidian_titles=obsidian_titles,
+            attached_files=assembled.attached_files,
+            activated_skills=assembled.activated_skills,
+        )
+
+    latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+    await container.audit.log_event(
+        event_type="MEGAPROMPT_PREPARED",
+        actor="chat_megaprompt",
+        severity=AuditSeverity.INFO,
+        target_type="conversation",
+        target_id=req.conversation_id or "draft",
+        payload={
+            "deconstructor_model_id": decon_model_id,
+            "architect_model_id": arch_model_id,
+            "used_llm": used_llm,
+            "obsidian_refs_count": len(assembled.obsidian_refs),
+            "attached_files_count": len(assembled.attached_files),
+            "latency_ms": latency_ms,
+        },
+    )
+
+    return MegapromptPrepareResponse(
+        original_prompt=req.prompt,
+        deconstructor_model_id=decon_model_id,
+        architect_model_id=arch_model_id,
+        deconstruction=decon,
+        prepared_megaprompt=prepared_megaprompt,
+        obsidian_refs=assembled.obsidian_refs,
+        attached_files=assembled.attached_files,
+        used_llm=used_llm,
+        latency_ms=latency_ms,
     )

@@ -312,6 +312,11 @@ class CliRunnerService:
         env["FORCE_COLOR"] = "1"
         env.setdefault("LC_ALL", "C.UTF-8")
         env["OMNIAI_WORKER_PROMPT"] = prompt
+        try:
+            parent_depth = int(str(os.environ.get("OMNIAI_RECURSION_DEPTH", "0")).strip())
+        except ValueError:
+            parent_depth = 0
+        env["OMNIAI_RECURSION_DEPTH"] = str(max(1, parent_depth + 1))
 
         proxy_env = await self._proxy_router.resolve_proxy_env_for_provider(provider_id)
         for k, v in proxy_env.items():
