@@ -753,6 +753,7 @@ class ProjectAgentsMdResponse(BaseModel):
 class ProjectFileEntry(BaseModel):
     rel_path: str
     size_bytes: int
+    entry_type: Literal["file", "dir"] = "file"
 
 
 class ProjectFileContentResponse(BaseModel):
@@ -761,6 +762,27 @@ class ProjectFileContentResponse(BaseModel):
     content: str
     size_bytes: int
     truncated: bool = False
+
+
+class ProjectFileWriteRequest(BaseModel):
+    path: str = Field(min_length=1)
+    content: str = ""
+
+
+class ProjectMkdirRequest(BaseModel):
+    path: str = Field(min_length=1)
+
+
+class ProjectFileMutationResponse(BaseModel):
+    project_id: str
+    rel_path: str
+    created: bool = False
+    deleted: bool = False
+    size_bytes: int = 0
+    is_self_repo: bool = False
+    risk_level: Literal["NORMAL", "HIGH_RISK"] = "NORMAL"
+    immutable_core_hits: list[str] = Field(default_factory=list)
+    warning: str | None = None
 
 
 class ObsidianConfigRequest(BaseModel):

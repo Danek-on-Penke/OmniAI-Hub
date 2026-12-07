@@ -261,10 +261,14 @@ paths:
         - name: limit
           in: query
           required: false
-          schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+          schema: { type: integer, default: 50, minimum: 1, maximum: 1000 }
+        - name: include_dirs
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
       responses:
         "200":
-          description: Список относительных путей файлов проекта
+          description: Список относительных путей файлов и каталогов проекта
           content:
             application/json:
               schema:
@@ -292,6 +296,76 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProjectFileContentResponse" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      tags: [Projects]
+      summary: Безопасная атомарная запись или создание файла проекта (IDE)
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectFileWriteRequest" }
+      responses:
+        "200":
+          description: Файл сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFileMutationResponse" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Projects]
+      summary: Безопасное удаление файла проекта (IDE)
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Файл удалён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFileMutationResponse" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /projects/{project_id}/mkdir:
+    post:
+      tags: [Projects]
+      summary: Безопасное создание директории внутри проекта (IDE)
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectMkdirRequest" }
+      responses:
+        "200":
+          description: Директория создана
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectFileMutationResponse" }
         "403":
           $ref: "#/components/responses/ErrorResponse"
         "404":
@@ -2515,6 +2589,7 @@ components:
       properties:
         rel_path: { type: string }
         size_bytes: { type: integer }
+        entry_type: { type: string, enum: [file, dir], default: file }
 
     ProjectFileContentResponse:
       type: object
@@ -2525,6 +2600,33 @@ components:
         content: { type: string }
         size_bytes: { type: integer }
         truncated: { type: boolean }
+
+    ProjectFileWriteRequest:
+      type: object
+      required: [path, content]
+      properties:
+        path: { type: string, minLength: 1 }
+        content: { type: string }
+
+    ProjectMkdirRequest:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, minLength: 1 }
+
+    ProjectFileMutationResponse:
+      type: object
+      required: [project_id, rel_path]
+      properties:
+        project_id: { type: string }
+        rel_path: { type: string }
+        created: { type: boolean }
+        deleted: { type: boolean }
+        size_bytes: { type: integer }
+        is_self_repo: { type: boolean }
+        risk_level: { type: string, enum: [NORMAL, HIGH_RISK] }
+        immutable_core_hits: { type: array, items: { type: string } }
+        warning: { type: [string, "null"] }
 
     ObsidianStatus:
       type: object

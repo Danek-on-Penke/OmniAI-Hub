@@ -61,6 +61,9 @@ import type {
   ProjectCreateRequest,
   ProjectFileContentResponse,
   ProjectFileEntry,
+  ProjectFileMutationResponse,
+  ProjectFileWriteRequest,
+  ProjectMkdirRequest,
   ProviderLimitProfile,
   ProviderLimitProfileUpdate,
   ProviderStatus,
@@ -455,10 +458,12 @@ export class HubApiClient {
     projectId: string,
     q?: string,
     limit = 50,
+    includeDirs = false,
   ): Promise<ProjectFileEntry[]> {
     const params = new URLSearchParams();
     if (q && q.trim()) params.set("q", q.trim());
     params.set("limit", String(limit));
+    if (includeDirs) params.set("include_dirs", "true");
     return this.request<ProjectFileEntry[]>(
       `/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
     );
@@ -472,6 +477,59 @@ export class HubApiClient {
     return this.request<ProjectFileContentResponse>(
       `/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`,
     );
+  }
+
+  writeProjectFile(
+    projectId: string,
+    body: ProjectFileWriteRequest,
+  ): Promise<ProjectFileMutationResponse> {
+    return this.request<ProjectFileMutationResponse>(
+      `/projects/${encodeURIComponent(projectId)}/file`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  createProjectDirectory(
+    projectId: string,
+    body: ProjectMkdirRequest,
+  ): Promise<ProjectFileMutationResponse> {
+    return this.request<ProjectFileMutationResponse>(
+      `/projects/${encodeURIComponent(projectId)}/mkdir`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  deleteProjectFile(
+    projectId: string,
+    relPath: string,
+  ): Promise<ProjectFileMutationResponse> {
+    const params = new URLSearchParams({ path: relPath });
+    return this.request<ProjectFileMutationResponse>(
+      `/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`,
+      {
+        method: "DELETE",
+      },
+    );
+  }
+
+  getProjectTerminalWsUrl(
+    projectId: string,
+    cols = 100,
+    rows = 28,
+  ): string {
+    const wsBase = this.baseUrl.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    const params = new URLSearchParams({
+      token: this.token,
+      cols: String(cols),
+      rows: String(rows),
+    });
+    return `${wsBase}/projects/${encodeURIComponent(projectId)}/terminal/ws?${params.toString()}`;
   }
 
   // Obsidian Memory

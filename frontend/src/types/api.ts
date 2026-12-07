@@ -457,6 +457,7 @@ export interface ProjectAgentsMdResponse {
 export interface ProjectFileEntry {
   rel_path: string;
   size_bytes: number;
+  entry_type?: "file" | "dir";
 }
 
 export interface ProjectFileContentResponse {
@@ -465,6 +466,27 @@ export interface ProjectFileContentResponse {
   content: string;
   size_bytes: number;
   truncated: boolean;
+}
+
+export interface ProjectFileWriteRequest {
+  path: string;
+  content: string;
+}
+
+export interface ProjectMkdirRequest {
+  path: string;
+}
+
+export interface ProjectFileMutationResponse {
+  project_id: string;
+  rel_path: string;
+  created: boolean;
+  deleted: boolean;
+  size_bytes: number;
+  is_self_repo: boolean;
+  risk_level: "NORMAL" | "HIGH_RISK";
+  immutable_core_hits: string[];
+  warning?: string | null;
 }
 
 export interface ObsidianConfigRequest {

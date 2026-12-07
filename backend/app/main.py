@@ -33,6 +33,7 @@ from app.api.routes_projects import router as projects_router
 from app.api.routes_providers import router as providers_router
 from app.api.routes_skills import router as skills_router
 from app.api.routes_system import router as system_router
+from app.api.routes_terminal import router as terminal_router
 from app.api.ws_hub import WsHub, ws_router
 from app.core.approvals import ApprovalService
 from app.core.config import AppSettings, load_settings
@@ -199,6 +200,8 @@ def create_app(
             db=db,
             repo_root=resolved_settings.repo_root,
             skill_loader=skill_loader,
+            audit=audit,
+            running_repo_root=resolved_settings.repo_root,
         )
         await project_service.ensure_default_project()
         await skill_loader.sync_and_list_headers()
@@ -449,6 +452,7 @@ def create_app(
 
     app.include_router(system_router)
     app.include_router(projects_router)
+    app.include_router(terminal_router)
     app.include_router(memory_router)
     app.include_router(skills_router)
     app.include_router(mcp_router)

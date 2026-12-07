@@ -45,8 +45,30 @@ function devSessionBridgePlugin(): Plugin {
   };
 }
 
+function stripMonacoCdnDefaultsPlugin(): Plugin {
+  return {
+    name: "omniai-strip-monaco-cdn-defaults",
+    enforce: "pre",
+    transform(code, id) {
+      if (id.replace(/\\/g, "/").includes("@monaco-editor/loader")) {
+        return {
+          code: code.replace(
+            /https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@[^'"`]+/g,
+            "/monaco-local-only",
+          ),
+          map: null,
+        };
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), devSessionBridgePlugin()],
+  plugins: [react(), devSessionBridgePlugin(), stripMonacoCdnDefaultsPlugin()],
+  optimizeDeps: {
+    exclude: ["@monaco-editor/loader"],
+  },
   server: {
     host: "localhost",
     port: 5173,

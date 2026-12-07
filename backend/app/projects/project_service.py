@@ -6,18 +6,21 @@ import hashlib
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
-from app.core.database import DatabaseManager
+from app.core.database import AuditLogger, DatabaseManager
 from app.core.models import (
+    AuditSeverity,
     Project,
     ProjectAgentsMdResponse,
     ProjectCreateRequest,
     ProjectFileContentResponse,
     ProjectFileEntry,
+    ProjectFileMutationResponse,
     utc_now_iso,
 )
-from app.core.security import PathSecurityError, SafePathResolver
+from app.core.security import PathSecurityError, SafePathResolver, SelfEditGuard
 from app.skills.skill_loader import SkillLoaderService
 
 IGNORED_PROJECT_DIRS = frozenset(
@@ -52,10 +55,14 @@ class ProjectService:
         db: DatabaseManager,
         repo_root: Path,
         skill_loader: SkillLoaderService | None = None,
+        audit: AuditLogger | None = None,
+        running_repo_root: Path | None = None,
     ) -> None:
         self._db = db
         self._repo_root = repo_root
         self._skill_loader = skill_loader
+        self._audit = audit
+        self._self_guard = SelfEditGuard(running_repo_root=running_repo_root or repo_root)
 
     @staticmethod
     def _row_to_project(row: object) -> Project:
@@ -281,6 +288,7 @@ class ProjectService:
         *,
         query: str | None = None,
         limit: int = 50,
+        include_dirs: bool = False,
     ) -> list[ProjectFileEntry]:
         project = await self.get_project(project_id)
         if project is None:
@@ -296,9 +304,30 @@ class ProjectService:
             dirnames[:] = sorted(
                 d for d in dirnames if d not in IGNORED_PROJECT_DIRS and not d.startswith(".hub")
             )
+            if include_dirs:
+                for dname in dirnames:
+                    scanned += 1
+                    if scanned > 6000:
+                        break
+                    full_dir = Path(dirpath) / dname
+                    try:
+                        rel_dir = full_dir.relative_to(root_dir).as_posix()
+                    except ValueError:
+                        continue
+                    if q_low and q_low not in rel_dir.lower():
+                        continue
+                    try:
+                        resolver.resolve(rel_dir, must_exist=True)
+                    except (PathSecurityError, FileNotFoundError, OSError):
+                        continue
+                    results.append(
+                        ProjectFileEntry(rel_path=rel_dir, size_bytes=0, entry_type="dir")
+                    )
+                    if len(results) >= limit:
+                        return results
             for fname in sorted(filenames):
                 scanned += 1
-                if scanned > 4000:
+                if scanned > 6000:
                     break
                 full_path = Path(dirpath) / fname
                 try:
@@ -312,13 +341,222 @@ class ProjectService:
                     size_bytes = safe_path.stat().st_size
                 except (PathSecurityError, FileNotFoundError, OSError):
                     continue
-                results.append(ProjectFileEntry(rel_path=rel, size_bytes=size_bytes))
+                results.append(ProjectFileEntry(rel_path=rel, size_bytes=size_bytes, entry_type="file"))
                 if len(results) >= limit:
                     return results
-            if scanned > 4000:
+            if scanned > 6000:
                 break
 
         return results
+
+    @staticmethod
+    def _validate_ide_rel_path(
+        root_dir: Path,
+        rel_path: str,
+        *,
+        must_exist: bool,
+    ) -> tuple[Path, str]:
+        resolver = SafePathResolver(base_dir=root_dir)
+        safe_path = resolver.resolve(rel_path, must_exist=must_exist)
+        resolved_root = resolver.base_dir
+        try:
+            norm_rel = safe_path.relative_to(resolved_root).as_posix()
+        except ValueError as exc:
+            raise PathSecurityError(f"Path outside project root: {rel_path!r}") from exc
+
+        if not norm_rel or norm_rel == ".":
+            raise PathSecurityError("Operating directly on project root directory is forbidden.")
+
+        parts = [seg for seg in norm_rel.split("/") if seg]
+        if any(seg.lower() == ".git" for seg in parts):
+            raise PathSecurityError("Access to .git internal files is forbidden.")
+        if any(seg.lower() == ".env" or seg.lower().startswith(".env.") for seg in parts):
+            raise PathSecurityError("Editing or deleting .env secret files via IDE API is forbidden.")
+
+        return safe_path, norm_rel
+
+    async def _assess_and_audit_ide_mutation(
+        self,
+        *,
+        project: Project,
+        root_dir: Path,
+        norm_rel: str,
+        action: Literal["write", "mkdir", "delete"],
+        event_type: str,
+        extra_payload: dict[str, object] | None = None,
+    ) -> tuple[bool, Literal["NORMAL", "HIGH_RISK"], list[str], str | None]:
+        assessment = self._self_guard.assess_paths([norm_rel], target_repo_root=root_dir)
+        warning: str | None = None
+        if assessment.immutable_core_hits:
+            warning = (
+                f"Самозащита (HIGH_RISK): изменён защищённый файл контура ядра `{norm_rel}`. "
+                "Изменение записано в audit_logs."
+            )
+        elif assessment.is_self_repo:
+            warning = (
+                f"Режим self-repo (OmniAI Hub): файл `{norm_rel}` изменён напрямую, "
+                "событие зафиксировано в audit_logs."
+            )
+
+        if self._audit is not None and (assessment.is_self_repo or assessment.immutable_core_hits):
+            severity = AuditSeverity.WARN if assessment.immutable_core_hits else AuditSeverity.INFO
+            payload: dict[str, object] = {
+                "project_id": project.id,
+                "rel_path": norm_rel,
+                "action": action,
+                "is_self_repo": assessment.is_self_repo,
+                "risk_level": assessment.risk_level,
+                "immutable_core_hits": assessment.immutable_core_hits,
+            }
+            if extra_payload:
+                payload.update(extra_payload)
+            await self._audit.log_event(
+                event_type=event_type,
+                actor="user",
+                severity=severity,
+                target_type="project_file",
+                target_id=f"{project.id}:{norm_rel}",
+                payload=payload,
+            )
+
+        return (
+            assessment.is_self_repo,
+            assessment.risk_level,
+            list(assessment.immutable_core_hits),
+            warning,
+        )
+
+    async def write_file(
+        self,
+        project_id: str,
+        *,
+        rel_path: str,
+        content: str,
+    ) -> ProjectFileMutationResponse:
+        project = await self.get_project(project_id)
+        if project is None:
+            raise FileNotFoundError(f"Project {project_id!r} not found.")
+
+        root_dir = Path(project.root_path)
+        target, norm_rel = self._validate_ide_rel_path(root_dir, rel_path, must_exist=False)
+        if target.exists() and target.is_dir():
+            raise ValueError(f"Cannot overwrite directory as a file: {norm_rel}")
+
+        created = not target.exists()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Re-validate after ensuring parent directories exist (blocks race/junction tricks)
+        target, norm_rel = self._validate_ide_rel_path(root_dir, norm_rel, must_exist=False)
+
+        raw_bytes = content.encode("utf-8")
+        tmp_path = target.parent / f".{target.name}.{uuid4().hex[:8]}.tmp"
+        try:
+            tmp_path.write_bytes(raw_bytes)
+            os.replace(tmp_path, target)
+        except Exception:
+            if tmp_path.exists():
+                with __import__("contextlib").suppress(OSError):
+                    tmp_path.unlink()
+            raise
+
+        is_self, risk_lvl, core_hits, warning = await self._assess_and_audit_ide_mutation(
+            project=project,
+            root_dir=root_dir,
+            norm_rel=norm_rel,
+            action="write",
+            event_type="PROJECT_FILE_WRITTEN",
+            extra_payload={"created": created, "size_bytes": len(raw_bytes)},
+        )
+        return ProjectFileMutationResponse(
+            project_id=project.id,
+            rel_path=norm_rel,
+            created=created,
+            deleted=False,
+            size_bytes=len(raw_bytes),
+            is_self_repo=is_self,
+            risk_level=risk_lvl,
+            immutable_core_hits=core_hits,
+            warning=warning,
+        )
+
+    async def mkdir(
+        self,
+        project_id: str,
+        *,
+        rel_path: str,
+    ) -> ProjectFileMutationResponse:
+        project = await self.get_project(project_id)
+        if project is None:
+            raise FileNotFoundError(f"Project {project_id!r} not found.")
+
+        root_dir = Path(project.root_path)
+        target, norm_rel = self._validate_ide_rel_path(root_dir, rel_path, must_exist=False)
+        if target.exists() and not target.is_dir():
+            raise ProjectConflictError(f"A file already exists at directory path: {norm_rel}")
+
+        created = not target.exists()
+        target.mkdir(parents=True, exist_ok=True)
+
+        is_self, risk_lvl, core_hits, warning = await self._assess_and_audit_ide_mutation(
+            project=project,
+            root_dir=root_dir,
+            norm_rel=norm_rel,
+            action="mkdir",
+            event_type="PROJECT_DIR_CREATED",
+            extra_payload={"created": created},
+        )
+        return ProjectFileMutationResponse(
+            project_id=project.id,
+            rel_path=norm_rel,
+            created=created,
+            deleted=False,
+            size_bytes=0,
+            is_self_repo=is_self,
+            risk_level=risk_lvl,
+            immutable_core_hits=core_hits,
+            warning=warning,
+        )
+
+    async def delete_file(
+        self,
+        project_id: str,
+        *,
+        rel_path: str,
+    ) -> ProjectFileMutationResponse:
+        project = await self.get_project(project_id)
+        if project is None:
+            raise FileNotFoundError(f"Project {project_id!r} not found.")
+
+        root_dir = Path(project.root_path)
+        target, norm_rel = self._validate_ide_rel_path(root_dir, rel_path, must_exist=False)
+        if not target.exists():
+            raise FileNotFoundError(f"File not found: {norm_rel}")
+        if target.is_dir():
+            raise ValueError(f"Deleting directories via file delete endpoint is not allowed: {norm_rel}")
+        if not target.is_file():
+            raise FileNotFoundError(f"File not found: {norm_rel}")
+
+        size_bytes = target.stat().st_size
+        target.unlink()
+
+        is_self, risk_lvl, core_hits, warning = await self._assess_and_audit_ide_mutation(
+            project=project,
+            root_dir=root_dir,
+            norm_rel=norm_rel,
+            action="delete",
+            event_type="PROJECT_FILE_DELETED",
+            extra_payload={"size_bytes": size_bytes},
+        )
+        return ProjectFileMutationResponse(
+            project_id=project.id,
+            rel_path=norm_rel,
+            created=False,
+            deleted=True,
+            size_bytes=size_bytes,
+            is_self_repo=is_self,
+            risk_level=risk_lvl,
+            immutable_core_hits=core_hits,
+            warning=warning,
+        )
 
     async def read_file(
         self,

@@ -1,20 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
+/** Full Smoked Quartz IDE workbench: multi-tab Monaco Editor, File Tree CRUD, xterm.js live Shell, Orchestrator Logs & Monaco DiffEditor. */
+
+import Editor, { DiffEditor, type Monaco } from "@monaco-editor/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Check,
+  Columns2,
   Copy,
   ExternalLink,
   FileCode,
   FolderGit2,
   GitCompare,
   Loader2,
+  PanelLeft,
+  PanelLeftClose,
   Plus,
-  RefreshCw,
+  Rows2,
+  Save,
   Search,
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HubApiClient } from "../../api/client";
 import {
   useHubStore,
@@ -27,8 +36,19 @@ import type {
   OrchestratorRun,
   Project,
 } from "../../types/api";
+import {
+  SMOKED_QUARTZ_THEME_NAME,
+  ensureSmokedQuartzMonacoTheme,
+  inferMonacoLanguage,
+  initLocalMonaco,
+  parseUnifiedDiffByFile,
+} from "../../utils/monacoSetup";
 import { GlassSelect, type GlassSelectOption } from "../GlassSelect";
-import { MarkdownRenderer } from "../MarkdownRenderer";
+import { IdeFileTree } from "./IdeFileTree";
+import { ProjectInteractiveTerminal } from "./ProjectInteractiveTerminal";
+
+// Guarantee local-only Monaco bundler configuration before rendering Editor/DiffEditor.
+initLocalMonaco();
 
 export interface CodeWorkbenchPanelProps {
   isOpen?: boolean;
@@ -43,6 +63,18 @@ export interface CodeWorkbenchPanelProps {
   onNavigateToMemory?: (tab: MemoryTab, target?: string) => void;
   onNavigateToOrchestrator?: () => void;
 }
+
+interface OpenIdeTab {
+  path: string;
+  savedContent: string;
+  content: string;
+  sizeBytes: number;
+  truncated: boolean;
+  loading: boolean;
+  loadError: string | null;
+}
+
+type TerminalSubTab = "shell" | "logs";
 
 const CODE_TABS: ReadonlyArray<{
   id: WorkbenchCodeTab;
@@ -64,56 +96,15 @@ const ACTIVE_RUN_STATUSES = new Set([
   "MERGING",
 ]);
 
-const EXT_TO_LANG: Record<string, string> = {
-  ts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  jsx: "jsx",
-  mjs: "javascript",
-  cjs: "javascript",
-  py: "python",
-  json: "json",
-  css: "css",
-  scss: "scss",
-  html: "html",
-  xml: "xml",
-  sql: "sql",
-  rs: "rust",
-  md: "markdown",
-  yml: "yaml",
-  yaml: "yaml",
-  toml: "toml",
-  sh: "bash",
-  ps1: "powershell",
-  dockerfile: "dockerfile",
-};
-
-function inferCodeLanguage(relPath: string): string {
-  const lower = relPath.toLowerCase();
-  if (lower.endsWith("dockerfile")) return "dockerfile";
-  const dotIdx = lower.lastIndexOf(".");
-  if (dotIdx < 0) return "text";
-  const ext = lower.slice(dotIdx + 1);
-  return EXT_TO_LANG[ext] ?? "text";
-}
-
-function wrapAsCodeFence(lang: string, body: string): string {
-  let maxBackticks = 2;
-  const matches = body.match(/`+/g);
-  if (matches) {
-    for (const m of matches) {
-      if (m.length > maxBackticks) maxBackticks = m.length;
-    }
-  }
-  const fence = "`".repeat(maxBackticks + 1);
-  const normalized = body.endsWith("\n") ? body : `${body}\n`;
-  return `${fence}${lang}\n${normalized}${fence}`;
-}
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
+function getBaseName(relPath: string): string {
+  const idx = relPath.lastIndexOf("/");
+  return idx >= 0 ? relPath.slice(idx + 1) : relPath;
 }
 
 const CHANGE_TYPE_BADGE: Record<OrchestratorDiffFile["change_type"], string> = {
@@ -137,6 +128,7 @@ export function CodeWorkbenchPanel({
   onNavigateToMemory,
   onNavigateToOrchestrator,
 }: CodeWorkbenchPanelProps) {
+  const queryClient = useQueryClient();
   const codeTab = useHubStore((s) => s.codeTab);
   const setCodeTab = useHubStore((s) => s.setCodeTab);
   const activeOrchestratorRunId = useHubStore((s) => s.activeOrchestratorRunId);
@@ -148,19 +140,31 @@ export function CodeWorkbenchPanel({
   const orchestratorExitCodes = useHubStore((s) => s.orchestratorExitCodes);
   const hydrateTaskLogs = useHubStore((s) => s.hydrateTaskLogs);
 
-  // --- Files tab state ---
+  // --- IDE File Tree & Multi-Tab Monaco State ---
   const [fileFilter, setFileFilter] = useState("");
   const [debouncedFilter, setDebouncedFilter] = useState("");
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const [showFileTree, setShowFileTree] = useState(true);
+  const [openTabs, setOpenTabs] = useState<OpenIdeTab[]>([]);
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [selfGuardWarning, setSelfGuardWarning] = useState<string | null>(null);
   const [attachedFileFeedback, setAttachedFileFeedback] = useState<
     string | null
   >(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // --- Terminal / Diff run & task selection ---
+  // --- Terminal Sub-Tab & Diff Viewer State ---
+  const [terminalSubTab, setTerminalSubTab] = useState<TerminalSubTab>("shell");
   const [manualRunId, setManualRunId] = useState<string | null>(null);
   const [manualTaskId, setManualTaskId] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState("");
+  const [diffSideBySide, setDiffSideBySide] = useState(true);
+  const [selectedDiffFilePath, setSelectedDiffFilePath] = useState<
+    string | null
+  >(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -171,7 +175,11 @@ export function CodeWorkbenchPanel({
   }, [fileFilter]);
 
   useEffect(() => {
-    setSelectedFilePath(null);
+    setOpenTabs([]);
+    setActiveTabPath(null);
+    setSaveNotice(null);
+    setSaveError(null);
+    setSelfGuardWarning(null);
   }, [activeProject?.id]);
 
   const filesQuery = useQuery({
@@ -180,42 +188,227 @@ export function CodeWorkbenchPanel({
       apiClient!.listProjectFiles(
         activeProject!.id,
         debouncedFilter || undefined,
-        100,
+        500,
+        true,
       ),
     enabled: Boolean(isOpen && apiClient && activeProject && codeTab === "files"),
-    staleTime: 30_000,
+    staleTime: 20_000,
     refetchOnWindowFocus: false,
   });
 
-  const fileList = useMemo(() => filesQuery.data ?? [], [filesQuery.data]);
-  const effectiveFilePath = useMemo(() => {
+  const fileEntries = useMemo(() => filesQuery.data ?? [], [filesQuery.data]);
+
+  const openFileTab = useCallback(
+    async (relPath: string, forceReload = false) => {
+      if (!apiClient || !activeProject) return;
+      setSaveError(null);
+      setSaveNotice(null);
+      setActiveTabPath(relPath);
+
+      const already = openTabs.find((t) => t.path === relPath);
+      if (already && !forceReload && !already.loadError) {
+        return;
+      }
+
+      setOpenTabs((prev) => {
+        const exists = prev.some((t) => t.path === relPath);
+        if (exists) {
+          return prev.map((t) =>
+            t.path === relPath
+              ? { ...t, loading: true, loadError: null }
+              : t,
+          );
+        }
+        return [
+          ...prev,
+          {
+            path: relPath,
+            savedContent: "",
+            content: "",
+            sizeBytes: 0,
+            truncated: false,
+            loading: true,
+            loadError: null,
+          },
+        ];
+      });
+
+      try {
+        const res = await apiClient.readProjectFile(activeProject.id, relPath);
+        setOpenTabs((prev) =>
+          prev.map((t) =>
+            t.path === relPath
+              ? {
+                  ...t,
+                  savedContent: res.content,
+                  content: res.content,
+                  sizeBytes: res.size_bytes,
+                  truncated: res.truncated,
+                  loading: false,
+                  loadError: null,
+                }
+              : t,
+          ),
+        );
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Не удалось прочитать файл";
+        setOpenTabs((prev) =>
+          prev.map((t) =>
+            t.path === relPath
+              ? { ...t, loading: false, loadError: message }
+              : t,
+          ),
+        );
+      }
+    },
+    [activeProject, apiClient, openTabs],
+  );
+
+  // Auto-open the first readable file when project loads and no tab is open yet
+  useEffect(() => {
     if (
-      selectedFilePath &&
-      fileList.some((item) => item.rel_path === selectedFilePath)
+      !isOpen ||
+      codeTab !== "files" ||
+      !activeProject ||
+      openTabs.length > 0 ||
+      fileEntries.length === 0
     ) {
-      return selectedFilePath;
+      return;
     }
-    return fileList[0]?.rel_path ?? null;
-  }, [fileList, selectedFilePath]);
+    const firstFile = fileEntries.find(
+      (entry) => (entry.entry_type ?? "file") === "file",
+    );
+    if (firstFile) {
+      void openFileTab(firstFile.rel_path);
+    }
+  }, [activeProject, codeTab, fileEntries, isOpen, openFileTab, openTabs.length]);
 
-  const fileContentQuery = useQuery({
-    queryKey: [
-      "workbench-file-content",
-      activeProject?.id,
-      effectiveFilePath,
-    ],
-    queryFn: () =>
-      apiClient!.readProjectFile(activeProject!.id, effectiveFilePath!),
-    enabled: Boolean(
-      isOpen &&
-        apiClient &&
-        activeProject &&
-        effectiveFilePath &&
-        codeTab === "files",
-    ),
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
-  });
+  const activeTab = useMemo(
+    () => openTabs.find((t) => t.path === activeTabPath) ?? null,
+    [activeTabPath, openTabs],
+  );
+
+  const isTabDirty = (tab: OpenIdeTab): boolean =>
+    !tab.loading && !tab.loadError && tab.content !== tab.savedContent;
+
+  const activeTabDirty = activeTab ? isTabDirty(activeTab) : false;
+
+  const updateActiveTabContent = useCallback(
+    (nextValue: string) => {
+      if (!activeTabPath) return;
+      setSaveNotice(null);
+      setSaveError(null);
+      setOpenTabs((prev) =>
+        prev.map((t) =>
+          t.path === activeTabPath ? { ...t, content: nextValue } : t,
+        ),
+      );
+    },
+    [activeTabPath],
+  );
+
+  const saveTab = useCallback(
+    async (tabToSave: OpenIdeTab | null) => {
+      if (!apiClient || !activeProject || !tabToSave || tabToSave.loading) {
+        return;
+      }
+      setIsSaving(true);
+      setSaveError(null);
+      setSaveNotice(null);
+      try {
+        const res = await apiClient.writeProjectFile(activeProject.id, {
+          path: tabToSave.path,
+          content: tabToSave.content,
+        });
+        setOpenTabs((prev) =>
+          prev.map((t) =>
+            t.path === tabToSave.path
+              ? {
+                  ...t,
+                  path: res.rel_path,
+                  savedContent: tabToSave.content,
+                  sizeBytes: res.size_bytes,
+                  truncated: false,
+                }
+              : t,
+          ),
+        );
+        if (res.warning) {
+          setSelfGuardWarning(res.warning);
+        }
+        setSaveNotice(`Сохранено (${formatBytes(res.size_bytes)})`);
+        window.setTimeout(() => setSaveNotice(null), 2200);
+        await queryClient.invalidateQueries({
+          queryKey: ["workbench-files", activeProject.id],
+        });
+      } catch (err) {
+        setSaveError(
+          err instanceof Error ? err.message : "Ошибка сохранения файла",
+        );
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [activeProject, apiClient, queryClient],
+  );
+
+  const saveRef = useRef<() => void>(() => undefined);
+  saveRef.current = () => {
+    void saveTab(activeTab);
+  };
+
+  const handleCloseTab = (targetPath: string) => {
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.path === targetPath);
+      const next = prev.filter((t) => t.path !== targetPath);
+      if (activeTabPath === targetPath) {
+        const fallback = next[idx] ?? next[idx - 1] ?? null;
+        setActiveTabPath(fallback ? fallback.path : null);
+      }
+      return next;
+    });
+  };
+
+  const handleCreateFile = async (relPath: string) => {
+    if (!apiClient || !activeProject) return;
+    const res = await apiClient.writeProjectFile(activeProject.id, {
+      path: relPath,
+      content: "",
+    });
+    if (res.warning) {
+      setSelfGuardWarning(res.warning);
+    }
+    await queryClient.invalidateQueries({
+      queryKey: ["workbench-files", activeProject.id],
+    });
+    await openFileTab(res.rel_path, true);
+  };
+
+  const handleCreateDirectory = async (relPath: string) => {
+    if (!apiClient || !activeProject) return;
+    const res = await apiClient.createProjectDirectory(activeProject.id, {
+      path: relPath,
+    });
+    if (res.warning) {
+      setSelfGuardWarning(res.warning);
+    }
+    await queryClient.invalidateQueries({
+      queryKey: ["workbench-files", activeProject.id],
+    });
+  };
+
+  const handleDeleteFile = async (relPath: string) => {
+    if (!apiClient || !activeProject) return;
+    const res = await apiClient.deleteProjectFile(activeProject.id, relPath);
+    if (res.warning) {
+      setSelfGuardWarning(res.warning);
+    }
+    handleCloseTab(relPath);
+    await queryClient.invalidateQueries({
+      queryKey: ["workbench-files", activeProject.id],
+    });
+  };
 
   const handleAttachCurrentFile = (relPath: string) => {
     onAttachFileChip(relPath);
@@ -226,10 +419,9 @@ export function CodeWorkbenchPanel({
   };
 
   const handleCopyFileContent = async () => {
-    const content = fileContentQuery.data?.content;
-    if (!content) return;
+    if (!activeTab?.content) return;
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(activeTab.content);
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1400);
     } catch {
@@ -327,6 +519,7 @@ export function CodeWorkbenchPanel({
       !activeRun ||
       !selectedTask ||
       codeTab !== "terminal" ||
+      terminalSubTab !== "logs" ||
       (orchestratorLogs[selectedTask.id]?.length ?? 0) > 0
     ) {
       return;
@@ -353,13 +546,14 @@ export function CodeWorkbenchPanel({
     isOpen,
     orchestratorLogs,
     selectedTask,
+    terminalSubTab,
   ]);
 
   useEffect(() => {
-    if (codeTab === "terminal") {
+    if (codeTab === "terminal" && terminalSubTab === "logs") {
       terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [codeTab, selectedTaskLogs.length]);
+  }, [codeTab, selectedTaskLogs.length, terminalSubTab]);
 
   const filteredLogs = useMemo(() => {
     const q = logFilter.trim().toLowerCase();
@@ -399,6 +593,22 @@ export function CodeWorkbenchPanel({
     return matchingWorktree?.diff_patch ?? "";
   }, [matchingWorktree, selectedTask]);
 
+  const parsedFileDiffs = useMemo(
+    () => parseUnifiedDiffByFile(diffPatch),
+    [diffPatch],
+  );
+
+  const activeDiffEntry = useMemo(() => {
+    if (parsedFileDiffs.length === 0) return null;
+    if (selectedDiffFilePath) {
+      const exact = parsedFileDiffs.find(
+        (d) => d.path === selectedDiffFilePath,
+      );
+      if (exact) return exact;
+    }
+    return parsedFileDiffs[0];
+  }, [parsedFileDiffs, selectedDiffFilePath]);
+
   const runOptions: GlassSelectOption[] = useMemo(
     () =>
       orchestratorRuns.map((run) => ({
@@ -414,15 +624,10 @@ export function CodeWorkbenchPanel({
       runTasks.map((task) => ({
         value: task.id,
         label: `${task.task_key}: ${task.title}`,
-        description:
-          orchestratorTaskUpdates[task.id]?.status ?? task.status,
+        description: orchestratorTaskUpdates[task.id]?.status ?? task.status,
       })),
     [orchestratorTaskUpdates, runTasks],
   );
-
-  const fileLanguage = effectiveFilePath
-    ? inferCodeLanguage(effectiveFilePath)
-    : "text";
 
   const projectOptions: GlassSelectOption[] = useMemo(
     () =>
@@ -434,9 +639,11 @@ export function CodeWorkbenchPanel({
     [projects],
   );
 
+  const activeLang = activeTab ? inferMonacoLanguage(activeTab.path) : "plaintext";
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Sub-tabs + Git Project Switcher Bar (strictly visible in Code IDE mode) */}
+      {/* Sub-tabs + Git Project Switcher Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#604430]/20 px-3.5 py-2.5">
         <div
           role="tablist"
@@ -515,7 +722,7 @@ export function CodeWorkbenchPanel({
       </div>
 
       {/* Body */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3.5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
         {codeTab === "files" && (
           <>
             {!activeProject ? (
@@ -525,8 +732,8 @@ export function CodeWorkbenchPanel({
                   Проект не выбран
                 </div>
                 <p className="mt-1 max-w-xs text-xs text-hub-textSecondary">
-                  Подключите или выберите локальный проект, чтобы просматривать
-                  исходники и добавлять их в контекст через @file.
+                  Подключите или выберите локальный проект для работы в
+                  редакторе Monaco и добавления файлов в чат через @file.
                 </p>
                 {onNavigateToMemory && (
                   <button
@@ -539,206 +746,357 @@ export function CodeWorkbenchPanel({
                 )}
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-3">
-                {/* File Filter & Refresh */}
-                <div className="flex shrink-0 items-center gap-2">
-                  <div className="glass-input flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5">
-                    <Search className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
-                    <input
-                      type="text"
-                      value={fileFilter}
-                      onChange={(e) => setFileFilter(e.target.value)}
-                      placeholder={`Фильтр файлов в ${activeProject.name}...`}
-                      className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
+              <div className="flex min-h-0 flex-1 gap-2.5 overflow-hidden">
+                {/* Left Collapsible Tree Column */}
+                {showFileTree && (
+                  <div className="min-h-0 w-56 shrink-0 lg:w-60">
+                    <IdeFileTree
+                      projectName={activeProject.name}
+                      entries={fileEntries}
+                      isLoading={filesQuery.isLoading}
+                      isFetching={filesQuery.isFetching}
+                      filter={fileFilter}
+                      onFilterChange={setFileFilter}
+                      activeFilePath={activeTabPath}
+                      attachedFileFeedback={attachedFileFeedback}
+                      onSelectFile={(path) => void openFileTab(path)}
+                      onAttachFileChip={handleAttachCurrentFile}
+                      onRefresh={() => void filesQuery.refetch()}
+                      onCreateFile={handleCreateFile}
+                      onCreateDirectory={handleCreateDirectory}
+                      onDeleteFile={handleDeleteFile}
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void filesQuery.refetch()}
-                    disabled={filesQuery.isFetching}
-                    title="Обновить список файлов"
-                    className="tactile-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#C6B6A6]/45 bg-white/60 text-hub-textSecondary hover:bg-white/85"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${
-                        filesQuery.isFetching ? "animate-spin" : ""
-                      }`}
-                    />
-                  </button>
-                </div>
+                )}
 
-                {/* File list */}
-                <div className="glass-inner-card max-h-40 shrink-0 overflow-y-auto rounded-2xl p-1.5">
-                  {filesQuery.isLoading ? (
-                    <div className="flex items-center justify-center gap-2 py-6 text-xs text-hub-textMuted">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Загрузка файлов...</span>
-                    </div>
-                  ) : fileList.length === 0 ? (
-                    <div className="py-5 text-center text-xs text-hub-textMuted">
-                      Файлы не найдены
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5">
-                      {fileList.map((entry) => {
-                        const selected = entry.rel_path === effectiveFilePath;
-                        const wasAttached =
-                          attachedFileFeedback === entry.rel_path;
+                {/* Right Multi-Tab Monaco IDE Column */}
+                <div className="glass-code-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
+                  {/* Open Tabs Strip */}
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#604430]/20 bg-[#ECE4DB]/70 px-2 py-1.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                      <button
+                        type="button"
+                        onClick={() => setShowFileTree((prev) => !prev)}
+                        title={
+                          showFileTree
+                            ? "Скрыть дерево файлов"
+                            : "Показать дерево файлов"
+                        }
+                        aria-label="Переключить дерево файлов"
+                        className="tactile-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#604430]/20 bg-white/75 text-hub-textSecondary hover:bg-white hover:text-hub-text"
+                      >
+                        {showFileTree ? (
+                          <PanelLeftClose className="h-3.5 w-3.5 text-[#7C3B1A]" />
+                        ) : (
+                          <PanelLeft className="h-3.5 w-3.5 text-[#7C3B1A]" />
+                        )}
+                      </button>
+
+                      {openTabs.map((tab) => {
+                        const isActive = tab.path === activeTabPath;
+                        const dirty = isTabDirty(tab);
                         return (
                           <div
-                            key={entry.rel_path}
-                            className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition ${
-                              selected
-                                ? "border border-[#B56840]/35 bg-[rgba(181,104,64,0.14)] text-hub-text"
-                                : "text-hub-textSecondary hover:bg-white/55 hover:text-hub-text"
+                            key={tab.path}
+                            onClick={() => {
+                              setActiveTabPath(tab.path);
+                              setSaveError(null);
+                              setSaveNotice(null);
+                            }}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setActiveTabPath(tab.path);
+                              }
+                            }}
+                            title={tab.path}
+                            className={`group inline-flex max-w-[175px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition ${
+                              isActive
+                                ? "border-[#9E522A]/45 bg-[#F7F3EE] font-semibold text-hub-text shadow-sm"
+                                : "border-transparent bg-white/40 text-hub-textSecondary hover:bg-white/75 hover:text-hub-text"
                             }`}
                           >
+                            <FileCode className="h-3 w-3 shrink-0 text-[#9E522A]" />
+                            <span className="truncate font-mono">
+                              {getBaseName(tab.path)}
+                            </span>
+                            {dirty && (
+                              <span
+                                title="Есть несохранённые изменения"
+                                className="h-2 w-2 shrink-0 rounded-full bg-[#9E522A]"
+                              />
+                            )}
                             <button
                               type="button"
-                              onClick={() => setSelectedFilePath(entry.rel_path)}
-                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCloseTab(tab.path);
+                              }}
+                              aria-label={`Закрыть ${tab.path}`}
+                              className="rounded p-0.5 text-hub-textMuted opacity-65 transition hover:bg-[#604430]/15 hover:text-hub-text group-hover:opacity-100"
                             >
-                              <FileCode className="h-3.5 w-3.5 shrink-0 text-[#8C4A28]" />
-                              <span className="truncate font-mono text-[11px]">
-                                {entry.rel_path}
-                              </span>
+                              <X className="h-2.5 w-2.5" />
                             </button>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="tabular-nums text-[10px] text-hub-textMuted">
-                                {formatBytes(entry.size_bytes)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleAttachCurrentFile(entry.rel_path)
-                                }
-                                title="Прикрепить к запросу как @file"
-                                className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
-                                  wasAttached
-                                    ? "border-emerald-600/35 bg-emerald-500/15 text-emerald-800"
-                                    : "border-[#B56840]/30 bg-white/75 text-[#8C4A28] opacity-90 hover:bg-white"
-                                }`}
-                              >
-                                {wasAttached ? (
-                                  <>
-                                    <Check className="h-2.5 w-2.5" />
-                                    <span>@file</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Plus className="h-2.5 w-2.5" />
-                                    <span>@file</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
                           </div>
                         );
                       })}
                     </div>
-                  )}
-                </div>
 
-                {/* Selected File Preview */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl glass-code-surface">
-                  {effectiveFilePath ? (
-                    <>
-                      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#C6B6A6]/35 px-3 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate font-mono text-[11px] font-semibold text-hub-text">
-                            {effectiveFilePath}
-                          </div>
-                          {fileContentQuery.data && (
-                            <div className="tabular-nums text-[10px] text-hub-textMuted">
-                              {formatBytes(fileContentQuery.data.size_bytes)}
-                              {fileContentQuery.data.truncated
-                                ? " · показана часть файла"
-                                : ""}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyFileContent()}
-                            disabled={!fileContentQuery.data?.content}
-                            className="tactile-btn inline-flex items-center gap-1 rounded-lg border border-[#C6B6A6]/45 bg-white/75 px-2 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text disabled:opacity-45"
-                          >
-                            {copiedCode ? (
-                              <Check className="h-3 w-3 text-emerald-700" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                            <span>{copiedCode ? "Скопировано" : "Копия"}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleAttachCurrentFile(effectiveFilePath)
-                            }
-                            className="btn-amber-glass tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px]"
-                          >
-                            {attachedFileFeedback === effectiveFilePath ? (
-                              <Check className="h-3 w-3" />
-                            ) : (
-                              <Plus className="h-3 w-3" />
-                            )}
-                            <span>В @file</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="min-h-0 flex-1 overflow-auto p-3 text-xs">
-                        {fileContentQuery.isLoading ? (
-                          <div className="flex items-center justify-center gap-2 py-8 text-hub-textMuted">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Чтение файла...</span>
-                          </div>
-                        ) : fileContentQuery.error ? (
-                          <div className="rounded-xl border border-hub-err/30 bg-hub-errBg p-3 text-xs text-hub-err">
-                            Не удалось прочитать файл:{" "}
-                            {fileContentQuery.error instanceof Error
-                              ? fileContentQuery.error.message
-                              : "ошибка"}
-                          </div>
-                        ) : fileContentQuery.data ? (
-                          fileContentQuery.data.content.length <= 120_000 ? (
-                            <MarkdownRenderer
-                              content={wrapAsCodeFence(
-                                fileLanguage,
-                                fileContentQuery.data.content,
-                              )}
-                            />
+                    {activeTab && (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={
+                            isSaving || activeTab.loading || Boolean(activeTab.loadError)
+                          }
+                          onClick={() => void saveTab(activeTab)}
+                          title="Сохранить файл (Ctrl+S)"
+                          className={`tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-45 ${
+                            activeTabDirty
+                              ? "btn-amber-glass"
+                              : "border border-[#604430]/25 bg-white/75 text-hub-textSecondary hover:text-hub-text"
+                          }`}
+                        >
+                          {isSaving ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
                           ) : (
-                            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#1c1917]">
-                              {fileContentQuery.data.content}
-                            </pre>
-                          )
-                        ) : null}
+                            <Save className="h-3 w-3" />
+                          )}
+                          <span>Сохранить</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyFileContent()}
+                          disabled={!activeTab.content}
+                          title="Скопировать содержимое"
+                          className="tactile-btn inline-flex items-center gap-1 rounded-lg border border-[#604430]/25 bg-white/75 px-2 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text disabled:opacity-45"
+                        >
+                          {copiedCode ? (
+                            <Check className="h-3 w-3 text-emerald-700" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleAttachCurrentFile(activeTab.path)}
+                          title="Прикрепить файл к диалогу"
+                          className="tactile-btn inline-flex items-center gap-1 rounded-lg border border-[#9E522A]/35 bg-[rgba(158,82,42,0.12)] px-2 py-1 text-[11px] font-semibold text-[#7C3B1A] hover:bg-[rgba(158,82,42,0.2)]"
+                        >
+                          {attachedFileFeedback === activeTab.path ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <Plus className="h-3 w-3" />
+                          )}
+                          <span>@file</span>
+                        </button>
                       </div>
-                    </>
-                  ) : (
-                    <div className="flex flex-1 items-center justify-center p-4 text-xs text-hub-textMuted">
-                      Выберите файл выше для просмотра кода
+                    )}
+                  </div>
+
+                  {/* SelfEditGuard / Save Error Banner */}
+                  {selfGuardWarning && (
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-700/25 bg-amber-100/85 px-3 py-1.5 text-[11px] text-amber-950">
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-800" />
+                        <span>{selfGuardWarning}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelfGuardWarning(null)}
+                        className="shrink-0 rounded p-0.5 hover:bg-amber-900/10"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
                   )}
+
+                  {saveError && (
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hub-err/25 bg-hub-errBg px-3 py-1.5 text-[11px] text-hub-err">
+                      <span>{saveError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSaveError(null)}
+                        className="shrink-0"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Monaco Editor Surface */}
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    {!activeTab ? (
+                      <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-hub-textMuted">
+                        <FileCode className="mb-2 h-6 w-6 text-[#9E522A]/75" />
+                        Выберите файл в дереве слева или создайте новый, чтобы
+                        открыть редактор Monaco.
+                      </div>
+                    ) : activeTab.loading ? (
+                      <div className="flex h-full items-center justify-center gap-2 text-xs text-hub-textMuted">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Чтение {activeTab.path}…</span>
+                      </div>
+                    ) : activeTab.loadError ? (
+                      <div className="p-4">
+                        <div className="rounded-xl border border-hub-err/30 bg-hub-errBg p-3 text-xs text-hub-err">
+                          Не удалось открыть {activeTab.path}:{" "}
+                          {activeTab.loadError}
+                        </div>
+                      </div>
+                    ) : (
+                      <Editor
+                        height="100%"
+                        path={activeTab.path}
+                        language={activeLang}
+                        value={activeTab.content}
+                        theme={SMOKED_QUARTZ_THEME_NAME}
+                        beforeMount={(monacoInstance: Monaco) => {
+                          ensureSmokedQuartzMonacoTheme(monacoInstance);
+                        }}
+                        onChange={(val) => updateActiveTabContent(val ?? "")}
+                        onMount={(editor, monacoInstance) => {
+                          ensureSmokedQuartzMonacoTheme(monacoInstance);
+                          editor.addCommand(
+                            monacoInstance.KeyMod.CtrlCmd |
+                              monacoInstance.KeyCode.KeyS,
+                            () => {
+                              saveRef.current();
+                            },
+                          );
+                          editor.onDidChangeCursorPosition((ev) => {
+                            setCursorPos({
+                              line: ev.position.lineNumber,
+                              column: ev.position.column,
+                            });
+                          });
+                        }}
+                        options={{
+                          fontSize: 12.5,
+                          lineHeight: 20,
+                          fontFamily:
+                            '"Cascadia Code", "Cascadia Mono", Consolas, monospace',
+                          minimap: { enabled: false },
+                          scrollBeyondLastLine: false,
+                          smoothScrolling: true,
+                          tabSize: 2,
+                          automaticLayout: true,
+                          wordWrap: "off",
+                          padding: { top: 8, bottom: 8 },
+                          renderLineHighlight: "line",
+                          cursorSmoothCaretAnimation: "on",
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  {/* IDE Status Bar */}
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#604430]/20 bg-[#ECE4DB]/75 px-3 py-1 font-mono text-[10px] text-hub-textSecondary">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="truncate font-semibold text-hub-text">
+                        {activeTab ? activeTab.path : "—"}
+                      </span>
+                      {activeTab && (
+                        <span>
+                          {formatBytes(activeTab.sizeBytes)}
+                          {activeTab.truncated ? " (обрезан >256 КБ)" : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 tabular-nums">
+                      {saveNotice ? (
+                        <span className="font-sans font-semibold text-emerald-800">
+                          {saveNotice}
+                        </span>
+                      ) : activeTabDirty ? (
+                        <span className="font-sans font-semibold text-[#9E522A]">
+                          Не сохранено · Ctrl+S
+                        </span>
+                      ) : null}
+                      <span>
+                        Стр {cursorPos.line}, Кол {cursorPos.column}
+                      </span>
+                      <span className="uppercase">{activeLang}</span>
+                      <span>UTF-8</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
           </>
         )}
 
-        {(codeTab === "terminal" || codeTab === "diff") && (
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
-            {orchestratorRuns.length === 0 ? (
+        {codeTab === "terminal" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+            {/* Terminal Mode Sub-Switcher: Live Shell vs Orchestrator Task Logs */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+              <div className="glass-segmented inline-flex items-center gap-0.5 rounded-xl p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTerminalSubTab("shell")}
+                  className={`tactile-btn rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
+                    terminalSubTab === "shell"
+                      ? "glass-segmented-tab-active text-hub-text"
+                      : "text-hub-textSecondary hover:text-hub-text"
+                  }`}
+                >
+                  Интерактивный Shell
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTerminalSubTab("logs")}
+                  className={`tactile-btn rounded-[9px] px-2.5 py-1 text-[11px] font-medium ${
+                    terminalSubTab === "logs"
+                      ? "glass-segmented-tab-active text-hub-text"
+                      : "text-hub-textSecondary hover:text-hub-text"
+                  }`}
+                >
+                  Логи Оркестратора
+                </button>
+              </div>
+
+              {terminalSubTab === "logs" && orchestratorRuns.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  {effectiveTaskStatus && (
+                    <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2.5 py-0.5 font-medium text-[#8C4A28]">
+                      {effectiveTaskStatus}
+                    </span>
+                  )}
+                  {effectiveExitCode !== null &&
+                    effectiveExitCode !== undefined && (
+                      <span
+                        className={`tabular-nums rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          effectiveExitCode === 0
+                            ? "border-emerald-600/25 bg-emerald-500/12 text-emerald-800"
+                            : "border-rose-600/25 bg-rose-500/12 text-rose-800"
+                        }`}
+                      >
+                        exit {effectiveExitCode}
+                      </span>
+                    )}
+                </div>
+              )}
+            </div>
+
+            {terminalSubTab === "shell" ? (
+              <ProjectInteractiveTerminal
+                apiClient={apiClient}
+                project={activeProject}
+                isVisible={isOpen && codeTab === "terminal" && terminalSubTab === "shell"}
+              />
+            ) : orchestratorRuns.length === 0 ? (
               <div className="glass-inner-card flex flex-1 flex-col items-center justify-center rounded-2xl p-6 text-center">
                 <Terminal className="h-7 w-7 text-[#8C4A28]" />
                 <div className="mt-3 text-sm font-semibold text-hub-text">
                   Прогонов оркестратора пока нет
                 </div>
                 <p className="mt-1 max-w-xs text-xs text-hub-textSecondary">
-                  Запустите задачу через мультиагентный оркестратор, чтобы
-                  видеть live-логи ConPTY и git diff прямо здесь.
+                  Запустите задачу в Оркестраторе, чтобы смотреть её логи
+                  ConPTY.
                 </p>
                 {onNavigateToOrchestrator && (
                   <button
@@ -752,10 +1110,9 @@ export function CodeWorkbenchPanel({
               </div>
             ) : (
               <>
-                {/* Run & Task Selectors */}
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {runOptions.length > 0 && activeRun && (
-                    <div className="min-w-[160px] flex-1">
+                    <div className="min-w-[150px] flex-1">
                       <GlassSelect
                         ariaLabel="Выбор прогона оркестратора"
                         value={activeRun.id}
@@ -769,7 +1126,7 @@ export function CodeWorkbenchPanel({
                     </div>
                   )}
                   {taskOptions.length > 0 && selectedTask && (
-                    <div className="min-w-[150px] flex-1">
+                    <div className="min-w-[140px] flex-1">
                       <GlassSelect
                         ariaLabel="Выбор задачи DAG"
                         value={selectedTask.id}
@@ -779,155 +1136,275 @@ export function CodeWorkbenchPanel({
                       />
                     </div>
                   )}
+                  <div className="glass-input flex min-w-[140px] flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
+                    <input
+                      type="text"
+                      value={logFilter}
+                      onChange={(e) => setLogFilter(e.target.value)}
+                      placeholder="Фильтр логов…"
+                      className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
+                    />
+                  </div>
                 </div>
 
-                {codeTab === "terminal" ? (
-                  <>
-                    <div className="flex shrink-0 items-center justify-between gap-2">
-                      <div className="glass-input flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5">
-                        <Search className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
-                        <input
-                          type="text"
-                          value={logFilter}
-                          onChange={(e) => setLogFilter(e.target.value)}
-                          placeholder="Фильтр вывода терминала..."
-                          className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
-                        />
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
-                        {effectiveTaskStatus && (
-                          <span className="rounded-full border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] px-2.5 py-0.5 font-medium text-[#8C4A28]">
-                            {effectiveTaskStatus}
-                          </span>
-                        )}
-                        {effectiveExitCode !== null &&
-                          effectiveExitCode !== undefined && (
-                            <span
-                              className={`tabular-nums rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                                effectiveExitCode === 0
-                                  ? "border-emerald-600/25 bg-emerald-500/12 text-emerald-800"
-                                  : "border-rose-600/25 bg-rose-500/12 text-rose-800"
-                              }`}
-                            >
-                              exit {effectiveExitCode}
-                            </span>
-                          )}
-                      </div>
+                <div className="glass-terminal min-h-0 flex-1 overflow-auto rounded-2xl p-3 font-mono text-[11px] leading-relaxed">
+                  {filteredLogs.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-center text-[#EFE4D8]/65">
+                      {selectedTaskLogs.length === 0
+                        ? "Логи ConPTY появятся во время или после выполнения задачи"
+                        : "Нет строк, совпадающих с фильтром"}
                     </div>
-
-                    <div className="glass-terminal min-h-0 flex-1 overflow-auto rounded-2xl p-3 font-mono text-[11px] leading-relaxed">
-                      {filteredLogs.length === 0 ? (
-                        <div className="flex h-full items-center justify-center text-center text-[#EFE4D8]/65">
-                          {selectedTaskLogs.length === 0
-                            ? "Логи ConPTY появятся во время или после выполнения задачи"
-                            : "Нет строк, совпадающих с фильтром"}
+                  ) : (
+                    <div className="space-y-1">
+                      {filteredLogs.map((entry) => (
+                        <div
+                          key={`${entry.line_no}-${entry.timestamp}`}
+                          className="flex gap-2 whitespace-pre-wrap break-all"
+                        >
+                          <span className="tabular-nums shrink-0 select-none text-[#EFE4D8]/45">
+                            {String(entry.line_no).padStart(3, "0")}
+                          </span>
+                          <span
+                            className={
+                              entry.stream === "stderr"
+                                ? "text-[#F08A72]"
+                                : entry.stream === "system"
+                                  ? "text-[#D9956E]"
+                                  : "text-[#F5EFE8]"
+                            }
+                          >
+                            {entry.chunk_utf8}
+                          </span>
                         </div>
+                      ))}
+                      <div ref={terminalEndRef} />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {codeTab === "diff" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+            {orchestratorRuns.length === 0 ? (
+              <div className="glass-inner-card flex flex-1 flex-col items-center justify-center rounded-2xl p-6 text-center">
+                <GitCompare className="h-7 w-7 text-[#8C4A28]" />
+                <div className="mt-3 text-sm font-semibold text-hub-text">
+                  Прогонов оркестратора пока нет
+                </div>
+                <p className="mt-1 max-w-xs text-xs text-hub-textSecondary">
+                  Запустите задачу в Оркестраторе, чтобы просматривать изменения
+                  в Monaco DiffEditor.
+                </p>
+                {onNavigateToOrchestrator && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToOrchestrator}
+                    className="btn-amber-glass tactile-btn mt-4 rounded-xl px-4 py-1.5 text-xs"
+                  >
+                    Открыть Оркестратор
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Run & Task Selectors + Side-by-Side / Inline Toggle */}
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {runOptions.length > 0 && activeRun && (
+                    <div className="min-w-[140px] flex-1">
+                      <GlassSelect
+                        ariaLabel="Выбор прогона оркестратора"
+                        value={activeRun.id}
+                        onChange={(val) => {
+                          setManualRunId(val);
+                          setManualTaskId(null);
+                          setSelectedDiffFilePath(null);
+                        }}
+                        options={runOptions}
+                        size="sm"
+                      />
+                    </div>
+                  )}
+                  {taskOptions.length > 0 && selectedTask && (
+                    <div className="min-w-[130px] flex-1">
+                      <GlassSelect
+                        ariaLabel="Выбор задачи DAG"
+                        value={selectedTask.id}
+                        onChange={(val) => {
+                          setManualTaskId(val);
+                          setSelectedDiffFilePath(null);
+                        }}
+                        options={taskOptions}
+                        size="sm"
+                      />
+                    </div>
+                  )}
+
+                  <div className="glass-segmented inline-flex shrink-0 items-center gap-0.5 rounded-xl p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDiffSideBySide(true)}
+                      className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2 py-1 text-[10px] font-medium ${
+                        diffSideBySide
+                          ? "glass-segmented-tab-active text-hub-text"
+                          : "text-hub-textSecondary hover:text-hub-text"
+                      }`}
+                    >
+                      <Columns2 className="h-3 w-3 text-[#7C3B1A]" />
+                      <span>Side-by-Side</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiffSideBySide(false)}
+                      className={`tactile-btn inline-flex items-center gap-1 rounded-[9px] px-2 py-1 text-[10px] font-medium ${
+                        !diffSideBySide
+                          ? "glass-segmented-tab-active text-hub-text"
+                          : "text-hub-textSecondary hover:text-hub-text"
+                      }`}
+                    >
+                      <Rows2 className="h-3 w-3 text-[#7C3B1A]" />
+                      <span>Inline</span>
+                    </button>
+                  </div>
+                </div>
+
+                {selectedTask && (
+                  <div className="glass-inner-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      {selectedTask.boundary_ok ? (
+                        <ShieldCheck className="h-4 w-4 text-emerald-700" />
                       ) : (
-                        <div className="space-y-1">
-                          {filteredLogs.map((entry) => (
-                            <div
-                              key={`${entry.line_no}-${entry.timestamp}`}
-                              className="flex gap-2 whitespace-pre-wrap break-all"
+                        <ShieldAlert className="h-4 w-4 text-hub-err" />
+                      )}
+                      <span className="font-medium text-hub-text">
+                        {selectedTask.boundary_ok
+                          ? "Границы allowed_paths соблюдены"
+                          : `Нарушение границ (${selectedTask.boundary_violations.length})`}
+                      </span>
+                    </div>
+                    <span className="tabular-nums text-[11px] text-hub-textMuted">
+                      Изменено файлов: {changedFiles.length}
+                    </span>
+                  </div>
+                )}
+
+                {changedFiles.length > 0 && (
+                  <div className="glass-inner-card max-h-32 shrink-0 overflow-y-auto rounded-2xl p-1.5">
+                    <div className="space-y-1">
+                      {changedFiles.map((file) => {
+                        const selected = activeDiffEntry?.path === file.path;
+                        return (
+                          <div
+                            key={file.path}
+                            className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-xs transition ${
+                              selected
+                                ? "border border-[#9E522A]/35 bg-[rgba(158,82,42,0.12)]"
+                                : "hover:bg-white/55"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDiffFilePath(file.path)}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
                             >
-                              <span className="tabular-nums shrink-0 select-none text-[#EFE4D8]/45">
-                                {String(entry.line_no).padStart(3, "0")}
-                              </span>
                               <span
-                                className={
-                                  entry.stream === "stderr"
-                                    ? "text-[#F08A72]"
-                                    : entry.stream === "system"
-                                      ? "text-[#D9956E]"
-                                      : "text-[#F5EFE8]"
-                                }
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${CHANGE_TYPE_BADGE[file.change_type]}`}
                               >
-                                {entry.chunk_utf8}
+                                {file.change_type}
                               </span>
+                              <span className="truncate font-mono text-[11px] text-hub-text">
+                                {file.path}
+                              </span>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="tabular-nums font-mono text-[10px]">
+                                <span className="text-emerald-700">
+                                  +{file.insertions}
+                                </span>{" "}
+                                <span className="text-rose-700">
+                                  -{file.deletions}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAttachCurrentFile(file.path)
+                                }
+                                className="rounded-full border border-[#B56840]/30 bg-white/75 px-2 py-0.5 text-[10px] font-medium text-[#8C4A28] hover:bg-white"
+                              >
+                                +@file
+                              </button>
                             </div>
-                          ))}
-                          <div ref={terminalEndRef} />
-                        </div>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
-                    {selectedTask && (
-                      <div className="glass-inner-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          {selectedTask.boundary_ok ? (
-                            <ShieldCheck className="h-4 w-4 text-emerald-700" />
-                          ) : (
-                            <ShieldAlert className="h-4 w-4 text-hub-err" />
-                          )}
-                          <span className="font-medium text-hub-text">
-                            {selectedTask.boundary_ok
-                              ? "Границы allowed_paths соблюдены"
-                              : `Нарушение границ (${selectedTask.boundary_violations.length})`}
-                          </span>
-                        </div>
-                        <span className="tabular-nums text-[11px] text-hub-textMuted">
-                          Изменено файлов: {changedFiles.length}
-                        </span>
-                      </div>
-                    )}
-
-                    {changedFiles.length > 0 && (
-                      <div className="glass-inner-card max-h-36 shrink-0 overflow-y-auto rounded-2xl p-1.5">
-                        <div className="space-y-1">
-                          {changedFiles.map((file) => (
-                            <div
-                              key={file.path}
-                              className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-xs hover:bg-white/55"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${CHANGE_TYPE_BADGE[file.change_type]}`}
-                                >
-                                  {file.change_type}
-                                </span>
-                                <span className="truncate font-mono text-[11px] text-hub-text">
-                                  {file.path}
-                                </span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2">
-                                <span className="tabular-nums font-mono text-[10px]">
-                                  <span className="text-emerald-700">
-                                    +{file.insertions}
-                                  </span>{" "}
-                                  <span className="text-rose-700">
-                                    -{file.deletions}
-                                  </span>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleAttachCurrentFile(file.path)
-                                  }
-                                  className="rounded-full border border-[#B56840]/30 bg-white/75 px-2 py-0.5 text-[10px] font-medium text-[#8C4A28] hover:bg-white"
-                                >
-                                  +@file
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="glass-code-surface min-h-0 flex-1 overflow-auto rounded-2xl p-3 text-xs">
-                      {diffPatch.trim() ? (
-                        <MarkdownRenderer
-                          content={wrapAsCodeFence("diff", diffPatch)}
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-center text-hub-textMuted">
-                          Патч изменений (diff) пока пуст для выбранной задачи
-                        </div>
-                      )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
+
+                <div className="glass-code-surface flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+                  {activeDiffEntry ? (
+                    <>
+                      <div className="flex shrink-0 items-center justify-between border-b border-[#604430]/20 bg-[#ECE4DB]/75 px-3 py-1 font-mono text-[10px] text-hub-textSecondary">
+                        <span className="truncate font-semibold text-hub-text">
+                          {activeDiffEntry.path}
+                        </span>
+                        <span className="uppercase">
+                          {inferMonacoLanguage(activeDiffEntry.path)}
+                        </span>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <DiffEditor
+                          height="100%"
+                          language={inferMonacoLanguage(activeDiffEntry.path)}
+                          original={activeDiffEntry.original}
+                          modified={activeDiffEntry.modified}
+                          theme={SMOKED_QUARTZ_THEME_NAME}
+                          beforeMount={(monacoInstance: Monaco) => {
+                            ensureSmokedQuartzMonacoTheme(monacoInstance);
+                          }}
+                          options={{
+                            readOnly: true,
+                            renderSideBySide: diffSideBySide,
+                            minimap: { enabled: false },
+                            fontSize: 12,
+                            lineHeight: 19,
+                            fontFamily:
+                              '"Cascadia Code", "Cascadia Mono", Consolas, monospace',
+                            scrollBeyondLastLine: false,
+                            automaticLayout: true,
+                            padding: { top: 8, bottom: 8 },
+                          }}
+                        />
+                      </div>
+                    </>
+                  ) : diffPatch.trim() ? (
+                    <DiffEditor
+                      height="100%"
+                      language="diff"
+                      original=""
+                      modified={diffPatch}
+                      theme={SMOKED_QUARTZ_THEME_NAME}
+                      beforeMount={(monacoInstance: Monaco) => {
+                        ensureSmokedQuartzMonacoTheme(monacoInstance);
+                      }}
+                      options={{
+                        readOnly: true,
+                        renderSideBySide: false,
+                        minimap: { enabled: false },
+                        fontSize: 12,
+                        automaticLayout: true,
+                      }}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center p-4 text-center text-xs text-hub-textMuted">
+                      Патч изменений (diff) пока пуст для выбранной задачи
+                    </div>
+                  )}
+                </div>
               </>
             )}
           </div>
