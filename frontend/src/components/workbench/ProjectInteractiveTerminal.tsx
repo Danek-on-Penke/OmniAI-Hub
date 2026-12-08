@@ -69,8 +69,11 @@ export function ProjectInteractiveTerminal({
   }>({});
   const [errorText, setErrorText] = useState<string | null>(null);
 
+  const projectId = project?.id ?? null;
+  const projectRootPath = project?.root_path ?? null;
+
   useEffect(() => {
-    if (!apiClient || !project || !containerRef.current) {
+    if (!apiClient || !projectId || !projectRootPath || !containerRef.current) {
       return;
     }
 
@@ -95,14 +98,16 @@ export function ProjectInteractiveTerminal({
 
     let initialCols = 100;
     let initialRows = 26;
-    try {
-      fitAddon.fit();
-      if (term.cols >= 20 && term.rows >= 5) {
-        initialCols = term.cols;
-        initialRows = term.rows;
+    if (hostEl.clientWidth > 0 && hostEl.clientHeight > 0) {
+      try {
+        fitAddon.fit();
+        if (term.cols >= 20 && term.rows >= 5) {
+          initialCols = term.cols;
+          initialRows = term.rows;
+        }
+      } catch {
+        // Ignore fit timing error before layout settles
       }
-    } catch {
-      // Ignore fit timing error before layout settles
     }
 
     setConnStatus("connecting");
@@ -110,7 +115,7 @@ export function ProjectInteractiveTerminal({
     setShellMeta({});
 
     const wsUrl = apiClient.getProjectTerminalWsUrl(
-      project.id,
+      projectId,
       initialCols,
       initialRows,
     );
@@ -118,6 +123,9 @@ export function ProjectInteractiveTerminal({
     wsRef.current = ws;
 
     const sendResize = () => {
+      if (hostEl.clientWidth <= 0 || hostEl.clientHeight <= 0) {
+        return;
+      }
       try {
         fitAddon.fit();
       } catch {
@@ -199,15 +207,24 @@ export function ProjectInteractiveTerminal({
       terminalRef.current = null;
       fitAddonRef.current = null;
     };
-  }, [apiClient, project, sessionEpoch]);
+  }, [apiClient, projectId, projectRootPath, sessionEpoch]);
 
   useEffect(() => {
     if (!isVisible) return;
     const timer = window.setTimeout(() => {
+      const hostEl = containerRef.current;
       const fitAddon = fitAddonRef.current;
       const term = terminalRef.current;
       const ws = wsRef.current;
-      if (!fitAddon || !term) return;
+      if (
+        !hostEl ||
+        hostEl.clientWidth <= 0 ||
+        hostEl.clientHeight <= 0 ||
+        !fitAddon ||
+        !term
+      ) {
+        return;
+      }
       try {
         fitAddon.fit();
         if (ws && ws.readyState === WebSocket.OPEN) {

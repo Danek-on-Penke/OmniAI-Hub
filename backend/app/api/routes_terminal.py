@@ -74,7 +74,10 @@ def _complete_path_token(cwd: Path, line_buf: str) -> tuple[str, list[str]]:
         return "", []
     parts = line_buf.rsplit(" ", 1)
     token = parts[-1]
-    clean = token.lstrip("./\\")
+    clean = token
+    while clean.startswith(("./", ".\\")):
+        clean = clean[2:]
+    clean = clean.lstrip("/\\")
     if not clean:
         search_dir = cwd
         prefix = ""
@@ -229,18 +232,22 @@ async def _run_conpty_session(
     )
 
     def _reader() -> int:
-        while pty_proc.isalive() and not stop_flag.is_set():
+        while not stop_flag.is_set():
             try:
                 chunk = pty_proc.read(4096)
-                if chunk:
-                    safe = redactor_fn(str(chunk))
-                    asyncio.run_coroutine_threadsafe(
-                        send_msg({"type": "output", "data": safe}),
-                        loop,
-                    )
             except EOFError:
                 break
             except Exception:
+                break
+            if chunk:
+                safe = redactor_fn(str(chunk))
+                fut = asyncio.run_coroutine_threadsafe(
+                    send_msg({"type": "output", "data": safe}),
+                    loop,
+                )
+                with contextlib.suppress(Exception):
+                    fut.result(timeout=2.0)
+            elif not pty_proc.isalive():
                 break
         rc = getattr(pty_proc, "exitstatus", None)
         return int(rc) if rc is not None else 0
@@ -523,6 +530,11 @@ async def _run_subprocess_interactive_session(
                     recv_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await recv_task
+                with contextlib.suppress(asyncio.TimeoutError, Exception):
+                    await asyncio.wait_for(
+                        asyncio.gather(stdout_task, stderr_task, return_exceptions=True),
+                        timeout=0.4,
+                    )
                 break
 
             raw = recv_task.result()

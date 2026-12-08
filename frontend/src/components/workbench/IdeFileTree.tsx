@@ -333,9 +333,18 @@ export function IdeFileTree({
     <div className="glass-inner-card flex h-full min-h-0 flex-col rounded-2xl p-2">
       {/* Header Toolbar */}
       <div className="flex shrink-0 items-center justify-between gap-1 border-b border-[#604430]/15 pb-1.5">
-        <span className="truncate pl-1 text-[11px] font-semibold uppercase tracking-wide text-hub-textSecondary">
+        <button
+          type="button"
+          onClick={() => setSelectedFolder("")}
+          title={
+            selectedFolder
+              ? `Выбрана папка: ${selectedFolder} (нажмите для сброса на корень)`
+              : projectName
+          }
+          className="truncate pl-1 text-left text-[11px] font-semibold uppercase tracking-wide text-hub-textSecondary hover:text-[#7C3B1A]"
+        >
           {projectName}
-        </span>
+        </button>
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"

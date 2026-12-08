@@ -64,10 +64,155 @@ function stripMonacoCdnDefaultsPlugin(): Plugin {
   };
 }
 
+const MONACO_WORKER_KEYS = ["editor", "css", "html", "json", "ts"] as const;
+type MonacoWorkerKey = (typeof MONACO_WORKER_KEYS)[number];
+
+const VIRTUAL_MONACO_WORKERS_ID = "virtual:monaco-workers";
+const RESOLVED_VIRTUAL_MONACO_WORKERS_ID = `\0${VIRTUAL_MONACO_WORKERS_ID}`;
+const MONACO_WORKER_DEV_PREFIX = "/__monaco_workers/";
+
+function resolvePrebuiltMonacoWorkers(): Record<MonacoWorkerKey, string> {
+  const assetsDir = path.resolve(
+    __dirname,
+    "node_modules",
+    "monaco-editor",
+    "min",
+    "vs",
+    "assets",
+  );
+  const files = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir) : [];
+  const result = {} as Record<MonacoWorkerKey, string>;
+
+  for (const key of MONACO_WORKER_KEYS) {
+    const prefix = `${key}.worker-`;
+    const match = files.find((name) => name.startsWith(prefix) && name.endsWith(".js"));
+    if (!match) {
+      throw new Error(
+        `Prebuilt Monaco worker for "${key}" not found in ${assetsDir}. Ensure monaco-editor is installed.`,
+      );
+    }
+    result[key] = path.join(assetsDir, match);
+  }
+  return result;
+}
+
+function localMonacoWorkersPlugin(): Plugin {
+  let isServe = false;
+  let basePath = "/";
+  let workerFiles: Record<MonacoWorkerKey, string> | null = null;
+
+  const getWorkerFiles = (): Record<MonacoWorkerKey, string> => {
+    if (!workerFiles) {
+      workerFiles = resolvePrebuiltMonacoWorkers();
+    }
+    return workerFiles;
+  };
+
+  return {
+    name: "omniai-local-monaco-workers",
+    enforce: "pre",
+    configResolved(config) {
+      isServe = config.command === "serve";
+      basePath = config.base || "/";
+    },
+    transform(code, id) {
+      const norm = id.replace(/\\/g, "/");
+      if (
+        norm.includes("monaco-editor/esm/vs/languages/features/") &&
+        norm.endsWith("/workerManager.js")
+      ) {
+        const replaced = code.replace(
+          /new Worker\(new URL\(['"](css|html|json|ts)\.worker\.js['"],\s*import\.meta\.url\),\s*\{\s*type:\s*["']module["']\s*\}\)/g,
+          (_full, kind: string) =>
+            `new Worker(__omniaiMonacoWorkers.${kind}, { name: "${kind}-worker" })`,
+        );
+        if (replaced !== code) {
+          return {
+            code: `import __omniaiMonacoWorkers from ${JSON.stringify(VIRTUAL_MONACO_WORKERS_ID)};\n${replaced}`,
+            map: null,
+          };
+        }
+      }
+      return null;
+    },
+    configureServer(server) {
+      const files = getWorkerFiles();
+      server.middlewares.use((req, res, next) => {
+        const reqPath = (req.url || "").split("?")[0];
+        if (!reqPath.startsWith(MONACO_WORKER_DEV_PREFIX)) {
+          next();
+          return;
+        }
+        const rawName = reqPath.slice(MONACO_WORKER_DEV_PREFIX.length);
+        const key = MONACO_WORKER_KEYS.find((k) => `${k}.worker.js` === rawName);
+        if (!key) {
+          res.statusCode = 404;
+          res.end("Unknown Monaco worker");
+          return;
+        }
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        fs.createReadStream(files[key]).pipe(res);
+      });
+    },
+    resolveId(id) {
+      if (id === VIRTUAL_MONACO_WORKERS_ID) {
+        return RESOLVED_VIRTUAL_MONACO_WORKERS_ID;
+      }
+      return null;
+    },
+    load(id) {
+      if (id !== RESOLVED_VIRTUAL_MONACO_WORKERS_ID) {
+        return null;
+      }
+      const files = getWorkerFiles();
+      if (isServe) {
+        const cleanBase = basePath.endsWith("/") ? basePath.slice(0, -1) : basePath;
+        const entries = MONACO_WORKER_KEYS.map(
+          (key) => `  ${key}: ${JSON.stringify(`${cleanBase}${MONACO_WORKER_DEV_PREFIX}${key}.worker.js`)},`,
+        );
+        return `export default {\n${entries.join("\n")}\n};\n`;
+      }
+
+      const entries = MONACO_WORKER_KEYS.map((key) => {
+        const refId = this.emitFile({
+          type: "asset",
+          name: `${key}.worker.js`,
+          source: fs.readFileSync(files[key]),
+        });
+        return `  ${key}: import.meta.ROLLUP_FILE_URL_${refId},`;
+      });
+      return `export default {\n${entries.join("\n")}\n};\n`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), devSessionBridgePlugin(), stripMonacoCdnDefaultsPlugin()],
+  plugins: [
+    react(),
+    devSessionBridgePlugin(),
+    stripMonacoCdnDefaultsPlugin(),
+    localMonacoWorkersPlugin(),
+  ],
   optimizeDeps: {
     exclude: ["@monaco-editor/loader"],
+  },
+  build: {
+    chunkSizeWarningLimit: 4500,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, "/");
+          if (norm.includes("/node_modules/monaco-editor/") || norm.includes("/node_modules/@monaco-editor/")) {
+            return "monaco";
+          }
+          if (norm.includes("/node_modules/@xterm/")) {
+            return "xterm";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: "localhost",

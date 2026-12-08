@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -356,6 +358,10 @@ class ProjectService:
         *,
         must_exist: bool,
     ) -> tuple[Path, str]:
+        raw_segments = [seg for seg in re.split(r"[\\/]+", rel_path.strip()) if seg]
+        if ".." in raw_segments:
+            raise PathSecurityError(f"Parent traversal '..' is forbidden in IDE paths: {rel_path!r}")
+
         resolver = SafePathResolver(base_dir=root_dir)
         safe_path = resolver.resolve(rel_path, must_exist=must_exist)
         resolved_root = resolver.base_dir
@@ -454,7 +460,7 @@ class ProjectService:
             os.replace(tmp_path, target)
         except Exception:
             if tmp_path.exists():
-                with __import__("contextlib").suppress(OSError):
+                with contextlib.suppress(OSError):
                     tmp_path.unlink()
             raise
 
@@ -575,7 +581,7 @@ class ProjectService:
         if not safe_path.is_file():
             raise FileNotFoundError(f"Path is not a regular file: {rel_path}")
 
-        norm_rel = safe_path.relative_to(root_dir).as_posix()
+        norm_rel = safe_path.relative_to(resolver.base_dir).as_posix()
         raw_bytes = safe_path.read_bytes()
         total_size = len(raw_bytes)
         truncated = total_size > max_bytes

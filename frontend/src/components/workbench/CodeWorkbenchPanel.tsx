@@ -107,6 +107,36 @@ function getBaseName(relPath: string): string {
   return idx >= 0 ? relPath.slice(idx + 1) : relPath;
 }
 
+function buildMonacoTabUri(projectId: string, relPath: string): string {
+  const safePath = encodeURI(relPath)
+    .replace(/#/g, "%23")
+    .replace(/\?/g, "%3F");
+  return `omniai://${encodeURIComponent(projectId)}/${safePath}`;
+}
+
+const IMMUTABLE_CORE_PREFIXES = [
+  "backend/app/core/security.py",
+  "backend/app/core/guardrails.py",
+  "backend/app/guardrails/",
+  "backend/app/api/middleware.py",
+  "backend/app/core/database.py",
+  "scripts/dev.ps1",
+];
+
+const IMMUTABLE_CORE_TOKEN_RE = /(^|\/)(?:\.env(?:\.[^/]+)?|[^/]*(?:audit|auth)[^/]*)(?:\/|$)/i;
+
+function isImmutableCoreIdePath(relPath: string): boolean {
+  const norm = relPath.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (!norm) return false;
+  for (const prefix of IMMUTABLE_CORE_PREFIXES) {
+    const clean = prefix.toLowerCase().replace(/\/+$/, "");
+    if (norm === clean || norm.startsWith(`${clean}/`)) {
+      return true;
+    }
+  }
+  return IMMUTABLE_CORE_TOKEN_RE.test(norm);
+}
+
 const CHANGE_TYPE_BADGE: Record<OrchestratorDiffFile["change_type"], string> = {
   A: "border-emerald-600/25 bg-emerald-500/12 text-emerald-800",
   M: "border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]",
@@ -166,6 +196,7 @@ export function CodeWorkbenchPanel({
     string | null
   >(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -175,6 +206,20 @@ export function CodeWorkbenchPanel({
   }, [fileFilter]);
 
   useEffect(() => {
+    const projectPrefix = activeProject?.id
+      ? `omniai://${encodeURIComponent(activeProject.id)}/`
+      : null;
+    if (monacoRef.current) {
+      for (const model of monacoRef.current.editor.getModels()) {
+        const uriStr = model.uri.toString();
+        if (
+          uriStr.startsWith("omniai://") &&
+          (!projectPrefix || !uriStr.startsWith(projectPrefix))
+        ) {
+          model.dispose();
+        }
+      }
+    }
     setOpenTabs([]);
     setActiveTabPath(null);
     setSaveNotice(null);
@@ -368,6 +413,13 @@ export function CodeWorkbenchPanel({
       }
       return next;
     });
+    if (activeProject?.id && monacoRef.current) {
+      const uriStr = buildMonacoTabUri(activeProject.id, targetPath);
+      const m = monacoRef.current;
+      window.requestAnimationFrame(() => {
+        m.editor.getModel(m.Uri.parse(uriStr))?.dispose();
+      });
+    }
   };
 
   const handleCreateFile = async (relPath: string) => {
@@ -640,6 +692,13 @@ export function CodeWorkbenchPanel({
   );
 
   const activeLang = activeTab ? inferMonacoLanguage(activeTab.path) : "plaintext";
+  const activeTabIsCoreProtected = activeTab
+    ? isImmutableCoreIdePath(activeTab.path)
+    : false;
+  const activeMonacoPath =
+    activeProject && activeTab
+      ? buildMonacoTabUri(activeProject.id, activeTab.path)
+      : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -770,7 +829,18 @@ export function CodeWorkbenchPanel({
                 )}
 
                 {/* Right Multi-Tab Monaco IDE Column */}
-                <div className="glass-code-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
+                <div
+                  onKeyDown={(e) => {
+                    if (
+                      (e.ctrlKey || e.metaKey) &&
+                      e.key.toLowerCase() === "s"
+                    ) {
+                      e.preventDefault();
+                      saveRef.current();
+                    }
+                  }}
+                  className="glass-code-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl"
+                >
                   {/* Open Tabs Strip */}
                   <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#604430]/20 bg-[#ECE4DB]/70 px-2 py-1.5">
                     <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -899,6 +969,17 @@ export function CodeWorkbenchPanel({
                   </div>
 
                   {/* SelfEditGuard / Save Error Banner */}
+                  {activeTabIsCoreProtected && !selfGuardWarning && (
+                    <div className="flex shrink-0 items-center gap-1.5 border-b border-amber-700/20 bg-amber-50/90 px-3 py-1 text-[11px] text-amber-950">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-800" />
+                      <span>
+                        Защищённый контур ядра (SelfEditGuard): ручное
+                        редактирование разрешено и фиксируется в{" "}
+                        <code className="font-mono">audit_logs</code>.
+                      </span>
+                    </div>
+                  )}
+
                   {selfGuardWarning && (
                     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-700/25 bg-amber-100/85 px-3 py-1.5 text-[11px] text-amber-950">
                       <span className="flex items-center gap-1.5">
@@ -951,15 +1032,17 @@ export function CodeWorkbenchPanel({
                     ) : (
                       <Editor
                         height="100%"
-                        path={activeTab.path}
+                        path={activeMonacoPath}
                         language={activeLang}
                         value={activeTab.content}
                         theme={SMOKED_QUARTZ_THEME_NAME}
                         beforeMount={(monacoInstance: Monaco) => {
+                          monacoRef.current = monacoInstance;
                           ensureSmokedQuartzMonacoTheme(monacoInstance);
                         }}
                         onChange={(val) => updateActiveTabContent(val ?? "")}
                         onMount={(editor, monacoInstance) => {
+                          monacoRef.current = monacoInstance;
                           ensureSmokedQuartzMonacoTheme(monacoInstance);
                           editor.addCommand(
                             monacoInstance.KeyMod.CtrlCmd |
@@ -972,6 +1055,13 @@ export function CodeWorkbenchPanel({
                             setCursorPos({
                               line: ev.position.lineNumber,
                               column: ev.position.column,
+                            });
+                          });
+                          editor.onDidChangeModel(() => {
+                            const pos = editor.getPosition();
+                            setCursorPos({
+                              line: pos?.lineNumber ?? 1,
+                              column: pos?.column ?? 1,
                             });
                           });
                         }}

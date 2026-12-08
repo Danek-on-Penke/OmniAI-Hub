@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
 
 from app.core.config import load_settings
+from app.core.database import AuditLogger, DatabaseManager
+from app.core.models import ProjectCreateRequest
+from app.core.security import SecretRedactor
 from app.main import create_app
+from app.projects.project_service import ProjectService
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
 class InMemoryKeyring:
@@ -142,10 +151,11 @@ def test_project_ide_file_crud_and_security_guards(tmp_path: Path) -> None:
         )
         assert r_after_del.status_code == 404
 
-        # 3. Security blocks: traversal (..), .git, .env, Win32 reserved names, ADS, UNC
+        # 3. Security blocks: traversal (..), in-repo .., .git, .env, Win32 reserved names, ADS, UNC
         forbidden_paths = [
             "../outside.txt",
             "src/../../escape.txt",
+            "src/../src/main.py",
             ".git/config",
             ".env",
             ".env.local",
@@ -196,6 +206,52 @@ def test_project_ide_file_crud_and_security_guards(tmp_path: Path) -> None:
             for ev in r_audit.json()
         )
 
+        # 5. Type mismatches: PUT over dir -> 400, mkdir over file -> 409, DELETE dir -> 400
+        assert client.put(
+            f"/api/v1/projects/{project_id}/file",
+            headers=headers,
+            json={"path": "src/new_pkg", "content": "nope"},
+        ).status_code == 400
+        assert client.post(
+            f"/api/v1/projects/{project_id}/mkdir",
+            headers=headers,
+            json={"path": "src/main.py"},
+        ).status_code == 409
+        assert client.delete(
+            f"/api/v1/projects/{project_id}/file",
+            headers=headers,
+            params={"path": "src/new_pkg"},
+        ).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_self_repo_ide_edit_writes_audit_log_and_warning(tmp_path: Path) -> None:
+    """Verify editing a non-core file in the running omni-hub self-repo emits warning and audit_logs event."""
+    repo_dir = tmp_path / "self_repo"
+    _init_git_repo(repo_dir)
+    schema_sql = Path(__file__).resolve().parents[3] / "schemas" / "database.sql"
+    db = DatabaseManager(db_path=tmp_path / "self_test.db", schema_sql_path=schema_sql)
+    await db.initialize(force_disable_vec=True)
+    audit = AuditLogger(db=db, redactor=SecretRedactor())
+    svc = ProjectService(
+        db=db,
+        repo_root=repo_dir,
+        audit=audit,
+        running_repo_root=repo_dir,
+    )
+    proj = await svc.create_project(
+        ProjectCreateRequest(name="omni-hub-self", root_path=str(repo_dir), default_branch="main")
+    )
+    res = await svc.write_file(proj.id, rel_path="src/main.py", content="print('self edit')\n")
+    assert res.is_self_repo is True
+    assert res.risk_level == "NORMAL"
+    assert res.warning is not None and "self-repo" in res.warning
+    logs = await audit.list_entries(limit=10)
+    assert any(
+        ev.event_type == "PROJECT_FILE_WRITTEN" and ev.target_id == f"{proj.id}:src/main.py"
+        for ev in logs
+    )
+
 
 def test_project_interactive_terminal_websocket(tmp_path: Path) -> None:
     """Verify WebSocket /projects/{id}/terminal/ws runs PowerShell in project root & handles resize/input/output."""
@@ -220,6 +276,25 @@ def test_project_interactive_terminal_websocket(tmp_path: Path) -> None:
         assert r_proj.status_code == 201
         project_id = r_proj.json()["id"]
 
+        # Reject missing token and foreign Origin before accepting WS
+        with (
+            pytest.raises(WebSocketDenialResponse),
+            client.websocket_connect(
+                f"/api/v1/projects/{project_id}/terminal/ws",
+                headers={"Host": "127.0.0.1:18470", "Origin": "http://localhost:5173"},
+            ),
+        ):
+            pass
+
+        with (
+            pytest.raises(WebSocketDenialResponse),
+            client.websocket_connect(
+                f"/api/v1/projects/{project_id}/terminal/ws?token={token}",
+                headers={"Host": "127.0.0.1:18470", "Origin": "https://evil.com"},
+            ),
+        ):
+            pass
+
         with client.websocket_connect(
             f"/api/v1/projects/{project_id}/terminal/ws?token={token}&cols=90&rows=24",
             headers={"Host": "127.0.0.1:18470", "Origin": "http://localhost:5173"},
@@ -230,16 +305,24 @@ def test_project_interactive_terminal_websocket(tmp_path: Path) -> None:
 
             ws.send_text(json.dumps({"type": "resize", "cols": 112, "rows": 30}))
             ws.send_text(
-                json.dumps({"type": "input", "data": "Write-Output 'OMNIAI_IDE_TERM_OK'\r"})
+                json.dumps(
+                    {
+                        "type": "input",
+                        "data": "Write-Output ('OMNIAI_' + 'IDE_TERM_OK')\r",
+                    }
+                )
             )
 
             collected_output: list[str] = []
-            for _ in range(40):
+            plain_joined = ""
+            for _ in range(400):
                 msg = ws.receive_json()
                 if msg.get("type") == "output" and isinstance(msg.get("data"), str):
                     collected_output.append(msg["data"])
-                    if "OMNIAI_IDE_TERM_OK" in "".join(collected_output):
+                    plain_joined = _ANSI_ESCAPE_RE.sub("", "".join(collected_output))
+                    if "OMNIAI_IDE_TERM_OK" in plain_joined:
                         break
+                elif msg.get("type") in {"exit", "error"}:
+                    break
 
-            joined = "".join(collected_output)
-            assert "OMNIAI_IDE_TERM_OK" in joined
+            assert "OMNIAI_IDE_TERM_OK" in plain_joined
