@@ -25,6 +25,7 @@ tags:
   - name: Approvals & Audit
   - name: Browser Handoff
   - name: LLMOps
+  - name: Media & Transcription
 
 paths:
   /health:
@@ -1784,6 +1785,79 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/QuotasAnalyticsResponse" }
 
+  /system/translator:
+    get:
+      tags: [System]
+      summary: Настройки и статус Code-Safe переводчика RU <-> EN
+      responses:
+        "200":
+          description: Состояние переводчика и доступных движков
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranslatorStatusResponse" }
+    put:
+      tags: [System]
+      summary: Обновление режима и движка Code-Safe переводчика RU <-> EN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TranslatorUpdateRequest" }
+      responses:
+        "200":
+          description: Обновлённое состояние переводчика
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranslatorStatusResponse" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /media/status:
+    get:
+      tags: [Media & Transcription]
+      summary: Проверка готовности локального ffmpeg, faster-whisper и облачных ключей
+      responses:
+        "200":
+          description: Статус движков транскрибации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaStatusResponse" }
+
+  /media/transcribe:
+    post:
+      tags: [Media & Transcription]
+      summary: Конвертация аудио/видео в текст (ffmpeg + Whisper / Gemini / local_cpu)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                project_id: { type: string }
+                path: { type: string }
+                engine: { type: string, enum: [cloud_free, local_cpu, mock] }
+                language: { type: string }
+          application/json:
+            schema:
+              type: object
+              properties:
+                project_id: { type: string }
+                path: { type: string }
+                engine: { type: string, enum: [cloud_free, local_cpu, mock] }
+                language: { type: string }
+      responses:
+        "200":
+          description: Расшифровка с таймкодами
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaTranscribeResponse" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+
 components:
   securitySchemes:
     BootBearerAuth:
@@ -1851,6 +1925,8 @@ components:
         mentioned_files: { type: array, items: { type: string } }
         mentioned_obsidian_notes: { type: array, items: { type: string } }
         mentioned_skills: { type: array, items: { type: string } }
+        translation_enabled: { type: [boolean, "null"] }
+        translation_round_trip: { type: [boolean, "null"] }
 
     RoutingReceipt:
       type: object
@@ -1882,6 +1958,13 @@ components:
         estimated_cost_rub: { type: number }
         decision_reason: { type: string }
         escalation_targets: { type: array, items: { type: string } }
+        translation_applied: { type: boolean, default: false }
+        translation_engine: { type: [string, "null"] }
+        translation_provider: { type: [string, "null"] }
+        translation_direction: { type: [string, "null"] }
+        translation_tokens_saved: { type: integer, minimum: 0, default: 0 }
+        translation_round_trip: { type: boolean, default: false }
+        translation_skipped_reason: { type: [string, "null"] }
 
     TriagePreviewResponse:
       type: object
@@ -3040,3 +3123,58 @@ components:
         providers:
           type: array
           items: { $ref: "#/components/schemas/ProviderSlidingQuotaStatus" }
+
+    TranslatorStatusResponse:
+      type: object
+      required: [enabled, engine, external_provider, round_trip, has_yandex_key, offline_cpu_ready, offline_cpu_status, local_llm_ready, local_llm_status]
+      properties:
+        enabled: { type: boolean }
+        engine: { type: string, enum: [external, offline_cpu, local_llm] }
+        external_provider: { type: string, enum: [google, yandex] }
+        round_trip: { type: boolean }
+        has_yandex_key: { type: boolean }
+        offline_cpu_ready: { type: boolean }
+        offline_cpu_backend: { type: [string, "null"] }
+        offline_cpu_status: { type: string }
+        local_llm_ready: { type: boolean }
+        local_llm_status: { type: string }
+
+    TranslatorUpdateRequest:
+      type: object
+      properties:
+        enabled: { type: [boolean, "null"] }
+        engine: { type: [string, "null"], enum: [external, offline_cpu, local_llm, null] }
+        external_provider: { type: [string, "null"], enum: [google, yandex, null] }
+        round_trip: { type: [boolean, "null"] }
+        yandex_api_key: { type: [string, "null"] }
+        clear_yandex_key: { type: boolean, default: false }
+
+    TranscriptSegment:
+      type: object
+      required: [start, end, text]
+      properties:
+        start: { type: number }
+        end: { type: number }
+        text: { type: string }
+
+    MediaTranscribeResponse:
+      type: object
+      required: [text, segments, duration_sec, engine_used]
+      properties:
+        text: { type: string }
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/TranscriptSegment" }
+        duration_sec: { type: number }
+        engine_used: { type: string }
+
+    MediaStatusResponse:
+      type: object
+      required: [ffmpeg_available, faster_whisper_available, groq_key_configured, gemini_key_configured, mock_enabled]
+      properties:
+        ffmpeg_available: { type: boolean }
+        ffmpeg_path: { type: [string, "null"] }
+        faster_whisper_available: { type: boolean }
+        groq_key_configured: { type: boolean }
+        gemini_key_configured: { type: boolean }
+        mock_enabled: { type: boolean }

@@ -202,6 +202,13 @@ async def get_conversation(
                 estimated_cost_rub=float(rec_raw["estimated_cost_rub"] or 0.0),
                 decision_reason=str(rec_raw["decision_reason"]),
                 escalation_targets=json.loads(str(rec_raw["escalation_targets_json"] or "[]")),
+                translation_applied=bool(rec_raw.get("translation_applied", 0)),
+                translation_engine=rec_raw.get("translation_engine"),
+                translation_provider=rec_raw.get("translation_provider"),
+                translation_direction=rec_raw.get("translation_direction"),
+                translation_tokens_saved=int(rec_raw.get("translation_tokens_saved") or 0),
+                translation_round_trip=bool(rec_raw.get("translation_round_trip", 0)),
+                translation_skipped_reason=rec_raw.get("translation_skipped_reason"),
             )
 
         u_raw = usage_by_msg.get(msg_id)

@@ -105,6 +105,7 @@ export interface ProviderModel {
   output_price: number;
   unit_price: number;
   role_tags: string[];
+  native_language?: string | null;
   supported_categories: number[];
   latency_class:
     | "ultra_fast"
@@ -221,6 +222,13 @@ export interface RoutingReceipt {
   estimated_cost_rub: number;
   decision_reason: string;
   escalation_targets: string[];
+  translation_applied?: boolean;
+  translation_engine?: string | null;
+  translation_provider?: string | null;
+  translation_direction?: string | null;
+  translation_tokens_saved?: number;
+  translation_round_trip?: boolean;
+  translation_skipped_reason?: string | null;
 }
 
 export interface TriageOutput {
@@ -254,6 +262,8 @@ export interface MegapromptPrepareRequest {
   mentioned_files?: string[];
   mentioned_obsidian_notes?: string[];
   mentioned_skills?: string[];
+  translation_enabled?: boolean | null;
+  translation_round_trip?: boolean | null;
 }
 
 export interface MegapromptDeconstruction {
@@ -330,6 +340,8 @@ export interface ChatPromptRequest {
   mentioned_files?: string[];
   mentioned_obsidian_notes?: string[];
   mentioned_skills?: string[];
+  translation_enabled?: boolean | null;
+  translation_round_trip?: boolean | null;
 }
 
 export interface ChatCompletionAcceptedResponse {
@@ -1258,5 +1270,54 @@ export interface ProviderSlidingQuotaStatus {
 export interface QuotasAnalyticsResponse {
   generated_at: string;
   providers: ProviderSlidingQuotaStatus[];
+}
+
+export type TranslatorEngine = "external" | "offline_cpu" | "local_llm";
+export type ExternalTranslatorProvider = "google" | "yandex";
+
+export interface TranslatorStatusResponse {
+  enabled: boolean;
+  engine: TranslatorEngine;
+  external_provider: ExternalTranslatorProvider;
+  round_trip: boolean;
+  has_yandex_key: boolean;
+  offline_cpu_ready: boolean;
+  offline_cpu_backend?: string | null;
+  offline_cpu_status: string;
+  local_llm_ready: boolean;
+  local_llm_status: string;
+}
+
+export interface TranslatorUpdateRequest {
+  enabled?: boolean | null;
+  engine?: TranslatorEngine | null;
+  external_provider?: ExternalTranslatorProvider | null;
+  round_trip?: boolean | null;
+  yandex_api_key?: string | null;
+  clear_yandex_key?: boolean;
+}
+
+export type MediaTranscribeEngine = "cloud_free" | "local_cpu" | "mock";
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface MediaTranscribeResponse {
+  text: string;
+  segments: TranscriptSegment[];
+  duration_sec: number;
+  engine_used: string;
+}
+
+export interface MediaStatusResponse {
+  ffmpeg_available: boolean;
+  ffmpeg_path?: string | null;
+  faster_whisper_available: boolean;
+  groq_key_configured: boolean;
+  gemini_key_configured: boolean;
+  mock_enabled: boolean;
 }
 

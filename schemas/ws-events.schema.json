@@ -133,7 +133,14 @@
               "estimated_cost_usd": { "type": "number", "minimum": 0 },
               "estimated_cost_rub": { "type": "number", "minimum": 0 },
               "decision_reason": { "type": "string" },
-              "escalation_targets": { "type": "array", "items": { "type": "string" } }
+              "escalation_targets": { "type": "array", "items": { "type": "string" } },
+              "translation_applied": { "type": "boolean" },
+              "translation_engine": { "type": ["string", "null"] },
+              "translation_provider": { "type": ["string", "null"] },
+              "translation_direction": { "type": ["string", "null"] },
+              "translation_tokens_saved": { "type": "integer", "minimum": 0 },
+              "translation_round_trip": { "type": "boolean" },
+              "translation_skipped_reason": { "type": ["string", "null"] }
             }
           }
         }
@@ -154,7 +161,8 @@
               "completion_tokens": { "type": "integer", "minimum": 0 },
               "cost_usd": { "type": "number", "minimum": 0 },
               "cost_rub": { "type": "number", "minimum": 0 },
-              "latency_ms": { "type": "integer", "minimum": 0 }
+              "latency_ms": { "type": "integer", "minimum": 0 },
+              "final_content": { "type": ["string", "null"] }
             }
           }
         }

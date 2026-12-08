@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS models (
     output_price              REAL NOT NULL DEFAULT 0.0,
     unit_price                REAL NOT NULL DEFAULT 0.0,
     role_tags_json            TEXT NOT NULL DEFAULT '[]',
+    native_language           TEXT,
     supported_categories_json TEXT NOT NULL DEFAULT '[]',
     latency_class             TEXT NOT NULL DEFAULT 'balanced'
                               CHECK (latency_class IN ('ultra_fast', 'fast', 'balanced', 'slow_reasoning', 'async_media_job')),
@@ -181,6 +182,13 @@ CREATE TABLE IF NOT EXISTS routing_receipts (
     decision_reason           TEXT NOT NULL,
     escalation_targets_json   TEXT NOT NULL DEFAULT '[]',
     escalated_from_receipt_id TEXT REFERENCES routing_receipts(id) ON DELETE SET NULL,
+    translation_applied       INTEGER NOT NULL DEFAULT 0 CHECK (translation_applied IN (0, 1)),
+    translation_engine        TEXT,
+    translation_provider      TEXT,
+    translation_direction     TEXT,
+    translation_tokens_saved  INTEGER NOT NULL DEFAULT 0,
+    translation_round_trip    INTEGER NOT NULL DEFAULT 0 CHECK (translation_round_trip IN (0, 1)),
+    translation_skipped_reason TEXT,
     created_at                TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 

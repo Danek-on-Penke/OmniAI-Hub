@@ -169,6 +169,7 @@
                 "output_price": { "type": "number", "minimum": 0, "default": 0 },
                 "unit_price": { "type": "number", "minimum": 0, "default": 0 },
                 "role_tags": { "type": "array", "items": { "type": "string" } },
+                "native_language": { "type": ["string", "null"], "default": null },
                 "supported_categories": {
                   "type": "array",
                   "minItems": 1,

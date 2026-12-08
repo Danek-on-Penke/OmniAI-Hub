@@ -29,7 +29,10 @@ import {
   type MemoryTab,
 } from "./store/useHubStore";
 import smokedQuartzBg from "./assets/smoked-quartz-bg.jpg";
-import type { ChatPromptRequest } from "./types/api";
+import type {
+  ChatPromptRequest,
+  TranslatorUpdateRequest,
+} from "./types/api";
 import type { WsEventEnvelope } from "./types/ws";
 import { initLiquidGlass } from "./utils/liquidGlass";
 
@@ -439,6 +442,20 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const translatorQuery = useQuery({
+    queryKey: ["translator-config"],
+    queryFn: () => apiClient!.getTranslatorStatus(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const updateTranslatorMutation = useMutation({
+    mutationFn: (body: TranslatorUpdateRequest) =>
+      apiClient!.updateTranslatorSettings(body),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["translator-config"], updated);
+    },
+  });
+
   useEffect(() => {
     setPendingApprovalsCount(pendingApprovalsQuery.data?.length ?? 0);
   }, [pendingApprovalsQuery.data, setPendingApprovalsCount]);
@@ -533,6 +550,9 @@ export function App() {
       if (targetProviderId && targetModelId) {
         payload.explicit_provider_id = targetProviderId;
         payload.explicit_model_id = targetModelId;
+      }
+      if (arg.translation_enabled !== undefined) {
+        payload.translation_enabled = arg.translation_enabled;
       }
       return payload;
     },
@@ -835,6 +855,8 @@ export function App() {
               apiClient={apiClient}
               providers={providers}
               orchestratorRuns={orchestratorRuns}
+              translatorStatus={translatorQuery.data}
+              mockEnabled={healthQuery.data?.mode === "dev"}
               conversationId={activeConversationId}
               messages={messages}
               activeStreams={activeStreams}
@@ -976,6 +998,10 @@ export function App() {
         quotasAnalytics={quotasQuery.data}
         proxies={proxies}
         handoffClients={handoffClients}
+        translatorStatus={translatorQuery.data}
+        onUpdateTranslator={(body) =>
+          updateTranslatorMutation.mutateAsync(body)
+        }
         themeVariant={themeVariant}
         themeMode={themeMode}
         onChangeThemeVariant={setThemeVariant}

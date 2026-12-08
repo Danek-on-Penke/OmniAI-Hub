@@ -31,6 +31,9 @@ import type {
   McpToolCallRequest,
   McpToolCallResult,
   McpToolInfo,
+  MediaStatusResponse,
+  MediaTranscribeEngine,
+  MediaTranscribeResponse,
   MegapromptPrepareRequest,
   MegapromptPrepareResponse,
   ObsidianConfigRequest,
@@ -78,6 +81,8 @@ import type {
   SkillTemplateResponse,
   StopGenerationResponse,
   TokensSummaryResponse,
+  TranslatorStatusResponse,
+  TranslatorUpdateRequest,
   TriagePreviewResponse,
 } from "../types/api";
 
@@ -213,7 +218,11 @@ export class HubApiClient {
     if (authenticated) {
       headers.set("Authorization", `Bearer ${this.token}`);
     }
-    if (init.body !== undefined && !headers.has("Content-Type")) {
+    if (
+      init.body !== undefined &&
+      !(init.body instanceof FormData) &&
+      !headers.has("Content-Type")
+    ) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -951,5 +960,51 @@ export class HubApiClient {
       `/handoff/sessions/${encodeURIComponent(sessionId)}/cancel`,
       { method: "POST" },
     );
+  }
+
+  getTranslatorStatus(): Promise<TranslatorStatusResponse> {
+    return this.request<TranslatorStatusResponse>("/system/translator");
+  }
+
+  updateTranslatorSettings(
+    body: TranslatorUpdateRequest,
+  ): Promise<TranslatorStatusResponse> {
+    return this.request<TranslatorStatusResponse>("/system/translator", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getMediaStatus(): Promise<MediaStatusResponse> {
+    return this.request<MediaStatusResponse>("/media/status");
+  }
+
+  transcribeMedia(params: {
+    file?: File;
+    project_id?: string;
+    path?: string;
+    engine?: MediaTranscribeEngine;
+    language?: string;
+  }): Promise<MediaTranscribeResponse> {
+    if (params.file) {
+      const form = new FormData();
+      form.append("file", params.file);
+      if (params.engine) form.append("engine", params.engine);
+      if (params.language) form.append("language", params.language);
+      if (params.project_id) form.append("project_id", params.project_id);
+      return this.request<MediaTranscribeResponse>("/media/transcribe", {
+        method: "POST",
+        body: form,
+      });
+    }
+    return this.request<MediaTranscribeResponse>("/media/transcribe", {
+      method: "POST",
+      body: JSON.stringify({
+        project_id: params.project_id,
+        path: params.path,
+        engine: params.engine,
+        language: params.language,
+      }),
+    });
   }
 }

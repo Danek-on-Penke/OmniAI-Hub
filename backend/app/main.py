@@ -26,6 +26,7 @@ from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
 from app.api.routes_handoff import router as handoff_router
 from app.api.routes_mcp import router as mcp_router
+from app.api.routes_media import router as media_router
 from app.api.routes_memory import router as memory_router
 from app.api.routes_orchestrator import router as orchestrator_router
 from app.api.routes_pipelines import router as pipelines_router
@@ -72,6 +73,13 @@ from app.providers.mock_adapter import MockProviderAdapter
 from app.providers.quota_ledger import QuotaLedgerService
 from app.providers.registry import ProviderRegistryService
 from app.router.stage1_router import Stage1Router
+from app.services.media_transcriber import MediaTranscriberService
+from app.services.translator import (
+    ExternalTranslatorProvider,
+    PromptTranslatorService,
+    TranslatorConfigState,
+    TranslatorEngine,
+)
 from app.skills.skill_loader import SkillLoaderService
 
 logger = logging.getLogger("omniai.main")
@@ -339,6 +347,35 @@ def create_app(
             )
         )
 
+        translator_service = PromptTranslatorService(
+            initial_config=TranslatorConfigState(
+                enabled=resolved_settings.translator_enabled,
+                engine=TranslatorEngine(resolved_settings.translator_engine),
+                external_provider=ExternalTranslatorProvider(
+                    resolved_settings.translator_external_provider
+                ),
+                round_trip=resolved_settings.translator_round_trip,
+            ),
+            vault=vault,
+            redactor=redactor,
+            on_persist_config=lambda cfg: resolved_settings.persist_translator_config(
+                enabled=cfg.enabled,
+                engine="offline_cpu" if cfg.engine == TranslatorEngine.OFFLINE_CPU else "external",
+                external_provider="yandex"
+                if cfg.external_provider == ExternalTranslatorProvider.YANDEX
+                else "google",
+                round_trip=cfg.round_trip,
+            ),
+        )
+        media_transcriber = MediaTranscriberService(
+            db=db,
+            vault=vault,
+            redactor=redactor,
+            proxy_router=proxy_router,
+            project_service=project_service,
+            enable_mock=resolved_settings.is_mock_enabled,
+        )
+
         obsidian_boot_task: asyncio.Task[Any] | None = None
         if obsidian_indexer.vault_path is not None:
             await obsidian_indexer.start_watcher()
@@ -379,6 +416,8 @@ def create_app(
             artifact_store=artifact_store,
             pipeline_runner=pipeline_runner,
             handoff_service=handoff_service,
+            translator_service=translator_service,
+            media_transcriber=media_transcriber,
             providers_cfg=providers_cfg,
             routing_matrix_cfg=routing_matrix_cfg,
             guardrails_cfg=guardrails_cfg,
@@ -462,6 +501,7 @@ def create_app(
     app.include_router(chat_router)
     app.include_router(orchestrator_router)
     app.include_router(pipelines_router)
+    app.include_router(media_router)
     app.include_router(handoff_router)
     app.include_router(ws_router)
     app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))

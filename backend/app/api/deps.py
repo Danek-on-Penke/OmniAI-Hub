@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from app.providers.quota_ledger import QuotaLedgerService
     from app.providers.registry import ProviderRegistryService
     from app.router.stage1_router import Stage1Router
+    from app.services.media_transcriber import MediaTranscriberService
+    from app.services.translator import PromptTranslatorService
     from app.skills.skill_loader import SkillLoaderService
 
 
@@ -70,6 +72,8 @@ class AppContainer:
     artifact_store: ArtifactStoreService
     pipeline_runner: PipelineRunnerService
     handoff_service: HandoffService
+    translator_service: PromptTranslatorService
+    media_transcriber: MediaTranscriberService
     providers_cfg: ProvidersRegistryConfig
     routing_matrix_cfg: RoutingMatrixConfig
     guardrails_cfg: GuardrailsConfig

@@ -36,6 +36,7 @@ from app.core.security import PathSecurityError
 from app.memory.embeddings import estimate_tokens
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
+from app.services.translator import has_cyrillic, is_native_russian_model
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat & Router"])
 
@@ -151,6 +152,13 @@ def _receipt_ws_payload(
         "estimated_cost_rub": receipt.estimated_cost_rub,
         "decision_reason": receipt.decision_reason,
         "escalation_targets": receipt.escalation_targets,
+        "translation_applied": receipt.translation_applied,
+        "translation_engine": receipt.translation_engine,
+        "translation_provider": receipt.translation_provider,
+        "translation_direction": receipt.translation_direction,
+        "translation_tokens_saved": receipt.translation_tokens_saved,
+        "translation_round_trip": receipt.translation_round_trip,
+        "translation_skipped_reason": receipt.translation_skipped_reason,
     }
 
 
@@ -182,6 +190,8 @@ async def _stream_chat_task(
     receipt: RoutingReceipt,
     escalated: bool,
     system_prompt: str = "",
+    translated_user_prompt: str | None = None,
+    round_trip_translate: bool = False,
 ) -> None:
     t0 = time.perf_counter()
     accumulated: list[str] = []
@@ -229,10 +239,20 @@ async def _stream_chat_task(
                         error_code="ADAPTER_UNAVAILABLE",
                     )
 
+                dispatch_history = [dict(item) for item in history]
+                if (
+                    translated_user_prompt is not None
+                    and not is_native_russian_model(current_route.provider.id, current_route.model)
+                ):
+                    for idx in range(len(dispatch_history) - 1, -1, -1):
+                        if dispatch_history[idx].get("role") == "user":
+                            dispatch_history[idx]["content"] = translated_user_prompt
+                            break
+
                 async for chunk in adapter.stream_chat(
                     provider=current_route.provider,
                     model_slug=current_route.model.model_slug,
-                    messages=history,
+                    messages=dispatch_history,
                 ):
                     if chunk.delta_text:
                         accumulated.append(chunk.delta_text)
@@ -350,6 +370,25 @@ async def _stream_chat_task(
                 return
 
         full_text = "".join(accumulated)
+        final_content_override: str | None = None
+        if (
+            translated_user_prompt is not None
+            and round_trip_translate
+            and full_text.strip()
+            and not is_native_russian_model(active_route.provider.id, active_route.model)
+        ):
+            try:
+                back_res = await container.translator_service.translate_code_safe(
+                    full_text,
+                    direction="en->ru",
+                )
+                if back_res.translated_text.strip():
+                    full_text = back_res.translated_text
+                    final_content_override = full_text
+            except Exception:
+                # Keep original model response cleanly if reverse translation fails
+                pass
+
         latency_ms = int((time.perf_counter() - t0) * 1000)
 
         await _update_message_content(container, assistant_message_id, conversation_id, full_text)
@@ -367,19 +406,23 @@ async def _stream_chat_task(
             conversation_id=conversation_id,
         )
 
+        completed_payload: dict[str, Any] = {
+            "conversation_id": conversation_id,
+            "message_id": assistant_message_id,
+            "finish_reason": "stop",
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "cost_usd": usage.cost_usd,
+            "cost_rub": usage.cost_rub,
+            "latency_ms": latency_ms,
+        }
+        if final_content_override is not None:
+            completed_payload["final_content"] = final_content_override
+
         await container.ws_hub.broadcast(
             WsDirection.SERVER_TO_CLIENT,
             WsEventType.CHAT_COMPLETED,
-            {
-                "conversation_id": conversation_id,
-                "message_id": assistant_message_id,
-                "finish_reason": "stop",
-                "prompt_tokens": usage.prompt_tokens,
-                "completion_tokens": usage.completion_tokens,
-                "cost_usd": usage.cost_usd,
-                "cost_rub": usage.cost_rub,
-                "latency_ms": latency_ms,
-            },
+            completed_payload,
         )
     except asyncio.CancelledError:
         partial_text = "".join(accumulated)
@@ -519,6 +562,40 @@ async def _start_completion(
 
     selected = candidate_routes[0]
 
+    tr_cfg = container.translator_service.config
+    effective_translate = (
+        req.translation_enabled if req.translation_enabled is not None else tr_cfg.enabled
+    )
+    effective_round_trip = (
+        req.translation_round_trip
+        if req.translation_round_trip is not None
+        else tr_cfg.round_trip
+    )
+    translated_user_prompt: str | None = None
+    translation_applied = False
+    translation_engine: str | None = None
+    translation_provider: str | None = None
+    translation_direction: str | None = None
+    translation_tokens_saved = 0
+    translation_skipped_reason: str | None = None
+
+    if effective_translate and has_cyrillic(req.prompt):
+        if is_native_russian_model(selected.provider.id, selected.model):
+            translation_skipped_reason = "native_russian_model"
+            translation_direction = "none"
+        else:
+            tr_res = await container.translator_service.translate_code_safe(
+                req.prompt,
+                direction="ru->en",
+            )
+            translation_engine = tr_res.engine_used
+            translation_provider = tr_res.provider_used
+            if tr_res.applied:
+                translated_user_prompt = tr_res.translated_text
+                translation_applied = True
+                translation_direction = "ru->en->ru" if effective_round_trip else "ru->en"
+                translation_tokens_saved = tr_res.tokens_saved
+
     now = utc_now_iso()
     user_msg_id = uuid4().hex
     assistant_msg_id = uuid4().hex
@@ -585,6 +662,13 @@ async def _start_completion(
         obsidian_refs=assembled.obsidian_refs,
         attached_files=assembled.attached_files,
         escalated_from_receipt_id=escalated_from_receipt_id,
+        translation_applied=translation_applied,
+        translation_engine=translation_engine,
+        translation_provider=translation_provider,
+        translation_direction=translation_direction,
+        translation_tokens_saved=translation_tokens_saved,
+        translation_round_trip=effective_round_trip if translation_applied else False,
+        translation_skipped_reason=translation_skipped_reason,
     )
 
     await container.ws_hub.broadcast(
@@ -606,6 +690,8 @@ async def _start_completion(
             receipt=receipt,
             escalated=escalated_from_receipt_id is not None,
             system_prompt=assembled.system_prompt,
+            translated_user_prompt=translated_user_prompt,
+            round_trip_translate=effective_round_trip if translation_applied else False,
         )
     )
     container.ws_hub.register_stream(assistant_msg_id, task)

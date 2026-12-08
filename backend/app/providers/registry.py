@@ -123,6 +123,7 @@ class ProviderRegistryService:
                     output_price=float(mr["output_price"]),
                     unit_price=float(mr["unit_price"]),
                     role_tags=json.loads(str(mr["role_tags_json"])),
+                    native_language=dict(mr).get("native_language"),
                     supported_categories=json.loads(str(mr["supported_categories_json"])),
                     latency_class=mr["latency_class"],
                     enabled=bool(mr["enabled"]),

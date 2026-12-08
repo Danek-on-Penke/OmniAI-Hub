@@ -368,6 +368,7 @@ class ModelConfig(BaseModel):
     output_price: float = Field(default=0.0, ge=0)
     unit_price: float = Field(default=0.0, ge=0)
     role_tags: list[str] = Field(default_factory=list)
+    native_language: str | None = None
     supported_categories: list[int] = Field(min_length=1)
     latency_class: Literal[
         "ultra_fast",
@@ -516,6 +517,8 @@ class ChatPromptRequest(BaseModel):
     mentioned_files: list[str] = Field(default_factory=list)
     mentioned_obsidian_notes: list[str] = Field(default_factory=list)
     mentioned_skills: list[str] = Field(default_factory=list)
+    translation_enabled: bool | None = None
+    translation_round_trip: bool | None = None
 
 
 class ObsidianRefItem(BaseModel):
@@ -552,6 +555,13 @@ class RoutingReceipt(BaseModel):
     estimated_cost_rub: float = 0.0
     decision_reason: str
     escalation_targets: list[str] = Field(default_factory=list)
+    translation_applied: bool = False
+    translation_engine: str | None = None
+    translation_provider: str | None = None
+    translation_direction: str | None = None
+    translation_tokens_saved: int = 0
+    translation_round_trip: bool = False
+    translation_skipped_reason: str | None = None
 
 
 class ProviderModel(BaseModel):
@@ -575,6 +585,7 @@ class ProviderModel(BaseModel):
     output_price: float
     unit_price: float
     role_tags: list[str] = Field(default_factory=list)
+    native_language: str | None = None
     supported_categories: list[int] = Field(default_factory=list)
     latency_class: Literal[
         "ultra_fast",
@@ -1271,6 +1282,8 @@ class MegapromptPrepareRequest(BaseModel):
     mentioned_files: list[str] = Field(default_factory=list)
     mentioned_obsidian_notes: list[str] = Field(default_factory=list)
     mentioned_skills: list[str] = Field(default_factory=list)
+    translation_enabled: bool | None = None
+    translation_round_trip: bool | None = None
 
 
 class MegapromptDeconstruction(BaseModel):

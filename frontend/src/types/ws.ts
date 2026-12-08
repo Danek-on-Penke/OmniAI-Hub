@@ -80,6 +80,13 @@ export interface ChatReceiptPayload {
   estimated_cost_rub?: number;
   decision_reason: string;
   escalation_targets?: string[];
+  translation_applied?: boolean;
+  translation_engine?: string | null;
+  translation_provider?: string | null;
+  translation_direction?: string | null;
+  translation_tokens_saved?: number;
+  translation_round_trip?: boolean;
+  translation_skipped_reason?: string | null;
 }
 
 export interface ChatCompletedPayload {
@@ -91,6 +98,7 @@ export interface ChatCompletedPayload {
   cost_usd?: number;
   cost_rub?: number;
   latency_ms?: number;
+  final_content?: string | null;
 }
 
 export interface QuotaUpdatedPayload {

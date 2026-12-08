@@ -227,6 +227,7 @@ class DatabaseManager:
             await self._migrate_pipeline_artifacts_html_check(conn)
             await self._migrate_usage_ledger_snapshots(conn, backfill=True)
             await self._migrate_orchestrator_three_tier(conn)
+            await self._migrate_stage4b_translation_columns(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -425,6 +426,54 @@ class DatabaseManager:
         await conn.commit()
 
     @staticmethod
+    async def _migrate_stage4b_translation_columns(conn: aiosqlite.Connection) -> None:
+        """Idempotently add native_language on models and translation metadata on routing_receipts."""
+        m_cur = await conn.execute("PRAGMA table_info(models);")
+        model_cols = {str(r[1]) for r in await m_cur.fetchall()}
+        await m_cur.close()
+        if model_cols and "native_language" not in model_cols:
+            await conn.execute("ALTER TABLE models ADD COLUMN native_language TEXT;")
+
+        r_cur = await conn.execute("PRAGMA table_info(routing_receipts);")
+        receipt_cols = {str(r[1]) for r in await r_cur.fetchall()}
+        await r_cur.close()
+        if receipt_cols:
+            receipt_migrations = [
+                (
+                    "translation_applied",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_applied INTEGER NOT NULL DEFAULT 0;",
+                ),
+                (
+                    "translation_engine",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_engine TEXT;",
+                ),
+                (
+                    "translation_provider",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_provider TEXT;",
+                ),
+                (
+                    "translation_direction",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_direction TEXT;",
+                ),
+                (
+                    "translation_tokens_saved",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_tokens_saved INTEGER NOT NULL DEFAULT 0;",
+                ),
+                (
+                    "translation_round_trip",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_round_trip INTEGER NOT NULL DEFAULT 0;",
+                ),
+                (
+                    "translation_skipped_reason",
+                    "ALTER TABLE routing_receipts ADD COLUMN translation_skipped_reason TEXT;",
+                ),
+            ]
+            for col_name, ddl in receipt_migrations:
+                if col_name not in receipt_cols:
+                    await conn.execute(ddl)
+        await conn.commit()
+
+    @staticmethod
     async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:
         """Safely migrate legacy Stages 0-4 pipeline_artifacts CHECK constraint to include 'html'."""
         cur = await conn.execute(
@@ -613,8 +662,8 @@ class DatabaseManager:
                             id, provider_id, model_slug, display_name, cost_tier,
                             modalities_json, context_window, max_output_tokens, currency,
                             billing_unit, input_price, output_price, unit_price,
-                            role_tags_json, supported_categories_json, latency_class, enabled
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            role_tags_json, native_language, supported_categories_json, latency_class, enabled
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             display_name = excluded.display_name,
                             cost_tier = excluded.cost_tier,
@@ -627,6 +676,7 @@ class DatabaseManager:
                             output_price = excluded.output_price,
                             unit_price = excluded.unit_price,
                             role_tags_json = excluded.role_tags_json,
+                            native_language = excluded.native_language,
                             supported_categories_json = excluded.supported_categories_json,
                             latency_class = excluded.latency_class
                         """,
@@ -645,6 +695,7 @@ class DatabaseManager:
                             model.output_price,
                             model.unit_price,
                             json.dumps(model.role_tags, ensure_ascii=False),
+                            model.native_language,
                             json.dumps(model.supported_categories),
                             model.latency_class,
                             1 if model.enabled else 0,

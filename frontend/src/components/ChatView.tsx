@@ -28,8 +28,10 @@ import {
   Compass,
   Copy,
   Cpu,
+  FileAudio,
   FileCode,
   Image as ImageIcon,
+  Languages,
   Layers,
   Loader2,
   Save,
@@ -57,6 +59,7 @@ import { ModelSelector } from "./ModelSelector";
 import type { MediaStudioKind } from "./workbench/MediaWorkbenchPanel";
 import type {
   ChatMessage,
+  MediaTranscribeEngine,
   MegapromptPrepareResponse,
   MessageUsage,
   ObsidianNoteSummary,
@@ -67,6 +70,7 @@ import type {
   ProviderStatus,
   RoutingReceipt,
   SkillHeader,
+  TranslatorStatusResponse,
   TriagePreviewResponse,
 } from "../types/api";
 import type { SystemErrorPayload } from "../types/ws";
@@ -93,6 +97,7 @@ export interface SendChatPayload {
   mentioned_files: string[];
   project_id?: string;
   draftKeyToClear?: string;
+  translation_enabled?: boolean;
 }
 
 interface ChatViewProps {
@@ -100,6 +105,8 @@ interface ChatViewProps {
   apiClient?: HubApiClient | null;
   providers?: ProviderStatus[];
   orchestratorRuns?: OrchestratorRun[];
+  translatorStatus?: TranslatorStatusResponse;
+  mockEnabled?: boolean;
   projects?: Project[];
   onSelectProject?: (projectId: string) => void;
   isActivatingProject?: boolean;
@@ -1030,6 +1037,28 @@ function RoutingReceiptCard({
             </span>
           )}
 
+          {receipt.translation_applied && (
+            <span
+              title={`Code-Safe перевод (${receipt.translation_direction ?? "ru->en"} · движок: ${
+                receipt.translation_provider ?? receipt.translation_engine ?? "external"
+              })${
+                (receipt.translation_tokens_saved ?? 0) > 0
+                  ? ` · экономия ~${receipt.translation_tokens_saved} ток.`
+                  : ""
+              }`}
+              className="inline-flex items-center gap-1 rounded-full border border-[#B56840]/35 bg-[rgba(196,118,78,0.14)] px-2 py-0.5 text-[10px] font-semibold text-[#7C3B1A]"
+            >
+              <Languages className="h-3 w-3" />
+              <span>
+                RU⇄EN
+                {receipt.translation_round_trip ? " · Круг" : ""}
+                {(receipt.translation_tokens_saved ?? 0) > 0
+                  ? ` (−${receipt.translation_tokens_saved} ток.)`
+                  : ""}
+              </span>
+            </span>
+          )}
+
           {usage ? (
             <span
               title={`Вход: ${usage.prompt_tokens} · Выход: ${usage.completion_tokens}${
@@ -1221,11 +1250,23 @@ const EMPTY_PROVIDERS: ProviderStatus[] = [];
 const EMPTY_RUNS: OrchestratorRun[] = [];
 const EMPTY_PROJECTS: Project[] = [];
 
+const MEDIA_DROP_EXTENSIONS = new Set([
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".mp4",
+  ".mkv",
+  ".webm",
+]);
+
 export function ChatView({
   headerSlot,
   apiClient = null,
   providers = EMPTY_PROVIDERS,
   orchestratorRuns = EMPTY_RUNS,
+  translatorStatus,
+  mockEnabled = false,
   projects = EMPTY_PROJECTS,
   onSelectProject,
   isActivatingProject = false,
@@ -1410,6 +1451,18 @@ export function ChatView({
     ProjectFileEntry[]
   >([]);
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
+  const [translateOverride, setTranslateOverride] = useState<boolean | null>(
+    null,
+  );
+  const [pendingDroppedMedia, setPendingDroppedMedia] = useState<{
+    file: File;
+    engine: MediaTranscribeEngine;
+    isTranscribing: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const effectiveTranslateEnabled =
+    translateOverride ?? Boolean(translatorStatus?.enabled);
 
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -1798,6 +1851,18 @@ export function ChatView({
       const droppedFiles = Array.from(e.dataTransfer.files);
       void (async () => {
         for (const file of droppedFiles) {
+          const dotIdx = file.name.lastIndexOf(".");
+          const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+          if (MEDIA_DROP_EXTENSIONS.has(ext)) {
+            setPendingDroppedMedia({
+              file,
+              engine: mockEnabled ? "mock" : "cloud_free",
+              isTranscribing: false,
+              error: null,
+            });
+            continue;
+          }
+
           let matchedProjectRelPath: string | null = null;
           if (activeProject && onFetchProjectFileSuggestions) {
             try {
@@ -1868,7 +1933,7 @@ export function ChatView({
         }
       })();
     },
-    [activeProject, addChip, onFetchProjectFileSuggestions],
+    [activeProject, addChip, mockEnabled, onFetchProjectFileSuggestions],
   );
 
   const applySuggestion = useCallback(
@@ -2003,6 +2068,46 @@ export function ChatView({
     ],
   );
 
+  const handleInsertTranscriptToChat = useCallback(
+    (transcriptText: string) => {
+      const clean = transcriptText.trim();
+      if (!clean) return;
+      const cur = input.trim();
+      const next = cur ? `${input.trimEnd()}\n\n${clean}` : clean;
+      setInput(next);
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    },
+    [input, setInput],
+  );
+
+  const handleTranscribeDroppedMedia = useCallback(async () => {
+    if (!apiClient || !pendingDroppedMedia) return;
+    setPendingDroppedMedia((prev) =>
+      prev ? { ...prev, isTranscribing: true, error: null } : null,
+    );
+    try {
+      const res = await apiClient.transcribeMedia({
+        file: pendingDroppedMedia.file,
+        engine: pendingDroppedMedia.engine,
+        language: "auto",
+      });
+      handleInsertTranscriptToChat(res.text);
+      setPendingDroppedMedia(null);
+    } catch (err) {
+      setPendingDroppedMedia((prev) =>
+        prev
+          ? {
+              ...prev,
+              isTranscribing: false,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : null,
+      );
+    }
+  }, [apiClient, handleInsertTranscriptToChat, pendingDroppedMedia]);
+
   const handleAttachFileFromWorkbench = useCallback(
     (relPath: string) => {
       addChip({
@@ -2025,8 +2130,10 @@ export function ChatView({
       const payload: SendChatPayload = {
         ...buildPayload(effectivePrompt),
         draftKeyToClear: dialogKey,
+        translation_enabled: effectiveTranslateEnabled,
       };
       onSendMessage(payload);
+      setTranslateOverride(null);
       setCursorPos(0);
       setDismissedAtPos(null);
       setTriagePreview(null);
@@ -2040,6 +2147,7 @@ export function ChatView({
       autoOpenWorkspaceMode,
       buildPayload,
       dialogKey,
+      effectiveTranslateEnabled,
       formatPromptForWorkspace,
       onSendMessage,
     ],
@@ -2701,6 +2809,8 @@ export function ChatView({
                   audioModeLabel={audioModeLabel}
                   audioLanguage={audioLanguage}
                   audioTempoOrDuration={audioTempoOrDuration}
+                  mockEnabled={mockEnabled}
+                  onInsertTranscriptToChat={handleInsertTranscriptToChat}
                   onAttachFileChip={handleAttachFileFromWorkbench}
                   onNavigateToMemory={onNavigateToMemory}
                   onNavigateToOrchestrator={onNavigateToOrchestrator}
@@ -3073,6 +3183,85 @@ export function ChatView({
             </div>
           )}
 
+          {/* Dropped Audio/Video 1-click Transcription Bar */}
+          {pendingDroppedMedia && (
+            <div className="glass-island mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2 text-xs text-hub-text">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[rgba(181,104,64,0.16)] text-[#8C4A28]">
+                  <FileAudio className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate font-semibold">
+                    {pendingDroppedMedia.file.name}
+                  </div>
+                  <div className="text-[11px] text-hub-textMuted">
+                    {formatDroppedSize(pendingDroppedMedia.file.size)}
+                    {pendingDroppedMedia.error
+                      ? ` · Ошибка: ${pendingDroppedMedia.error}`
+                      : " · Готово к расшифровке"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={pendingDroppedMedia.isTranscribing}
+                  onClick={() =>
+                    setPendingDroppedMedia((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            engine:
+                              prev.engine === "cloud_free"
+                                ? "local_cpu"
+                                : prev.engine === "local_cpu" && mockEnabled
+                                  ? "mock"
+                                  : "cloud_free",
+                          }
+                        : null,
+                    )
+                  }
+                  title="Переключить движок распознавания"
+                  className="glass-chip rounded-full px-2.5 py-1 text-[11px] font-medium"
+                >
+                  {pendingDroppedMedia.engine === "cloud_free"
+                    ? "Облачный Whisper / Gemini"
+                    : pendingDroppedMedia.engine === "local_cpu"
+                      ? "Офлайн CPU"
+                      : "Mock"}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!apiClient || pendingDroppedMedia.isTranscribing}
+                  onClick={() => void handleTranscribeDroppedMedia()}
+                  className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  {pendingDroppedMedia.isTranscribing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <AudioLines className="h-3 w-3" />
+                  )}
+                  <span>
+                    {pendingDroppedMedia.isTranscribing
+                      ? "Расшифровка..."
+                      : "Расшифровать в текст"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPendingDroppedMedia(null)}
+                  aria-label="Скрыть панель расшифровки"
+                  className="tactile-btn inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#B8A898]/40 bg-white/70 text-hub-textSecondary hover:text-hub-text"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Two-row Antigravity-style Espresso Smoked Composer Capsule */}
           <div
             ref={composerDockRef}
@@ -3160,6 +3349,35 @@ export function ChatView({
                     <span>Мегапромпт</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTranslateOverride(!effectiveTranslateEnabled)
+                  }
+                  aria-pressed={effectiveTranslateEnabled}
+                  title={`Code-Safe перевод RU⇄EN (${
+                    translatorStatus?.engine === "offline_cpu"
+                      ? "Офлайн CPU"
+                      : translatorStatus?.external_provider === "yandex"
+                        ? "Yandex Translate"
+                        : "Google Translate"
+                  }${
+                    translatorStatus?.round_trip ? " · Полный круг" : ""
+                  }) — клик переключает для текущего сообщения`}
+                  className={`tactile-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A379]/50 ${
+                    effectiveTranslateEnabled
+                      ? "border-[#E5A379]/85 bg-[rgba(196,118,78,0.32)] text-[#FFFAF4] shadow-sm"
+                      : "border-[#C4764E]/35 bg-white/[0.06] text-[#EFE4D8]/80 hover:border-[#E2A076]/60 hover:bg-white/[0.12] hover:text-[#FFFAF4]"
+                  }`}
+                >
+                  <Languages className="h-3 w-3 text-[#E5A379]" />
+                  <span>
+                    RU⇄EN
+                    {effectiveTranslateEnabled && translatorStatus?.round_trip
+                      ? " ↻"
+                      : ""}
+                  </span>
+                </button>
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">

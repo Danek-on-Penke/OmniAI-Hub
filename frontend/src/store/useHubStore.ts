@@ -525,6 +525,13 @@ function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
     estimated_cost_rub: payload.estimated_cost_rub ?? 0,
     decision_reason: payload.decision_reason,
     escalation_targets: payload.escalation_targets ?? [],
+    translation_applied: payload.translation_applied ?? false,
+    translation_engine: payload.translation_engine ?? null,
+    translation_provider: payload.translation_provider ?? null,
+    translation_direction: payload.translation_direction ?? null,
+    translation_tokens_saved: payload.translation_tokens_saved ?? 0,
+    translation_round_trip: payload.translation_round_trip ?? false,
+    translation_skipped_reason: payload.translation_skipped_reason ?? null,
   };
 }
 
@@ -1013,7 +1020,7 @@ export const useHubStore = create<HubStoreState>((set) => ({
           [payload.message_id]: {
             messageId: payload.message_id,
             conversationId: payload.conversation_id,
-            content: existing?.content ?? "",
+            content: payload.final_content ?? existing?.content ?? "",
             reasoning: existing?.reasoning ?? "",
             receipt: existing?.receipt ?? null,
             status,

@@ -587,6 +587,13 @@ class Stage1Router:
         obsidian_refs: list[ObsidianRefItem] | None = None,
         attached_files: list[str] | None = None,
         escalated_from_receipt_id: str | None = None,
+        translation_applied: bool = False,
+        translation_engine: str | None = None,
+        translation_provider: str | None = None,
+        translation_direction: str | None = None,
+        translation_tokens_saved: int = 0,
+        translation_round_trip: bool = False,
+        translation_skipped_reason: str | None = None,
     ) -> RoutingReceipt:
         receipt_id = uuid4().hex
         skills_list = (
@@ -610,8 +617,12 @@ class Stage1Router:
                     provider_id, model_id, contour, cost_tier, proxy_policy_applied,
                     egress_country, activated_skills_json, obsidian_chunks_count,
                     estimated_cost_usd, estimated_cost_rub, decision_reason,
-                    escalation_targets_json, escalated_from_receipt_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    escalation_targets_json, escalated_from_receipt_id,
+                    translation_applied, translation_engine, translation_provider,
+                    translation_direction, translation_tokens_saved,
+                    translation_round_trip, translation_skipped_reason,
+                    created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     receipt_id,
@@ -637,6 +648,13 @@ class Stage1Router:
                     selected.decision_reason,
                     json.dumps(selected.escalation_targets, ensure_ascii=False),
                     escalated_from_receipt_id,
+                    1 if translation_applied else 0,
+                    translation_engine,
+                    translation_provider,
+                    translation_direction,
+                    translation_tokens_saved,
+                    1 if translation_round_trip else 0,
+                    translation_skipped_reason,
                     now,
                 ),
             )
@@ -669,6 +687,13 @@ class Stage1Router:
             estimated_cost_rub=est_rub,
             decision_reason=selected.decision_reason,
             escalation_targets=selected.escalation_targets,
+            translation_applied=translation_applied,
+            translation_engine=translation_engine,
+            translation_provider=translation_provider,
+            translation_direction=translation_direction,
+            translation_tokens_saved=translation_tokens_saved,
+            translation_round_trip=translation_round_trip,
+            translation_skipped_reason=translation_skipped_reason,
         )
 
     async def update_receipt_after_fallback(

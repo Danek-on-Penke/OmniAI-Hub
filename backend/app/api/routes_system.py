@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app import __version__
 from app.api.deps import ContainerDep
@@ -21,6 +21,11 @@ from app.core.models import (
     LlmOpsProviderBreakdown,
     QuotasAnalyticsResponse,
     TokensSummaryResponse,
+)
+from app.services.translator import (
+    TranslatorStatusResponse,
+    TranslatorUnavailableError,
+    TranslatorUpdateRequest,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["System"])
@@ -286,3 +291,27 @@ async def get_tokens_summary(container: ContainerDep) -> TokensSummaryResponse:
 @router.get("/analytics/quotas", response_model=QuotasAnalyticsResponse, tags=["LLMOps"])
 async def get_quotas_analytics(container: ContainerDep) -> QuotasAnalyticsResponse:
     return await container.quota_ledger.get_quotas_analytics()
+
+
+@router.get("/system/translator", response_model=TranslatorStatusResponse, tags=["System"])
+async def get_translator_settings(container: ContainerDep) -> TranslatorStatusResponse:
+    return container.translator_service.get_status(refresh_probe=True)
+
+
+@router.put("/system/translator", response_model=TranslatorStatusResponse, tags=["System"])
+async def update_translator_settings(
+    body: TranslatorUpdateRequest,
+    container: ContainerDep,
+) -> TranslatorStatusResponse:
+    try:
+        return container.translator_service.update_config(body)
+    except TranslatorUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error_code": "TRANSLATOR_ENGINE_UNAVAILABLE", "message": str(exc)},
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error_code": "TRANSLATOR_UPDATE_FAILED", "message": str(exc)},
+        ) from exc

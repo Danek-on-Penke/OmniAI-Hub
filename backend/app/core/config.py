@@ -37,6 +37,10 @@ class AppSettings(BaseModel):
     worktree_dir: Path | None = None
     obsidian_vault: Path | None = None
     obsidian_embedding_mode: Literal["local_deterministic", "ollama", "fts_only"] = "local_deterministic"
+    translator_enabled: bool = False
+    translator_engine: Literal["external", "offline_cpu"] = "external"
+    translator_external_provider: Literal["google", "yandex"] = "google"
+    translator_round_trip: bool = False
     config_file: Path | None = None
     repo_root: Path = Field(default_factory=default_repo_root)
     enable_mock: bool | None = None
@@ -126,6 +130,33 @@ class AppSettings(BaseModel):
         )
         self.obsidian_vault = vault_path
         self.obsidian_embedding_mode = embedding_mode
+        self.config_file = cfg_path
+        return cfg_path
+
+    def persist_translator_config(
+        self,
+        *,
+        enabled: bool,
+        engine: Literal["external", "offline_cpu"],
+        external_provider: Literal["google", "yandex"],
+        round_trip: bool,
+    ) -> Path:
+        """Persist non-secret RU<->EN translator settings to local config.yaml."""
+        cfg_path = self.effective_config_file
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = _read_yaml_mapping(cfg_path)
+        existing["translator_enabled"] = enabled
+        existing["translator_engine"] = engine
+        existing["translator_external_provider"] = external_provider
+        existing["translator_round_trip"] = round_trip
+        cfg_path.write_text(
+            yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        self.translator_enabled = enabled
+        self.translator_engine = engine
+        self.translator_external_provider = external_provider
+        self.translator_round_trip = round_trip
         self.config_file = cfg_path
         return cfg_path
 
@@ -282,6 +313,32 @@ def load_settings(
     dev_token = env.get("OMNIAI_DEV_TOKEN")
     token = dev_token.strip() if (mode_val == "dev" and dev_token and dev_token.strip()) else secrets.token_urlsafe(32)
 
+    raw_tr_enabled = env.get("OMNIAI_TRANSLATOR_ENABLED")
+    tr_enabled = (
+        _parse_bool(raw_tr_enabled)
+        if raw_tr_enabled is not None and raw_tr_enabled.strip() != ""
+        else bool(yaml_cfg.get("translator_enabled", False))
+    )
+    raw_tr_engine = str(pick(None, "OMNIAI_TRANSLATOR_ENGINE", "translator_engine", "external"))
+    tr_engine: Literal["external", "offline_cpu"] = (
+        "offline_cpu" if raw_tr_engine == "offline_cpu" else "external"
+    )
+    raw_tr_ext = str(
+        pick(
+            None,
+            "OMNIAI_TRANSLATOR_EXTERNAL_PROVIDER",
+            "translator_external_provider",
+            "google",
+        )
+    )
+    tr_ext: Literal["google", "yandex"] = "yandex" if raw_tr_ext == "yandex" else "google"
+    raw_tr_rt = env.get("OMNIAI_TRANSLATOR_ROUND_TRIP")
+    tr_rt = (
+        _parse_bool(raw_tr_rt)
+        if raw_tr_rt is not None and raw_tr_rt.strip() != ""
+        else bool(yaml_cfg.get("translator_round_trip", False))
+    )
+
     return AppSettings(
         host=str(pick(parsed.host, "OMNIAI_HOST", "host", "127.0.0.1")),
         port=int(raw_port),
@@ -291,6 +348,10 @@ def load_settings(
         worktree_dir=pick(parsed.worktree_dir, "OMNIAI_WORKTREE_DIR", "worktree_dir"),
         obsidian_vault=pick(parsed.obsidian_vault, "OMNIAI_OBSIDIAN_VAULT", "obsidian_vault"),
         obsidian_embedding_mode=emb_mode,
+        translator_enabled=tr_enabled,
+        translator_engine=tr_engine,
+        translator_external_provider=tr_ext,
+        translator_round_trip=tr_rt,
         config_file=cfg_path if cfg_path.exists() else None,
         repo_root=repo_root or default_repo_root(),
         enable_mock=raw_enable_mock,

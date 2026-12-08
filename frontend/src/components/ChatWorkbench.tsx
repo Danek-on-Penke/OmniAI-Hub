@@ -37,6 +37,8 @@ export interface ChatWorkbenchProps {
   audioModeLabel: string;
   audioLanguage: string;
   audioTempoOrDuration: string;
+  mockEnabled?: boolean;
+  onInsertTranscriptToChat?: (text: string) => void;
   onAttachFileChip: (relPath: string) => void;
   onNavigateToMemory?: (tab: MemoryTab, target?: string) => void;
   onNavigateToOrchestrator?: () => void;
@@ -79,6 +81,8 @@ export function ChatWorkbench({
   audioModeLabel,
   audioLanguage,
   audioTempoOrDuration,
+  mockEnabled = false,
+  onInsertTranscriptToChat,
   onAttachFileChip,
   onNavigateToMemory,
   onNavigateToOrchestrator,
@@ -185,6 +189,8 @@ export function ChatWorkbench({
             audioModeLabel={audioModeLabel}
             audioLanguage={audioLanguage}
             audioTempoOrDuration={audioTempoOrDuration}
+            mockEnabled={mockEnabled}
+            onInsertTextToChat={onInsertTranscriptToChat}
           />
         )}
       </div>

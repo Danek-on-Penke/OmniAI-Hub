@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Cpu,
   Globe,
   KeyRound,
+  Languages,
+  Lock,
   Moon,
   Palette,
   Puzzle,
@@ -37,6 +40,8 @@ import type {
   ProxyPolicy,
   ProxyProfileStatus,
   QuotasAnalyticsResponse,
+  TranslatorStatusResponse,
+  TranslatorUpdateRequest,
 } from "../types/api";
 
 interface SettingsModalProps {
@@ -46,6 +51,10 @@ interface SettingsModalProps {
   quotasAnalytics?: QuotasAnalyticsResponse;
   proxies: ProxyProfileStatus[];
   handoffClients: HandoffClientInfo[];
+  translatorStatus?: TranslatorStatusResponse;
+  onUpdateTranslator?: (
+    body: TranslatorUpdateRequest,
+  ) => Promise<TranslatorStatusResponse>;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
   onChangeThemeVariant: (variant: ThemeVariant) => void;
@@ -183,6 +192,8 @@ export function SettingsModal({
   quotasAnalytics,
   proxies,
   handoffClients,
+  translatorStatus,
+  onUpdateTranslator,
   themeVariant,
   themeMode,
   onChangeThemeVariant,
@@ -221,6 +232,8 @@ export function SettingsModal({
   >({});
   const [savingLimitsId, setSavingLimitsId] = useState<string | null>(null);
   const [savedLimitsOkId, setSavedLimitsOkId] = useState<string | null>(null);
+  const [translatorBusy, setTranslatorBusy] = useState(false);
+  const [yandexKeyDraft, setYandexKeyDraft] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -493,7 +506,300 @@ export function SettingsModal({
         {/* Body (strictly mutually exclusive per activeTab) */}
         <div className="flex-1 overflow-y-auto bg-transparent p-6">
           {activeTab === "providers" && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {translatorStatus && onUpdateTranslator && (
+                <div className="glass-inner-card rounded-[20px] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]">
+                          <Languages className="h-4 w-4" />
+                        </span>
+                        <h3 className="text-xs font-semibold text-hub-text">
+                          Перевод промптов RU ⇄ EN (Code-Safe)
+                        </h3>
+                      </div>
+                      <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-hub-textMuted">
+                        Блоки кода, инлайн-код, URL, пути к файлам, ключи JSON и
+                        теги @skill/@obsidian/@file маскируются перед переводом и
+                        возвращаются без искажений. GigaChat и YandexGPT
+                        пропускаются автоматически.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-hub-text">
+                        <GlassCheckbox
+                          checked={translatorStatus.enabled}
+                          disabled={translatorBusy}
+                          onChange={(checked) => {
+                            setTranslatorBusy(true);
+                            setActionError(null);
+                            void onUpdateTranslator({ enabled: checked })
+                              .catch((err) =>
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                ),
+                              )
+                              .finally(() => setTranslatorBusy(false));
+                          }}
+                          ariaLabel="Включить автоперевод RU-EN по умолчанию"
+                        />
+                        <span>Автоперевод RU → EN</span>
+                      </label>
+
+                      <label
+                        className={`flex items-center gap-2 text-xs font-medium ${
+                          translatorStatus.enabled
+                            ? "cursor-pointer text-hub-text"
+                            : "cursor-not-allowed text-hub-textMuted opacity-65"
+                        }`}
+                      >
+                        <GlassCheckbox
+                          checked={translatorStatus.round_trip}
+                          disabled={translatorBusy || !translatorStatus.enabled}
+                          onChange={(checked) => {
+                            setTranslatorBusy(true);
+                            setActionError(null);
+                            void onUpdateTranslator({ round_trip: checked })
+                              .catch((err) =>
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                ),
+                              )
+                              .finally(() => setTranslatorBusy(false));
+                          }}
+                          ariaLabel="Включить полный круг RU-EN-RU"
+                        />
+                        <span>Полный круг RU → EN → RU</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Triple engine tactile card switcher */}
+                  <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-3">
+                    {/* 1. External Google / Yandex Translate */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (
+                          translatorBusy ||
+                          translatorStatus.engine === "external"
+                        ) {
+                          return;
+                        }
+                        setTranslatorBusy(true);
+                        setActionError(null);
+                        void onUpdateTranslator({ engine: "external" })
+                          .catch((err) =>
+                            setActionError(
+                              err instanceof Error ? err.message : String(err),
+                            ),
+                          )
+                          .finally(() => setTranslatorBusy(false));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          if (
+                            !translatorBusy &&
+                            translatorStatus.engine !== "external"
+                          ) {
+                            setTranslatorBusy(true);
+                            void onUpdateTranslator({
+                              engine: "external",
+                            }).finally(() => setTranslatorBusy(false));
+                          }
+                        }
+                      }}
+                      className={`tactile-card cursor-pointer rounded-2xl p-3 text-left transition ${
+                        translatorStatus.engine === "external"
+                          ? "border-[#B56840]/60 bg-[rgba(255,250,244,0.88)] ring-2 ring-[#B56840]/25"
+                          : "border-[#B8A898]/40 bg-white/45 hover:bg-white/65"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-hub-text">
+                          <Globe className="h-3.5 w-3.5 text-[#8C4A28]" />
+                          <span>Google / Yandex Translate</span>
+                        </div>
+                        {translatorStatus.engine === "external" && (
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#D9956E] to-[#B56840] text-[#1C100A]">
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-hub-textMuted">
+                        Облачный переводчик с мягким офлайн-фолбэком при потере
+                        сети.
+                      </p>
+
+                      <div
+                        className="mt-2.5 flex items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {(["google", "yandex"] as const).map((sub) => {
+                          const subActive =
+                            translatorStatus.external_provider === sub;
+                          return (
+                            <button
+                              key={sub}
+                              type="button"
+                              disabled={translatorBusy}
+                              onClick={() => {
+                                setTranslatorBusy(true);
+                                setActionError(null);
+                                void onUpdateTranslator({
+                                  engine: "external",
+                                  external_provider: sub,
+                                })
+                                  .catch((err) =>
+                                    setActionError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err),
+                                    ),
+                                  )
+                                  .finally(() => setTranslatorBusy(false));
+                              }}
+                              className={`tactile-btn rounded-lg px-2 py-1 text-[10px] font-medium transition ${
+                                subActive
+                                  ? "bg-[#9E522A] text-white"
+                                  : "border border-[#B8A898]/40 bg-white/75 text-hub-textSecondary hover:bg-white"
+                              }`}
+                            >
+                              {sub === "google" ? "Google" : "Yandex"}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {translatorStatus.external_provider === "yandex" && (
+                        <div
+                          className="mt-2 flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="password"
+                            value={yandexKeyDraft}
+                            onChange={(e) => setYandexKeyDraft(e.target.value)}
+                            placeholder={
+                              translatorStatus.has_yandex_key
+                                ? "Ключ Yandex в Keyring"
+                                : "Yandex API-ключ (опц.)"
+                            }
+                            className="glass-input min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[10px] text-hub-text"
+                          />
+                          <button
+                            type="button"
+                            disabled={translatorBusy || !yandexKeyDraft.trim()}
+                            onClick={() => {
+                              const clean = yandexKeyDraft.trim();
+                              if (!clean) return;
+                              setTranslatorBusy(true);
+                              void onUpdateTranslator({
+                                yandex_api_key: clean,
+                              })
+                                .then(() => setYandexKeyDraft(""))
+                                .finally(() => setTranslatorBusy(false));
+                            }}
+                            className="tactile-btn rounded-lg bg-[#9E522A] px-2 py-1 text-[10px] font-medium text-white disabled:opacity-45"
+                          >
+                            Key
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2. Offline CPU Translator */}
+                    <button
+                      type="button"
+                      disabled={translatorBusy}
+                      onClick={() => {
+                        if (translatorStatus.engine === "offline_cpu") return;
+                        setTranslatorBusy(true);
+                        setActionError(null);
+                        void onUpdateTranslator({ engine: "offline_cpu" })
+                          .catch((err) =>
+                            setActionError(
+                              err instanceof Error ? err.message : String(err),
+                            ),
+                          )
+                          .finally(() => setTranslatorBusy(false));
+                      }}
+                      className={`tactile-card rounded-2xl p-3 text-left transition ${
+                        translatorStatus.engine === "offline_cpu"
+                          ? "border-[#B56840]/60 bg-[rgba(255,250,244,0.88)] ring-2 ring-[#B56840]/25"
+                          : "border-[#B8A898]/40 bg-white/45 hover:bg-white/65"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-hub-text">
+                          <Cpu className="h-3.5 w-3.5 text-[#8C4A28]" />
+                          <span>Офлайн переводчик (CPU)</span>
+                        </div>
+                        {translatorStatus.engine === "offline_cpu" && (
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#D9956E] to-[#B56840] text-[#1C100A]">
+                            <Check className="h-3 w-3" strokeWidth={2.5} />
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-hub-textMuted">
+                        Приватный перевод на устройстве без отправки данных в
+                        сеть (Argos / Opus-MT).
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          title={translatorStatus.offline_cpu_status}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            translatorStatus.offline_cpu_ready
+                              ? "bg-hub-okBg text-hub-ok"
+                              : "bg-hub-warnBg text-hub-warn"
+                          }`}
+                        >
+                          {translatorStatus.offline_cpu_ready
+                            ? "Готов локально"
+                            : "Локальный адаптер"}
+                        </span>
+                        <span className="text-[10px] text-hub-textMuted">
+                          {translatorStatus.offline_cpu_status}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* 3. Reserved Local LLM Slot */}
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="tactile-card cursor-not-allowed rounded-2xl border-[#B8A898]/35 bg-[#EFE8DF]/55 p-3 text-left opacity-70"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-hub-textSecondary">
+                          <Lock className="h-3.5 w-3.5 text-hub-textMuted" />
+                          <span>Локальная нейронка</span>
+                        </div>
+                        <span className="rounded-full bg-[#EAE3DA] px-2 py-0.5 text-[10px] font-medium text-hub-textSecondary">
+                          В разработке
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-hub-textMuted">
+                        Зарезервированный слот для встроенной компактной
+                        модели перевода.
+                      </p>
+                      <div className="mt-2.5 inline-flex items-center gap-1 rounded-full border border-[#B8A898]/40 bg-white/60 px-2 py-0.5 text-[10px] font-medium text-hub-textMuted">
+                        Нет подключения
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {providers.map((prov) => {
                 const draft = secretDrafts[prov.id] ?? "";
                 const ping = pingResults[prov.id];
