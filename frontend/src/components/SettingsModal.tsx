@@ -29,11 +29,12 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GlassCheckbox } from "./GlassCheckbox";
-import type {
-  SavedNodeEntry,
-  SettingsTab,
-  ThemeMode,
-  ThemeVariant,
+import {
+  ENABLE_PERSONAL_THEMES,
+  type SavedNodeEntry,
+  type SettingsTab,
+  type ThemeMode,
+  type ThemeVariant,
 } from "../store/useHubStore";
 import type {
   Contour,
@@ -126,6 +127,7 @@ interface ThemeStyleCardSpec {
   id: ThemeVariant;
   name: string;
   subtitle: string;
+  personal?: boolean;
   preview: Record<
     ThemeMode,
     {
@@ -144,25 +146,25 @@ const THEME_STYLE_CARDS: ThemeStyleCardSpec[] = [
   {
     id: "alabaster",
     name: "Alabaster Optics",
-    subtitle: "Перламутрово-алебастровое стекло и глубокий графитовый акцент",
+    subtitle: "Кристально-стальное стекло и строгий графитовый акцент",
     preview: {
       light: {
-        canvas: "#F7F4EE",
-        sidebar: "rgba(255,255,255,0.72)",
-        sidebarBorder: "#DED8CE",
-        surface: "rgba(255,255,255,0.82)",
-        surfaceBorder: "#DED8CE",
-        accent: "#1F1E1D",
-        textLine: "#D2CBC0",
+        canvas: "#E6ECF2",
+        sidebar: "rgba(24,27,32,0.90)",
+        sidebarBorder: "#B8C4D4",
+        surface: "rgba(246,248,250,0.88)",
+        surfaceBorder: "#CBD4DF",
+        accent: "#2E435A",
+        textLine: "#BAC4D0",
       },
       dark: {
-        canvas: "#11100F",
-        sidebar: "rgba(36,33,30,0.78)",
-        sidebarBorder: "#38342F",
-        surface: "#1A1917",
-        surfaceBorder: "#38342F",
-        accent: "#E0D6C9",
-        textLine: "#47413B",
+        canvas: "#0E1116",
+        sidebar: "rgba(10,12,16,0.92)",
+        sidebarBorder: "#4B5D73",
+        surface: "#151921",
+        surfaceBorder: "#2D3644",
+        accent: "#587A9E",
+        textLine: "#434E5E",
       },
     },
   },
@@ -191,31 +193,37 @@ const THEME_STYLE_CARDS: ThemeStyleCardSpec[] = [
       },
     },
   },
-  {
-    id: "aurora",
-    name: "Aurora Glaze",
-    subtitle: "Минерально-опаловый холст с ледяным стеклом и северным эвкалиптом",
-    preview: {
-      light: {
-        canvas: "#EDF3F6",
-        sidebar: "rgba(255,255,255,0.68)",
-        sidebarBorder: "#B4CAD6",
-        surface: "rgba(255,255,255,0.78)",
-        surfaceBorder: "#CCDAE4",
-        accent: "#1E4D45",
-        textLine: "#C8D5DE",
-      },
-      dark: {
-        canvas: "#0C1217",
-        sidebar: "rgba(26,36,46,0.78)",
-        sidebarBorder: "#314957",
-        surface: "#141C24",
-        surfaceBorder: "#2C3B49",
-        accent: "#4EA8A0",
-        textLine: "#364859",
-      },
-    },
-  },
+  ...(ENABLE_PERSONAL_THEMES
+    ? [
+        {
+          id: "apple" as ThemeVariant,
+          name: "Apple Liquid Glass",
+          subtitle:
+            "Ультрапрозрачное преломление iOS 26 / macOS Tahoe и оптика System Blue",
+          personal: true,
+          preview: {
+            light: {
+              canvas: "#DCE8F7",
+              sidebar: "rgba(255,255,255,0.68)",
+              sidebarBorder: "rgba(255,255,255,0.94)",
+              surface: "rgba(255,255,255,0.78)",
+              surfaceBorder: "rgba(255,255,255,0.88)",
+              accent: "#007AFF",
+              textLine: "#9FB2CA",
+            },
+            dark: {
+              canvas: "#0B111E",
+              sidebar: "rgba(18,22,32,0.84)",
+              sidebarBorder: "rgba(255,255,255,0.34)",
+              surface: "rgba(24,30,44,0.82)",
+              surfaceBorder: "rgba(255,255,255,0.22)",
+              accent: "#0A84FF",
+              textLine: "#4D5E79",
+            },
+          },
+        },
+      ]
+    : []),
 ];
 
 export function SettingsModal({
@@ -2104,9 +2112,8 @@ export function SettingsModal({
                     Режим освещения
                   </h3>
                   <p className="mt-0.5 text-xs text-hub-textMuted">
-                    Переключайте светлый алебастровый (Light) и тёмный
-                    обсидиановый (Dark) режимы Smoked Quartz & Amber с живым
-                    преломлением Liquid Glass.
+                    Переключайте светлый (Light) и тёмный (Dark) режимы для
+                    выбранного оптического стиля Liquid Glass.
                   </p>
                 </div>
 
@@ -2127,7 +2134,9 @@ export function SettingsModal({
                   >
                     <Sun
                       className={`h-3.5 w-3.5 ${
-                        themeMode === "light" ? "text-[#8C4A28]" : ""
+                        themeMode === "light"
+                          ? "text-[rgb(var(--hub-accent-text))]"
+                          : ""
                       }`}
                     />
                     <span>Светлая</span>
@@ -2144,7 +2153,9 @@ export function SettingsModal({
                   >
                     <Moon
                       className={`h-3.5 w-3.5 ${
-                        themeMode === "dark" ? "text-[#E69E70]" : ""
+                        themeMode === "dark"
+                          ? "text-[rgb(var(--hub-accent-text))]"
+                          : ""
                       }`}
                     />
                     <span>Тёмная</span>
@@ -2152,14 +2163,19 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* 3 Visual Style Cards */}
+              {/* Optical Visual Style Cards */}
               <div>
                 <h3 className="mb-2.5 text-xs font-semibold text-hub-text">
                   Оптический стиль (Liquid Glass)
                 </h3>
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                  {THEME_STYLE_CARDS.map((card) => {
-                    const isFrozen = card.id !== "smoked";
+                <div
+                  className={`grid grid-cols-1 gap-3.5 ${
+                    ENABLE_PERSONAL_THEMES ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                  }`}
+                >
+                  {THEME_STYLE_CARDS.filter(
+                    (card) => !card.personal || ENABLE_PERSONAL_THEMES,
+                  ).map((card) => {
                     const selected = themeVariant === card.id;
                     const p = card.preview[themeMode];
 
@@ -2167,17 +2183,12 @@ export function SettingsModal({
                       <button
                         key={card.id}
                         type="button"
-                        disabled={isFrozen}
-                        onClick={() => {
-                          if (!isFrozen) onChangeThemeVariant(card.id);
-                        }}
+                        onClick={() => onChangeThemeVariant(card.id)}
                         aria-pressed={selected}
-                        className={`glass-inner-card tactile-card group flex flex-col rounded-[18px] p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B56840]/40 ${
+                        className={`glass-inner-card tactile-card group flex flex-col rounded-[18px] p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--hub-accent))]/40 ${
                           selected
-                            ? "border-[#B56840]/70 ring-1 ring-[#B56840]/35"
-                            : isFrozen
-                              ? "cursor-not-allowed opacity-60"
-                              : ""
+                            ? "border-[rgb(var(--hub-accent))]/70 ring-1 ring-[rgb(var(--hub-accent))]/35"
+                            : ""
                         }`}
                       >
                         {/* Mini live-palette preview */}
@@ -2262,16 +2273,19 @@ export function SettingsModal({
                         </div>
 
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-hub-text">
-                            {card.name}
-                          </span>
-                          {selected ? (
-                            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-b from-[#D9956E] to-[#B56840] text-[#1C100A] shadow-sm">
-                              <Check className="h-3 w-3" strokeWidth={2.5} />
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-hub-text">
+                              {card.name}
                             </span>
-                          ) : (
-                            <span className="rounded-full bg-[#EAE3DA]/85 px-2 py-0.5 text-[10px] font-medium text-hub-textMuted">
-                              Скоро
+                            {card.personal && (
+                              <span className="shrink-0 rounded-full border border-[#007AFF]/25 bg-[#007AFF]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#007AFF] dark:text-[#60A5FA]">
+                                Личный
+                              </span>
+                            )}
+                          </div>
+                          {selected && (
+                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[rgb(var(--hub-accent))] text-[rgb(var(--hub-accent-fg))] shadow-sm">
+                              <Check className="h-3 w-3" strokeWidth={2.5} />
                             </span>
                           )}
                         </div>

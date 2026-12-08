@@ -588,18 +588,20 @@ export function Sidebar({
           <div
             className="flex h-7 w-7 items-center justify-center rounded-full border shadow-sm"
             style={{
-              background: "rgba(255, 255, 255, 0.08)",
+              background: "var(--sidebar-brand-bg, rgba(255, 255, 255, 0.08))",
               borderColor:
                 activeView === "home"
-                  ? "rgba(224, 152, 108, 0.72)"
-                  : "rgba(217, 149, 110, 0.42)",
-              boxShadow: "inset 0 1px 0 rgba(255, 232, 218, 0.32)",
+                  ? "var(--sidebar-brand-border-active, rgba(224, 152, 108, 0.72))"
+                  : "var(--sidebar-brand-border, rgba(217, 149, 110, 0.42))",
+              boxShadow:
+                "var(--sidebar-brand-shadow, inset 0 1px 0 rgba(255, 232, 218, 0.32))",
             }}
           >
             <span
               className="h-2.5 w-2.5 rounded-full"
               style={{
-                background: "linear-gradient(135deg, #D9956E 0%, #B56840 100%)",
+                background:
+                  "var(--sidebar-brand-dot, linear-gradient(135deg, #D9956E 0%, #B56840 100%))",
               }}
             />
           </div>
@@ -661,8 +663,9 @@ export function Sidebar({
                       <span
                         className="tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
                         style={{
-                          backgroundColor: "rgba(181, 104, 64, 0.25)",
-                          color: "#EDC2A8",
+                          backgroundColor:
+                            "var(--sidebar-badge-bg, rgba(181, 104, 64, 0.25))",
+                          color: "var(--sidebar-badge-fg, #EDC2A8)",
                         }}
                       >
                         {item.badge}

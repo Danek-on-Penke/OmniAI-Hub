@@ -38,7 +38,7 @@ import type {
 } from "../../types/api";
 import {
   ensureSmokedQuartzMonacoTheme,
-  getSmokedQuartzMonacoTheme,
+  getMonacoTheme,
   inferMonacoLanguage,
   initLocalMonaco,
   parseUnifiedDiffByFile,
@@ -197,8 +197,9 @@ export function CodeWorkbenchPanel({
   >(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
+  const themeVariant = useHubStore((s) => s.themeVariant);
   const themeMode = useHubStore((s) => s.themeMode);
-  const monacoThemeName = getSmokedQuartzMonacoTheme(themeMode);
+  const monacoThemeName = getMonacoTheme(themeVariant, themeMode);
 
   useEffect(() => {
     monacoRef.current?.editor.setTheme(monacoThemeName);

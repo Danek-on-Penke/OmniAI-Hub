@@ -17,7 +17,13 @@ import {
 import { useEffect, useId, useMemo, useState } from "react";
 import type { HubApiClient } from "../api/client";
 import { AnimatedNumber } from "../hooks/useCountUp";
-import { useHubStore, type MemoryTab, type SettingsTab } from "../store/useHubStore";
+import {
+  useHubStore,
+  type MemoryTab,
+  type SettingsTab,
+  type ThemeMode,
+  type ThemeVariant,
+} from "../store/useHubStore";
 import type {
   AuditLogEntry,
   ConversationSummary,
@@ -77,8 +83,162 @@ const FILTER_TABS: ReadonlyArray<{
   { id: "agents", label: "Агенты" },
 ];
 
-const DONUT_PALETTE = ["#9E522A", "#D9956E", "#5C3C2A", "#B69C86"] as const;
-const DONUT_PALETTE_DARK = ["#DF8E5C", "#EBB690", "#9A7D6A", "#685042"] as const;
+interface HomeChartPalette {
+  donut: readonly [string, string, string, string];
+  dotGrid: string;
+  ringInner: string;
+  ringMid: string;
+  ringOuter: string;
+  donutTrack: string;
+  barActiveGrad: string;
+  barActiveShadow: string;
+  barIdleBg: string;
+  sparkStop: string;
+  sparkLine: string;
+  reqLine: string;
+  lollipopStem: string;
+  lollipopHeadMain: string;
+  lollipopHeadAlt: string;
+  gaugeFrom: string;
+  gaugeTo: string;
+  gaugeTick: string;
+  gaugeTrack: string;
+}
+
+const HOME_CHART_PALETTES: Record<ThemeVariant, Record<ThemeMode, HomeChartPalette>> = {
+  smoked: {
+    light: {
+      donut: ["#9E522A", "#D9956E", "#5C3C2A", "#B69C86"],
+      dotGrid: "rgba(96, 68, 48, 0.22)",
+      ringInner: "rgba(158, 82, 42, 0.18)",
+      ringMid: "rgba(96, 68, 48, 0.14)",
+      ringOuter: "rgba(96, 68, 48, 0.1)",
+      donutTrack: "rgba(96, 68, 48, 0.14)",
+      barActiveGrad: "linear-gradient(to top, #9E522A, #B56840, #D9956E)",
+      barActiveShadow: "0 6px 14px -4px rgba(158, 82, 42, 0.45)",
+      barIdleBg: "rgba(71, 53, 42, 0.25)",
+      sparkStop: "#B56840",
+      sparkLine: "#9E522A",
+      reqLine: "#7C3B1A",
+      lollipopStem: "rgba(96, 68, 48, 0.35)",
+      lollipopHeadMain: "#9E522A",
+      lollipopHeadAlt: "#5C3C2A",
+      gaugeFrom: "#9E522A",
+      gaugeTo: "#D9956E",
+      gaugeTick: "rgba(96, 68, 48, 0.35)",
+      gaugeTrack: "rgba(96, 68, 48, 0.16)",
+    },
+    dark: {
+      donut: ["#DF8E5C", "#EBB690", "#9A7D6A", "#685042"],
+      dotGrid: "rgba(226, 178, 144, 0.20)",
+      ringInner: "rgba(223, 142, 92, 0.24)",
+      ringMid: "rgba(226, 178, 144, 0.14)",
+      ringOuter: "rgba(226, 178, 144, 0.10)",
+      donutTrack: "rgba(226, 178, 144, 0.16)",
+      barActiveGrad: "linear-gradient(to top, #9E522A, #B56840, #D9956E)",
+      barActiveShadow: "0 6px 14px -4px rgba(158, 82, 42, 0.45)",
+      barIdleBg: "rgba(226, 178, 144, 0.20)",
+      sparkStop: "#DF8E5C",
+      sparkLine: "#DF8E5C",
+      reqLine: "#E69E70",
+      lollipopStem: "rgba(226, 178, 144, 0.36)",
+      lollipopHeadMain: "#DF8E5C",
+      lollipopHeadAlt: "#B89A84",
+      gaugeFrom: "#9E522A",
+      gaugeTo: "#D9956E",
+      gaugeTick: "rgba(226, 178, 144, 0.36)",
+      gaugeTrack: "rgba(226, 178, 144, 0.18)",
+    },
+  },
+  alabaster: {
+    light: {
+      donut: ["#2E435A", "#587A9E", "#4A5A6E", "#8A9BB0"],
+      dotGrid: "rgba(46, 67, 90, 0.20)",
+      ringInner: "rgba(46, 67, 90, 0.20)",
+      ringMid: "rgba(46, 67, 90, 0.14)",
+      ringOuter: "rgba(46, 67, 90, 0.09)",
+      donutTrack: "rgba(46, 67, 90, 0.14)",
+      barActiveGrad: "linear-gradient(to top, #1F2F42, #2E435A, #587A9E)",
+      barActiveShadow: "0 6px 14px -4px rgba(46, 67, 90, 0.38)",
+      barIdleBg: "rgba(46, 67, 90, 0.20)",
+      sparkStop: "#2E435A",
+      sparkLine: "#2E435A",
+      reqLine: "#1F2F42",
+      lollipopStem: "rgba(46, 67, 90, 0.34)",
+      lollipopHeadMain: "#2E435A",
+      lollipopHeadAlt: "#587A9E",
+      gaugeFrom: "#2E435A",
+      gaugeTo: "#6E8CAE",
+      gaugeTick: "rgba(46, 67, 90, 0.34)",
+      gaugeTrack: "rgba(46, 67, 90, 0.15)",
+    },
+    dark: {
+      donut: ["#7BA0C8", "#A7C3E0", "#587A9E", "#475569"],
+      dotGrid: "rgba(156, 184, 214, 0.18)",
+      ringInner: "rgba(123, 160, 200, 0.24)",
+      ringMid: "rgba(156, 184, 214, 0.14)",
+      ringOuter: "rgba(156, 184, 214, 0.09)",
+      donutTrack: "rgba(156, 184, 214, 0.16)",
+      barActiveGrad: "linear-gradient(to top, #3A5675, #587A9E, #9CB8D6)",
+      barActiveShadow: "0 6px 14px -4px rgba(88, 122, 158, 0.44)",
+      barIdleBg: "rgba(156, 184, 214, 0.20)",
+      sparkStop: "#7BA0C8",
+      sparkLine: "#93B4D8",
+      reqLine: "#9CB8D6",
+      lollipopStem: "rgba(156, 184, 214, 0.36)",
+      lollipopHeadMain: "#93B4D8",
+      lollipopHeadAlt: "#6E8CAE",
+      gaugeFrom: "#587A9E",
+      gaugeTo: "#A7C3E0",
+      gaugeTick: "rgba(156, 184, 214, 0.36)",
+      gaugeTrack: "rgba(156, 184, 214, 0.18)",
+    },
+  },
+  apple: {
+    light: {
+      donut: ["#007AFF", "#5AC8FA", "#1E3A5F", "#8EA3BD"],
+      dotGrid: "rgba(0, 122, 255, 0.18)",
+      ringInner: "rgba(0, 122, 255, 0.20)",
+      ringMid: "rgba(0, 122, 255, 0.13)",
+      ringOuter: "rgba(0, 122, 255, 0.08)",
+      donutTrack: "rgba(0, 122, 255, 0.13)",
+      barActiveGrad: "linear-gradient(to top, #0062D6, #007AFF, #5AC8FA)",
+      barActiveShadow: "0 6px 14px -4px rgba(0, 122, 255, 0.42)",
+      barIdleBg: "rgba(11, 13, 18, 0.14)",
+      sparkStop: "#007AFF",
+      sparkLine: "#007AFF",
+      reqLine: "#0062D6",
+      lollipopStem: "rgba(0, 122, 255, 0.32)",
+      lollipopHeadMain: "#007AFF",
+      lollipopHeadAlt: "#374E6B",
+      gaugeFrom: "#0062D6",
+      gaugeTo: "#5AC8FA",
+      gaugeTick: "rgba(0, 122, 255, 0.34)",
+      gaugeTrack: "rgba(0, 122, 255, 0.15)",
+    },
+    dark: {
+      donut: ["#0A84FF", "#64D2FF", "#3B7AD6", "#586E8C"],
+      dotGrid: "rgba(90, 172, 255, 0.18)",
+      ringInner: "rgba(10, 132, 255, 0.24)",
+      ringMid: "rgba(90, 172, 255, 0.14)",
+      ringOuter: "rgba(90, 172, 255, 0.09)",
+      donutTrack: "rgba(90, 172, 255, 0.16)",
+      barActiveGrad: "linear-gradient(to top, #0066D6, #0A84FF, #64D2FF)",
+      barActiveShadow: "0 6px 14px -4px rgba(10, 132, 255, 0.46)",
+      barIdleBg: "rgba(220, 232, 252, 0.18)",
+      sparkStop: "#0A84FF",
+      sparkLine: "#5AACFF",
+      reqLine: "#64D2FF",
+      lollipopStem: "rgba(90, 172, 255, 0.36)",
+      lollipopHeadMain: "#0A84FF",
+      lollipopHeadAlt: "#84A7D6",
+      gaugeFrom: "#0A84FF",
+      gaugeTo: "#64D2FF",
+      gaugeTick: "rgba(90, 172, 255, 0.36)",
+      gaugeTrack: "rgba(90, 172, 255, 0.18)",
+    },
+  },
+};
 
 function formatRelativeTime(isoDate: string): string {
   const ts = Date.parse(isoDate);
@@ -191,8 +351,11 @@ export function HomeOverviewView({
   const [barMetric, setBarMetric] = useState<"requests" | "cost">("requests");
   const [hoveredBarIdx, setHoveredBarIdx] = useState<number | null>(null);
   const [chartsAnimated, setChartsAnimated] = useState(false);
+  const themeVariant = useHubStore((s) => s.themeVariant);
   const themeMode = useHubStore((s) => s.themeMode);
-  const isDark = themeMode === "dark";
+  const chartTheme =
+    HOME_CHART_PALETTES[themeVariant]?.[themeMode] ??
+    HOME_CHART_PALETTES.smoked[themeMode];
 
   const areaGradId = useId();
   const gaugeGradId = useId();
@@ -429,7 +592,7 @@ export function HomeOverviewView({
     const circumference = 2 * Math.PI * radius;
     const gap = slices.length > 1 ? 6 : 0;
 
-    const palette = isDark ? DONUT_PALETTE_DARK : DONUT_PALETTE;
+    const palette = chartTheme.donut;
     let cursorRatio = 0;
     const computed = slices.map((s, idx) => {
       const ratio = s.value / sum;
@@ -450,9 +613,9 @@ export function HomeOverviewView({
     return { slices: computed, isFallback, total: raw.length > 0 ? sum : 0 };
   }, [
     analytics?.by_provider,
+    chartTheme.donut,
     cliBridgeCount,
     directApiCount,
-    isDark,
     localRuntimeCount,
     providers,
   ]);
@@ -658,11 +821,7 @@ export function HomeOverviewView({
                     cx="2"
                     cy="2"
                     r="1"
-                    fill={
-                      isDark
-                        ? "rgba(226, 178, 144, 0.20)"
-                        : "rgba(96, 68, 48, 0.22)"
-                    }
+                    fill={chartTheme.dotGrid}
                   />
                 </pattern>
               </defs>
@@ -672,11 +831,7 @@ export function HomeOverviewView({
                 cy="195"
                 r="88"
                 fill="none"
-                stroke={
-                  isDark
-                    ? "rgba(223, 142, 92, 0.24)"
-                    : "rgba(158, 82, 42, 0.18)"
-                }
+                stroke={chartTheme.ringInner}
                 strokeDasharray="4 5"
               />
               <circle
@@ -684,22 +839,14 @@ export function HomeOverviewView({
                 cy="195"
                 r="158"
                 fill="none"
-                stroke={
-                  isDark
-                    ? "rgba(226, 178, 144, 0.14)"
-                    : "rgba(96, 68, 48, 0.14)"
-                }
+                stroke={chartTheme.ringMid}
               />
               <circle
                 cx="370"
                 cy="195"
                 r="235"
                 fill="none"
-                stroke={
-                  isDark
-                    ? "rgba(226, 178, 144, 0.10)"
-                    : "rgba(96, 68, 48, 0.1)"
-                }
+                stroke={chartTheme.ringOuter}
                 strokeDasharray="3 6"
               />
             </svg>
@@ -1000,11 +1147,7 @@ export function HomeOverviewView({
                       cy="50"
                       r="37"
                       fill="none"
-                      stroke={
-                        isDark
-                          ? "rgba(226, 178, 144, 0.16)"
-                          : "rgba(96, 68, 48, 0.14)"
-                      }
+                      stroke={chartTheme.donutTrack}
                       strokeWidth="11"
                     />
                     {donutData.slices.map((slice, idx) => (
@@ -1131,14 +1274,17 @@ export function HomeOverviewView({
                             transition:
                               "height 1100ms var(--ease-luxury), background-color 420ms var(--ease-luxury)",
                             transitionDelay: `${idx * 70}ms`,
+                            backgroundImage: isHighlighted
+                              ? chartTheme.barActiveGrad
+                              : undefined,
+                            backgroundColor: isHighlighted
+                              ? undefined
+                              : chartTheme.barIdleBg,
+                            boxShadow: isHighlighted
+                              ? chartTheme.barActiveShadow
+                              : undefined,
                           }}
-                          className={`bar-pill-grow w-4 max-w-full rounded-full ${
-                            isHighlighted
-                              ? "bg-gradient-to-t from-[#9E522A] via-[#B56840] to-[#D9956E] shadow-[0_6px_14px_-4px_rgba(158,82,42,0.45)]"
-                              : isDark
-                                ? "bg-[#E2B290]/20 hover:bg-[#E2B290]/35"
-                                : "bg-[#47352A]/25 hover:bg-[#47352A]/40"
-                          }`}
+                          className="bar-pill-grow w-4 max-w-full rounded-full hover:opacity-90"
                         />
                       </div>
                       <span className="text-[10px] font-medium text-hub-textMuted">
@@ -1193,12 +1339,12 @@ export function HomeOverviewView({
                     <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
                       <stop
                         offset="0%"
-                        stopColor="#B56840"
+                        stopColor={chartTheme.sparkStop}
                         stopOpacity="0.34"
                       />
                       <stop
                         offset="100%"
-                        stopColor="#B56840"
+                        stopColor={chartTheme.sparkStop}
                         stopOpacity="0.02"
                       />
                     </linearGradient>
@@ -1207,7 +1353,7 @@ export function HomeOverviewView({
                   <path
                     d={costSpark.linePath}
                     fill="none"
-                    stroke={isDark ? "#DF8E5C" : "#9E522A"}
+                    stroke={chartTheme.sparkLine}
                     strokeWidth="1.8"
                     strokeLinecap="round"
                     pathLength={1}
@@ -1241,11 +1387,7 @@ export function HomeOverviewView({
                           y1={31}
                           x2={x}
                           y2={yTop}
-                          stroke={
-                            isDark
-                              ? "rgba(226, 178, 144, 0.36)"
-                              : "rgba(96, 68, 48, 0.35)"
-                          }
+                          stroke={chartTheme.lollipopStem}
                           strokeWidth="2"
                           strokeLinecap="round"
                           style={{
@@ -1259,12 +1401,8 @@ export function HomeOverviewView({
                           r="3.2"
                           fill={
                             idx === 0
-                              ? isDark
-                                ? "#DF8E5C"
-                                : "#9E522A"
-                              : isDark
-                                ? "#B89A84"
-                                : "#5C3C2A"
+                              ? chartTheme.lollipopHeadMain
+                              : chartTheme.lollipopHeadAlt
                           }
                           style={{
                             transition: "all 1050ms var(--ease-luxury)",
@@ -1329,7 +1467,7 @@ export function HomeOverviewView({
                   <path
                     d={reqSpark.linePath}
                     fill="none"
-                    stroke={isDark ? "#E69E70" : "#7C3B1A"}
+                    stroke={chartTheme.reqLine}
                     strokeWidth="1.9"
                     strokeLinecap="round"
                     pathLength={1}
@@ -1347,8 +1485,8 @@ export function HomeOverviewView({
                   <svg viewBox="0 0 88 50" className="h-12 w-24 overflow-visible">
                     <defs>
                       <linearGradient id={gaugeGradId} x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#9E522A" />
-                        <stop offset="100%" stopColor="#D9956E" />
+                        <stop offset="0%" stopColor={chartTheme.gaugeFrom} />
+                        <stop offset="100%" stopColor={chartTheme.gaugeTo} />
                       </linearGradient>
                     </defs>
                     {/* Subtle radial tick marks */}
@@ -1365,11 +1503,7 @@ export function HomeOverviewView({
                           y1={y1}
                           x2={x2}
                           y2={y2}
-                          stroke={
-                            isDark
-                              ? "rgba(226, 178, 144, 0.36)"
-                              : "rgba(96, 68, 48, 0.35)"
-                          }
+                          stroke={chartTheme.gaugeTick}
                           strokeWidth="1.2"
                           strokeLinecap="round"
                         />
@@ -1379,11 +1513,7 @@ export function HomeOverviewView({
                     <path
                       d="M 12 44 A 32 32 0 0 1 76 44"
                       fill="none"
-                      stroke={
-                        isDark
-                          ? "rgba(226, 178, 144, 0.18)"
-                          : "rgba(96, 68, 48, 0.16)"
-                      }
+                      stroke={chartTheme.gaugeTrack}
                       strokeWidth="7"
                       strokeLinecap="round"
                     />

@@ -37,7 +37,10 @@ export type SettingsTab =
   | "extension"
   | "appearance"
   | "profile";
-export type ThemeVariant = "alabaster" | "smoked" | "aurora";
+export const ENABLE_PERSONAL_THEMES =
+  import.meta.env.VITE_ENABLE_PERSONAL_THEMES !== "false";
+
+export type ThemeVariant = "smoked" | "alabaster" | "apple";
 export type ThemeMode = "light" | "dark";
 export type WorkspaceMode = "chat" | "code" | "media" | "audio";
 export type WorkbenchCodeTab = "files" | "diff" | "terminal";
@@ -327,8 +330,15 @@ function readInitialThemeVariant(): ThemeVariant {
   if (typeof window === "undefined") return "smoked";
   try {
     const raw = window.localStorage.getItem(THEME_VARIANT_STORAGE_KEY);
-    if (raw === "smoked") {
+    if (raw === "aurora") {
+      window.localStorage.setItem(THEME_VARIANT_STORAGE_KEY, "smoked");
+      return "smoked";
+    }
+    if (raw === "smoked" || raw === "alabaster") {
       return raw;
+    }
+    if (raw === "apple") {
+      return ENABLE_PERSONAL_THEMES ? "apple" : "smoked";
     }
   } catch {
     // Ignore storage restriction
@@ -1128,13 +1138,17 @@ export const useHubStore = create<HubStoreState>((set) => ({
   closeSettings: () => set({ settingsOpen: false }),
   setThemeVariant: (themeVariant) =>
     set((state) => {
+      const resolved: ThemeVariant =
+        themeVariant === "apple" && !ENABLE_PERSONAL_THEMES
+          ? "smoked"
+          : themeVariant;
       try {
-        window.localStorage.setItem(THEME_VARIANT_STORAGE_KEY, themeVariant);
+        window.localStorage.setItem(THEME_VARIANT_STORAGE_KEY, resolved);
       } catch {
         // Ignore storage error
       }
-      applyDocumentTheme(themeVariant, state.themeMode);
-      return { themeVariant };
+      applyDocumentTheme(resolved, state.themeMode);
+      return { themeVariant: resolved };
     }),
   setThemeMode: (themeMode) =>
     set((state) => {

@@ -18,7 +18,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useHubStore } from "../store/useHubStore";
+import { useHubStore, type ThemeMode, type ThemeVariant } from "../store/useHubStore";
 import type {
   ObsidianGraphEdge,
   ObsidianGraphNode,
@@ -207,6 +207,163 @@ function computeNodeRadius(degree: number): number {
   return Math.min(14.5, 4.8 + Math.sqrt(Math.max(0, degree)) * 2.15);
 }
 
+interface GraphPalette {
+  gridDot: string;
+  edgeActive: string;
+  edgeShadow: string;
+  edgeDim: string;
+  edgeNormal: string;
+  focusHalo: string;
+  unresolvedBg: string;
+  unresolvedFocusBorder: string;
+  unresolvedBorder: string;
+  hubNode: string;
+  regularNode: string;
+  nodeShadow: string;
+  nodeFocusStroke: string;
+  nodeStroke: string;
+  labelBg: string;
+  labelBorder: string;
+  labelFocusText: string;
+  labelUnresolved: string;
+  labelText: string;
+}
+
+const GRAPH_PALETTES: Record<ThemeVariant, Record<ThemeMode, GraphPalette>> = {
+  smoked: {
+    light: {
+      gridDot: "rgba(96, 68, 48, 0.14)",
+      edgeActive: "rgba(181, 104, 64, 0.85)",
+      edgeShadow: "rgba(181, 104, 64, 0.42)",
+      edgeDim: "rgba(104, 72, 50, 0.07)",
+      edgeNormal: "rgba(104, 72, 50, 0.22)",
+      focusHalo: "rgba(181, 104, 64, 0.22)",
+      unresolvedBg: "rgba(250, 246, 241, 0.86)",
+      unresolvedFocusBorder: "#7C3B1A",
+      unresolvedBorder: "rgba(158, 82, 42, 0.72)",
+      hubNode: "#B56840",
+      regularNode: "#4A3426",
+      nodeShadow: "rgba(158, 82, 42, 0.35)",
+      nodeFocusStroke: "#FFFAF4",
+      nodeStroke: "rgba(255, 250, 244, 0.72)",
+      labelBg: "rgba(250, 246, 241, 0.92)",
+      labelBorder: "rgba(158, 82, 42, 0.35)",
+      labelFocusText: "#1A120D",
+      labelUnresolved: "#6A5344",
+      labelText: "#2D1E15",
+    },
+    dark: {
+      gridDot: "rgba(226, 178, 144, 0.14)",
+      edgeActive: "rgba(226, 142, 92, 0.92)",
+      edgeShadow: "rgba(226, 142, 92, 0.48)",
+      edgeDim: "rgba(226, 178, 144, 0.08)",
+      edgeNormal: "rgba(226, 178, 144, 0.24)",
+      focusHalo: "rgba(217, 138, 92, 0.28)",
+      unresolvedBg: "rgba(28, 21, 18, 0.90)",
+      unresolvedFocusBorder: "#F0B084",
+      unresolvedBorder: "rgba(223, 142, 92, 0.78)",
+      hubNode: "#D98A5C",
+      regularNode: "#9A7D6A",
+      nodeShadow: "rgba(217, 138, 92, 0.45)",
+      nodeFocusStroke: "#FFFAF4",
+      nodeStroke: "rgba(255, 240, 224, 0.56)",
+      labelBg: "rgba(24, 18, 15, 0.94)",
+      labelBorder: "rgba(218, 138, 86, 0.48)",
+      labelFocusText: "#F5EFE8",
+      labelUnresolved: "#B8A89A",
+      labelText: "#F0E6DC",
+    },
+  },
+  alabaster: {
+    light: {
+      gridDot: "rgba(46, 67, 90, 0.14)",
+      edgeActive: "rgba(46, 67, 90, 0.85)",
+      edgeShadow: "rgba(46, 67, 90, 0.36)",
+      edgeDim: "rgba(46, 67, 90, 0.08)",
+      edgeNormal: "rgba(46, 67, 90, 0.22)",
+      focusHalo: "rgba(46, 67, 90, 0.20)",
+      unresolvedBg: "rgba(246, 248, 250, 0.90)",
+      unresolvedFocusBorder: "#1F2F42",
+      unresolvedBorder: "rgba(46, 67, 90, 0.68)",
+      hubNode: "#2E435A",
+      regularNode: "#4A5A6E",
+      nodeShadow: "rgba(46, 67, 90, 0.32)",
+      nodeFocusStroke: "#FFFFFF",
+      nodeStroke: "rgba(255, 255, 255, 0.82)",
+      labelBg: "rgba(246, 248, 250, 0.94)",
+      labelBorder: "rgba(46, 67, 90, 0.34)",
+      labelFocusText: "#14171C",
+      labelUnresolved: "#5E6978",
+      labelText: "#1E2530",
+    },
+    dark: {
+      gridDot: "rgba(156, 184, 214, 0.14)",
+      edgeActive: "rgba(147, 180, 216, 0.90)",
+      edgeShadow: "rgba(88, 122, 158, 0.46)",
+      edgeDim: "rgba(156, 184, 214, 0.08)",
+      edgeNormal: "rgba(156, 184, 214, 0.24)",
+      focusHalo: "rgba(88, 122, 158, 0.28)",
+      unresolvedBg: "rgba(17, 20, 25, 0.90)",
+      unresolvedFocusBorder: "#BFD6EE",
+      unresolvedBorder: "rgba(156, 184, 214, 0.72)",
+      hubNode: "#7BA0C8",
+      regularNode: "#6E7F94",
+      nodeShadow: "rgba(88, 122, 158, 0.44)",
+      nodeFocusStroke: "#FFFFFF",
+      nodeStroke: "rgba(232, 240, 250, 0.56)",
+      labelBg: "rgba(17, 20, 25, 0.94)",
+      labelBorder: "rgba(156, 184, 214, 0.46)",
+      labelFocusText: "#F2F5F8",
+      labelUnresolved: "#9AA7B8",
+      labelText: "#E2E8F0",
+    },
+  },
+  apple: {
+    light: {
+      gridDot: "rgba(0, 122, 255, 0.12)",
+      edgeActive: "rgba(0, 122, 255, 0.88)",
+      edgeShadow: "rgba(0, 122, 255, 0.38)",
+      edgeDim: "rgba(11, 13, 18, 0.07)",
+      edgeNormal: "rgba(0, 122, 255, 0.22)",
+      focusHalo: "rgba(0, 122, 255, 0.22)",
+      unresolvedBg: "rgba(255, 255, 255, 0.88)",
+      unresolvedFocusBorder: "#0058C4",
+      unresolvedBorder: "rgba(0, 122, 255, 0.68)",
+      hubNode: "#007AFF",
+      regularNode: "#2C425E",
+      nodeShadow: "rgba(0, 122, 255, 0.34)",
+      nodeFocusStroke: "#FFFFFF",
+      nodeStroke: "rgba(255, 255, 255, 0.88)",
+      labelBg: "rgba(255, 255, 255, 0.92)",
+      labelBorder: "rgba(0, 122, 255, 0.34)",
+      labelFocusText: "#0B0D12",
+      labelUnresolved: "#5A6474",
+      labelText: "#0B0D12",
+    },
+    dark: {
+      gridDot: "rgba(90, 172, 255, 0.14)",
+      edgeActive: "rgba(10, 132, 255, 0.92)",
+      edgeShadow: "rgba(10, 132, 255, 0.50)",
+      edgeDim: "rgba(220, 232, 252, 0.08)",
+      edgeNormal: "rgba(90, 172, 255, 0.24)",
+      focusHalo: "rgba(10, 132, 255, 0.28)",
+      unresolvedBg: "rgba(14, 19, 32, 0.90)",
+      unresolvedFocusBorder: "#82C2FF",
+      unresolvedBorder: "rgba(90, 172, 255, 0.74)",
+      hubNode: "#0A84FF",
+      regularNode: "#6482AE",
+      nodeShadow: "rgba(10, 132, 255, 0.48)",
+      nodeFocusStroke: "#FFFFFF",
+      nodeStroke: "rgba(255, 255, 255, 0.60)",
+      labelBg: "rgba(14, 19, 32, 0.94)",
+      labelBorder: "rgba(90, 172, 255, 0.48)",
+      labelFocusText: "#FFFFFF",
+      labelUnresolved: "#99AECB",
+      labelText: "#E6EFFB",
+    },
+  },
+};
+
 export function ObsidianGraphCanvas({
   graph,
   isLoading = false,
@@ -225,8 +382,11 @@ export function ObsidianGraphCanvas({
 }: ObsidianGraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeVariant = useHubStore((s) => s.themeVariant);
   const themeMode = useHubStore((s) => s.themeMode);
+  const themeVariantRef = useRef(themeVariant);
   const themeModeRef = useRef(themeMode);
+  themeVariantRef.current = themeVariant;
   themeModeRef.current = themeMode;
 
   const [demoMode, setDemoMode] = useState(false);
@@ -577,13 +737,13 @@ export function ObsidianGraphCanvas({
       const zoom = sim.zoom;
 
       // Subtle architectural coordinate dots
-      const isDark = themeModeRef.current === "dark";
+      const palette =
+        GRAPH_PALETTES[themeVariantRef.current]?.[themeModeRef.current] ??
+        GRAPH_PALETTES.smoked.light;
       const gridStep = Math.max(18, 28 * zoom);
       const offsetX = ((cx % gridStep) + gridStep) % gridStep;
       const offsetY = ((cy % gridStep) + gridStep) % gridStep;
-      ctx.fillStyle = isDark
-        ? "rgba(226, 178, 144, 0.14)"
-        : "rgba(96, 68, 48, 0.14)";
+      ctx.fillStyle = palette.gridDot;
       for (let gx = offsetX; gx < w; gx += gridStep) {
         for (let gy = offsetY; gy < h; gy += gridStep) {
           ctx.beginPath();
@@ -614,23 +774,15 @@ export function ObsidianGraphCanvas({
           ctx.setLineDash([4 / zoom, 3 / zoom]);
         }
         if (isIncident) {
-          ctx.strokeStyle = isDark
-            ? "rgba(226, 142, 92, 0.92)"
-            : "rgba(181, 104, 64, 0.85)";
+          ctx.strokeStyle = palette.edgeActive;
           ctx.lineWidth = Math.max(1.2, 1.8 / Math.sqrt(zoom));
-          ctx.shadowColor = isDark
-            ? "rgba(226, 142, 92, 0.48)"
-            : "rgba(181, 104, 64, 0.42)";
+          ctx.shadowColor = palette.edgeShadow;
           ctx.shadowBlur = 7;
         } else if (isDimmed) {
-          ctx.strokeStyle = isDark
-            ? "rgba(226, 178, 144, 0.08)"
-            : "rgba(104, 72, 50, 0.07)";
+          ctx.strokeStyle = palette.edgeDim;
           ctx.lineWidth = Math.max(0.7, 0.95 / Math.sqrt(zoom));
         } else {
-          ctx.strokeStyle = isDark
-            ? "rgba(226, 178, 144, 0.24)"
-            : "rgba(104, 72, 50, 0.22)";
+          ctx.strokeStyle = palette.edgeNormal;
           ctx.lineWidth = Math.max(0.85, 1.1 / Math.sqrt(zoom));
         }
         ctx.stroke();
@@ -642,7 +794,7 @@ export function ObsidianGraphCanvas({
         const isFocus = focusId === node.id;
         const isNeighbor = Boolean(neighborSet?.has(node.id));
         const isDimmed = focusId !== null && !isFocus && !isNeighbor;
-        const isCopperHub =
+        const isHubAccent =
           isFocus ||
           isNeighbor ||
           (!node.unresolved && (node.degree >= 3 || node.tags.length > 0));
@@ -653,9 +805,7 @@ export function ObsidianGraphCanvas({
         if (isFocus) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, node.radius + 5.5 / zoom, 0, Math.PI * 2);
-          ctx.fillStyle = isDark
-            ? "rgba(217, 138, 92, 0.28)"
-            : "rgba(181, 104, 64, 0.22)";
+          ctx.fillStyle = palette.focusHalo;
           ctx.fill();
         }
 
@@ -663,42 +813,26 @@ export function ObsidianGraphCanvas({
         ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
 
         if (node.unresolved) {
-          ctx.fillStyle = isDark
-            ? "rgba(28, 21, 18, 0.90)"
-            : "rgba(250, 246, 241, 0.86)";
+          ctx.fillStyle = palette.unresolvedBg;
           ctx.fill();
           ctx.setLineDash([3 / zoom, 2.5 / zoom]);
           ctx.strokeStyle = isFocus
-            ? isDark
-              ? "#F0B084"
-              : "#7C3B1A"
-            : isDark
-              ? "rgba(223, 142, 92, 0.78)"
-              : "rgba(158, 82, 42, 0.72)";
+            ? palette.unresolvedFocusBorder
+            : palette.unresolvedBorder;
           ctx.lineWidth = Math.max(1, 1.4 / Math.sqrt(zoom));
           ctx.stroke();
         } else {
-          ctx.fillStyle = isDark
-            ? isCopperHub
-              ? "#D98A5C"
-              : "#9A7D6A"
-            : isCopperHub
-              ? "#B56840"
-              : "#4A3426";
+          ctx.fillStyle = isHubAccent ? palette.hubNode : palette.regularNode;
           if (isFocus || isNeighbor) {
-            ctx.shadowColor = isDark
-              ? "rgba(217, 138, 92, 0.45)"
-              : "rgba(158, 82, 42, 0.35)";
+            ctx.shadowColor = palette.nodeShadow;
             ctx.shadowBlur = 8;
           }
           ctx.fill();
 
           ctx.shadowBlur = 0;
           ctx.strokeStyle = isFocus
-            ? "#FFFAF4"
-            : isDark
-              ? "rgba(255, 240, 224, 0.56)"
-              : "rgba(255, 250, 244, 0.72)";
+            ? palette.nodeFocusStroke
+            : palette.nodeStroke;
           ctx.lineWidth = isFocus
             ? Math.max(1.5, 2 / Math.sqrt(zoom))
             : Math.max(0.85, 1.15 / Math.sqrt(zoom));
@@ -749,26 +883,18 @@ export function ObsidianGraphCanvas({
           const boxH = baseFontSize + padY * 2;
           const bx = node.x - boxW / 2;
           const by = labelY - padY;
-          ctx.fillStyle = isDark
-            ? "rgba(24, 18, 15, 0.94)"
-            : "rgba(250, 246, 241, 0.92)";
-          ctx.strokeStyle = isDark
-            ? "rgba(218, 138, 86, 0.48)"
-            : "rgba(158, 82, 42, 0.35)";
+          ctx.fillStyle = palette.labelBg;
+          ctx.strokeStyle = palette.labelBorder;
           ctx.lineWidth = 0.9 / zoom;
           ctx.beginPath();
           ctx.roundRect(bx, by, boxW, boxH, 5 / zoom);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = isDark ? "#F5EFE8" : "#1A120D";
+          ctx.fillStyle = palette.labelFocusText;
         } else {
-          ctx.fillStyle = isDark
-            ? node.unresolved
-              ? "#B8A89A"
-              : "#F0E6DC"
-            : node.unresolved
-              ? "#6A5344"
-              : "#2D1E15";
+          ctx.fillStyle = node.unresolved
+            ? palette.labelUnresolved
+            : palette.labelText;
         }
 
         ctx.fillText(labelText, node.x, labelY);

@@ -139,6 +139,7 @@ class SkillLoaderService:
     ) -> None:
         self._db = db
         self._repo_root = repo_root
+        self._workspace_overridden = workspace_skills_dir is not None
         self._workspace_skills_dir = (
             workspace_skills_dir if workspace_skills_dir is not None else (repo_root / ".agents" / "skills")
         )
@@ -157,8 +158,12 @@ class SkillLoaderService:
             ("workspace", self._workspace_skills_dir),
         ]
         if self._active_project_root is not None:
+            resolved_active = self._active_project_root.resolve(strict=False)
+            resolved_repo = self._repo_root.resolve(strict=False)
             proj_skills = self._active_project_root / ".agents" / "skills"
-            if proj_skills.resolve(strict=False) != self._workspace_skills_dir.resolve(strict=False):
+            if proj_skills.resolve(strict=False) != self._workspace_skills_dir.resolve(strict=False) and not (
+                self._workspace_overridden and resolved_active == resolved_repo
+            ):
                 roots.append(("project", proj_skills))
         if (
             self._global_skills_dir is not None

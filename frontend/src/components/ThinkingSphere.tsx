@@ -214,16 +214,32 @@ export function ThinkingSphere({
   const readyTextRef = useRef(readyText);
   readyTextRef.current = readyText;
 
+  const themeVariant = useHubStore((s) => s.themeVariant);
   const themeMode = useHubStore((s) => s.themeMode);
   const resolvedColor = useMemo(() => {
-    if (themeMode !== "dark") return color;
     const upper = color.trim().toUpperCase();
-    if (upper === "#3B2418") return "#EFE2D4";
-    if (upper === "#7C3B1A" || upper === "#8C4A28" || upper === "#9E522A") {
+    const isWarmAccent =
+      upper === "#7C3B1A" || upper === "#8C4A28" || upper === "#9E522A";
+    const isDefaultInk = upper === "#3B2418";
+
+    if (themeVariant === "alabaster") {
+      if (isDefaultInk) return themeMode === "dark" ? "#E2E8F0" : "#1F2F42";
+      if (isWarmAccent) return themeMode === "dark" ? "#93B4D8" : "#2E435A";
+      return color;
+    }
+    if (themeVariant === "apple") {
+      if (isDefaultInk) return themeMode === "dark" ? "#E6F2FF" : "#0A2A5E";
+      if (isWarmAccent) return themeMode === "dark" ? "#5AACFF" : "#007AFF";
+      return color;
+    }
+
+    if (themeMode !== "dark") return color;
+    if (isDefaultInk) return "#EFE2D4";
+    if (isWarmAccent) {
       return "#E29B6C";
     }
     return color;
-  }, [color, themeMode]);
+  }, [color, themeMode, themeVariant]);
 
   const colorRgb = useMemo(
     () => parseCssColorToRgb01(resolvedColor, null),
@@ -708,8 +724,13 @@ export function ThinkingSphere({
           </span>
         ) : (
           <div className="relative flex h-12 w-12 items-center justify-center">
-            <span className="absolute inset-0 rounded-full border border-[#9E522A]/45 bg-[rgba(158,82,42,0.12)] dark:border-[#DF8E5C]/55 dark:bg-[rgba(226,155,108,0.18)]" />
-            <span className="h-5 w-5 rounded-full bg-gradient-to-br from-[#B56840] to-[#3B2418] opacity-85 dark:from-[#EFE2D4] dark:to-[#E29B6C]" />
+            <span className="absolute inset-0 rounded-full border border-[rgb(var(--hub-accent))]/45 bg-[rgb(var(--hub-accent))]/15" />
+            <span
+              className="h-5 w-5 rounded-full opacity-90"
+              style={{
+                background: `radial-gradient(circle at 35% 35%, ${resolvedColor}, rgb(var(--hub-accent)))`,
+              }}
+            />
           </div>
         )}
       </div>

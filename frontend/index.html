@@ -9,7 +9,13 @@
         try {
           var v = localStorage.getItem("omniai_theme_v2_variant");
           var m = localStorage.getItem("omniai_theme_v2_mode");
-          var variant = v === "smoked" ? v : "smoked";
+          var allowPersonal = true;
+          var variant =
+            v === "smoked" ||
+            v === "alabaster" ||
+            (allowPersonal && v === "apple")
+              ? v
+              : "smoked";
           var mode = m === "light" || m === "dark" ? m : "light";
           var root = document.documentElement;
           root.dataset.themeVariant = variant;

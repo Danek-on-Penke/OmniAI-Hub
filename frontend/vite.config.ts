@@ -187,9 +187,36 @@ function localMonacoWorkersPlugin(): Plugin {
   };
 }
 
+function personalThemesIsolationPlugin(): Plugin {
+  const isDisabled = process.env.VITE_ENABLE_PERSONAL_THEMES === "false";
+  const PERSONAL_APPLE_ASSET_RE =
+    /(?:personal-apple-liquid\.css|apple-liquid-(?:light|dark)-bg\.(?:jpg|jpeg|png|webp))(?:\?.*)?$/i;
+  const STUB_ASSET_ID = "\0omniai-personal-disabled";
+
+  return {
+    name: "omniai-personal-themes-isolation",
+    enforce: "pre",
+    transformIndexHtml(html) {
+      if (!isDisabled) return html;
+      return html.replace("var allowPersonal = true;", "var allowPersonal = false;");
+    },
+    resolveId(source) {
+      if (!isDisabled) return null;
+      const clean = source.replace(/\\/g, "/");
+      if (!PERSONAL_APPLE_ASSET_RE.test(clean)) return null;
+      return STUB_ASSET_ID;
+    },
+    load(id) {
+      if (id === STUB_ASSET_ID) return "export default null;";
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    personalThemesIsolationPlugin(),
     devSessionBridgePlugin(),
     stripMonacoCdnDefaultsPlugin(),
     localMonacoWorkersPlugin(),

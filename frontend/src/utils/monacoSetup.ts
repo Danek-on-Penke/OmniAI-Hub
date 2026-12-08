@@ -3,13 +3,38 @@
 import { loader, type Monaco } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import workerUrls from "virtual:monaco-workers";
+import type { ThemeMode, ThemeVariant } from "../store/useHubStore";
 
 export const SMOKED_QUARTZ_LIGHT_THEME = "smoked-quartz-light";
 export const SMOKED_QUARTZ_DARK_THEME = "smoked-quartz-dark";
 export const SMOKED_QUARTZ_THEME_NAME = SMOKED_QUARTZ_LIGHT_THEME;
 
-export function getSmokedQuartzMonacoTheme(mode: "light" | "dark"): string {
+export const ALABASTER_OPTICS_LIGHT_THEME = "alabaster-optics-light";
+export const ALABASTER_OPTICS_DARK_THEME = "alabaster-optics-dark";
+export const APPLE_LIQUID_LIGHT_THEME = "apple-liquid-light";
+export const APPLE_LIQUID_DARK_THEME = "apple-liquid-dark";
+
+const MONACO_THEME_MAP: Record<ThemeVariant, Record<ThemeMode, string>> = {
+  smoked: {
+    light: SMOKED_QUARTZ_LIGHT_THEME,
+    dark: SMOKED_QUARTZ_DARK_THEME,
+  },
+  alabaster: {
+    light: ALABASTER_OPTICS_LIGHT_THEME,
+    dark: ALABASTER_OPTICS_DARK_THEME,
+  },
+  apple: {
+    light: APPLE_LIQUID_LIGHT_THEME,
+    dark: APPLE_LIQUID_DARK_THEME,
+  },
+};
+
+export function getSmokedQuartzMonacoTheme(mode: ThemeMode): string {
   return mode === "dark" ? SMOKED_QUARTZ_DARK_THEME : SMOKED_QUARTZ_LIGHT_THEME;
+}
+
+export function getMonacoTheme(variant: ThemeVariant, mode: ThemeMode): string {
+  return MONACO_THEME_MAP[variant]?.[mode] ?? getSmokedQuartzMonacoTheme(mode);
 }
 
 let initialized = false;
@@ -156,6 +181,166 @@ export function ensureSmokedQuartzMonacoTheme(monacoInstance: Monaco): void {
       "scrollbarSlider.background": "#E2B29028",
       "scrollbarSlider.hoverBackground": "#DF8E5C55",
       "scrollbarSlider.activeBackground": "#DF8E5C88",
+    },
+  });
+
+  monacoInstance.editor.defineTheme(ALABASTER_OPTICS_LIGHT_THEME, {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "14171C", background: "F5F7FA" },
+      { token: "comment", foreground: "6B7480", fontStyle: "italic" },
+      { token: "keyword", foreground: "1F4E8C", fontStyle: "bold" },
+      { token: "keyword.control", foreground: "1F4E8C", fontStyle: "bold" },
+      { token: "storage", foreground: "2E435A", fontStyle: "bold" },
+      { token: "type", foreground: "5B3B96" },
+      { token: "type.identifier", foreground: "5B3B96" },
+      { token: "string", foreground: "0F6E4E" },
+      { token: "number", foreground: "8C4A12" },
+      { token: "constant", foreground: "2E435A" },
+      { token: "operator", foreground: "2E435A" },
+    ],
+    colors: {
+      "editor.background": "#F5F7FA",
+      "editor.foreground": "#14171C",
+      "editorCursor.foreground": "#2E435A",
+      "editor.lineHighlightBackground": "#E7EDF499",
+      "editor.selectionBackground": "#2E435A29",
+      "editor.inactiveSelectionBackground": "#2E435A16",
+      "editorLineNumber.foreground": "#7D8896",
+      "editorLineNumber.activeForeground": "#2E435A",
+      "editorGutter.background": "#EDF1F6",
+      "editorWidget.background": "#F8FAFC",
+      "editorWidget.border": "#C2CBD6",
+      "editorHoverWidget.background": "#FFFFFF",
+      "editorHoverWidget.border": "#C2CBD6",
+      "editorSuggestWidget.background": "#FFFFFF",
+      "editorSuggestWidget.border": "#C2CBD6",
+      "editorSuggestWidget.selectedBackground": "#2E435A1A",
+      "diffEditor.insertedTextBackground": "#15803D1F",
+      "diffEditor.removedTextBackground": "#B91C1C1F",
+      "scrollbarSlider.background": "#2E435A24",
+      "scrollbarSlider.hoverBackground": "#2E435A48",
+    },
+  });
+
+  monacoInstance.editor.defineTheme(ALABASTER_OPTICS_DARK_THEME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "EDF2F7", background: "11151B" },
+      { token: "comment", foreground: "8892A0", fontStyle: "italic" },
+      { token: "keyword", foreground: "93B4D8", fontStyle: "bold" },
+      { token: "keyword.control", foreground: "93B4D8", fontStyle: "bold" },
+      { token: "storage", foreground: "7DA2CB", fontStyle: "bold" },
+      { token: "type", foreground: "C4B5FD" },
+      { token: "string", foreground: "86EFAC" },
+      { token: "number", foreground: "FCD34D" },
+      { token: "constant", foreground: "7DD3FC" },
+      { token: "operator", foreground: "93B4D8" },
+    ],
+    colors: {
+      "editor.background": "#11151B",
+      "editor.foreground": "#EDF2F7",
+      "editorCursor.foreground": "#9CB8D6",
+      "editor.lineHighlightBackground": "#1A2029",
+      "editor.selectionBackground": "#587A9E44",
+      "editor.inactiveSelectionBackground": "#587A9E24",
+      "editorLineNumber.foreground": "#667486",
+      "editorLineNumber.activeForeground": "#9CB8D6",
+      "editorGutter.background": "#0E1116",
+      "editorWidget.background": "#161B23",
+      "editorWidget.border": "#445060",
+      "editorHoverWidget.background": "#1A2029",
+      "editorHoverWidget.border": "#445060",
+      "editorSuggestWidget.background": "#1A2029",
+      "editorSuggestWidget.border": "#445060",
+      "editorSuggestWidget.selectedBackground": "#587A9E36",
+      "diffEditor.insertedTextBackground": "#22C55E24",
+      "diffEditor.removedTextBackground": "#EF444424",
+      "scrollbarSlider.background": "#9CB8D624",
+      "scrollbarSlider.hoverBackground": "#9CB8D64D",
+    },
+  });
+
+  monacoInstance.editor.defineTheme(APPLE_LIQUID_LIGHT_THEME, {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "0B0D12", background: "F5F9FD" },
+      { token: "comment", foreground: "6C7986", fontStyle: "italic" },
+      { token: "keyword", foreground: "9B2393", fontStyle: "bold" },
+      { token: "keyword.control", foreground: "9B2393", fontStyle: "bold" },
+      { token: "storage", foreground: "9B2393", fontStyle: "bold" },
+      { token: "type", foreground: "3900A0" },
+      { token: "type.identifier", foreground: "3900A0" },
+      { token: "class.name", foreground: "3900A0", fontStyle: "bold" },
+      { token: "string", foreground: "C41A16" },
+      { token: "number", foreground: "1C00CF" },
+      { token: "constant", foreground: "007AFF" },
+      { token: "operator", foreground: "0B0D12" },
+    ],
+    colors: {
+      "editor.background": "#F5F9FD",
+      "editor.foreground": "#0B0D12",
+      "editorCursor.foreground": "#007AFF",
+      "editor.lineHighlightBackground": "#E5F0FC99",
+      "editor.selectionBackground": "#007AFF29",
+      "editor.inactiveSelectionBackground": "#007AFF14",
+      "editorLineNumber.foreground": "#8694A6",
+      "editorLineNumber.activeForeground": "#007AFF",
+      "editorGutter.background": "#EDF4FC",
+      "editorWidget.background": "#FFFFFF",
+      "editorWidget.border": "#D1DFEE",
+      "editorHoverWidget.background": "#FFFFFF",
+      "editorHoverWidget.border": "#D1DFEE",
+      "editorSuggestWidget.background": "#FFFFFF",
+      "editorSuggestWidget.border": "#D1DFEE",
+      "editorSuggestWidget.selectedBackground": "#007AFF1C",
+      "diffEditor.insertedTextBackground": "#15803D1F",
+      "diffEditor.removedTextBackground": "#D700151F",
+      "scrollbarSlider.background": "#007AFF24",
+      "scrollbarSlider.hoverBackground": "#007AFF4C",
+    },
+  });
+
+  monacoInstance.editor.defineTheme(APPLE_LIQUID_DARK_THEME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "F3F7FC", background: "0D121E" },
+      { token: "comment", foreground: "7F91AB", fontStyle: "italic" },
+      { token: "keyword", foreground: "FC5FA3", fontStyle: "bold" },
+      { token: "keyword.control", foreground: "FC5FA3", fontStyle: "bold" },
+      { token: "storage", foreground: "FC5FA3", fontStyle: "bold" },
+      { token: "type", foreground: "5DD8FF" },
+      { token: "type.identifier", foreground: "5DD8FF" },
+      { token: "string", foreground: "FC6A5D" },
+      { token: "number", foreground: "D0BF69" },
+      { token: "constant", foreground: "5AACFF" },
+      { token: "operator", foreground: "A1B6D4" },
+    ],
+    colors: {
+      "editor.background": "#0D121E",
+      "editor.foreground": "#F3F7FC",
+      "editorCursor.foreground": "#0A84FF",
+      "editor.lineHighlightBackground": "#172034",
+      "editor.selectionBackground": "#0A84FF42",
+      "editor.inactiveSelectionBackground": "#0A84FF22",
+      "editorLineNumber.foreground": "#5B6D88",
+      "editorLineNumber.activeForeground": "#0A84FF",
+      "editorGutter.background": "#0A0E18",
+      "editorWidget.background": "#121828",
+      "editorWidget.border": "#2E3E5C",
+      "editorHoverWidget.background": "#161E32",
+      "editorHoverWidget.border": "#2E3E5C",
+      "editorSuggestWidget.background": "#161E32",
+      "editorSuggestWidget.border": "#2E3E5C",
+      "editorSuggestWidget.selectedBackground": "#0A84FF38",
+      "diffEditor.insertedTextBackground": "#22C55E24",
+      "diffEditor.removedTextBackground": "#FF453A24",
+      "scrollbarSlider.background": "#5AACFF26",
+      "scrollbarSlider.hoverBackground": "#5AACFF52",
     },
   });
 }

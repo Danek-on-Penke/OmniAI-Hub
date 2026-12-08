@@ -27,6 +27,7 @@ import {
 } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import {
+  ENABLE_PERSONAL_THEMES,
   NEW_CHAT_DRAFT_KEY,
   useHubStore,
   type MemoryTab,
@@ -41,11 +42,21 @@ import type {
 import type { WsEventEnvelope } from "./types/ws";
 import { initLiquidGlass } from "./utils/liquidGlass";
 
-const DARK_WALLPAPER_MODULES = import.meta.glob<string>(
-  "./assets/smoked-quartz-dark-bg.{jpg,jpeg,png,webp}",
+const PUBLIC_WALLPAPER_MODULES = import.meta.glob<string>(
+  "./assets/{smoked-quartz-dark-bg,alabaster-optics-light-bg,alabaster-optics-dark-bg}.{jpg,jpeg,png,webp}",
   { eager: true, import: "default" },
 );
-const smokedQuartzDarkBg = Object.values(DARK_WALLPAPER_MODULES)[0] ?? null;
+
+function resolvePublicWallpaper(stem: string): string | null {
+  const match = Object.entries(PUBLIC_WALLPAPER_MODULES).find(([filePath]) =>
+    filePath.includes(`/${stem}.`),
+  );
+  return match?.[1] ?? null;
+}
+
+const smokedQuartzDarkBg = resolvePublicWallpaper("smoked-quartz-dark-bg");
+const alabasterLightBg = resolvePublicWallpaper("alabaster-optics-light-bg");
+const alabasterDarkBg = resolvePublicWallpaper("alabaster-optics-dark-bg");
 
 export function App() {
   const queryClient = useQueryClient();
@@ -145,16 +156,147 @@ export function App() {
   }, [nowClock]);
   const wsClientRef = useRef<HubWebSocketClient | null>(null);
   const wallRef = useRef<HTMLDivElement | null>(null);
-  const isSmoked = themeVariant === "smoked";
-  const isSmokedLight = isSmoked && themeMode === "light";
-  const isSmokedDark = isSmoked && themeMode === "dark";
+  const [appleWalls, setAppleWalls] = useState<{
+    light: string | null;
+    dark: string | null;
+  }>({ light: null, dark: null });
 
   useEffect(() => {
-    if (authStatus !== "ready" || !isSmoked) return;
+    if (!ENABLE_PERSONAL_THEMES) return;
+    let active = true;
+    void Promise.all([
+      import("./assets/apple-liquid-light-bg.jpg"),
+      import("./assets/apple-liquid-dark-bg.jpg"),
+    ])
+      .then(([lightMod, darkMod]) => {
+        if (active) {
+          setAppleWalls({ light: lightMod.default, dark: darkMod.default });
+        }
+      })
+      .catch(() => {
+        // Fallback to Apple CSS gradient when wallpaper asset is absent
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activeAppleWall =
+    themeVariant === "apple" ? appleWalls[themeMode] : null;
+
+  const wallStyle = useMemo((): React.CSSProperties | undefined => {
+    if (themeVariant === "smoked") {
+      if (themeMode === "light") {
+        return {
+          backgroundColor: "#d3c9bc",
+          backgroundImage: `url("${smokedQuartzBg}")`,
+          backgroundPosition: "0 0",
+          backgroundSize: "100% 100%",
+          backgroundRepeat: "no-repeat",
+          filter: "brightness(0.91) contrast(1.04)",
+        };
+      }
+      return smokedQuartzDarkBg
+        ? {
+            backgroundColor: "#0e0a08",
+            backgroundImage: `url("${smokedQuartzDarkBg}")`,
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          }
+        : {
+            backgroundColor: "#0d0907",
+            backgroundImage:
+              "radial-gradient(46% 52% at 14% 28%, rgba(196, 113, 66, 0.24), transparent 64%), radial-gradient(50% 40% at 86% 12%, rgba(230, 158, 112, 0.16), transparent 60%), radial-gradient(54% 44% at 54% 92%, rgba(142, 68, 32, 0.22), transparent 64%), linear-gradient(135deg, #16100d 0%, #0b0806 54%, #18110d 100%)",
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          };
+    }
+
+    if (themeVariant === "alabaster") {
+      if (themeMode === "light") {
+        return alabasterLightBg
+          ? {
+              backgroundColor: "#dce2e8",
+              backgroundImage: `url("${alabasterLightBg}")`,
+              backgroundPosition: "0 0",
+              backgroundSize: "100% 100%",
+              backgroundRepeat: "no-repeat",
+            }
+          : {
+              backgroundColor: "#e3e8ee",
+              backgroundImage:
+                "radial-gradient(48% 52% at 16% 24%, rgba(120, 148, 178, 0.28), transparent 66%), radial-gradient(46% 42% at 86% 14%, rgba(255, 255, 255, 0.72), transparent 62%), linear-gradient(135deg, #eef2f6 0%, #dce3eb 54%, #cbd5e1 100%)",
+              backgroundPosition: "0 0",
+              backgroundSize: "100% 100%",
+              backgroundRepeat: "no-repeat",
+            };
+      }
+      return alabasterDarkBg
+        ? {
+            backgroundColor: "#0c0f14",
+            backgroundImage: `url("${alabasterDarkBg}")`,
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          }
+        : {
+            backgroundColor: "#0e1116",
+            backgroundImage:
+              "radial-gradient(46% 52% at 16% 26%, rgba(88, 122, 158, 0.22), transparent 64%), radial-gradient(48% 40% at 86% 12%, rgba(148, 163, 184, 0.14), transparent 60%), linear-gradient(135deg, #141922 0%, #0b0e13 55%, #161b24 100%)",
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          };
+    }
+
+    if (themeVariant === "apple" && ENABLE_PERSONAL_THEMES) {
+      if (themeMode === "light") {
+        return appleWalls.light
+          ? {
+              backgroundColor: "#cfe0f5",
+              backgroundImage: `url("${appleWalls.light}")`,
+              backgroundPosition: "0 0",
+              backgroundSize: "100% 100%",
+              backgroundRepeat: "no-repeat",
+            }
+          : {
+              backgroundColor: "#d8e6f8",
+              backgroundImage:
+                "radial-gradient(48% 52% at 18% 22%, rgba(51, 149, 255, 0.34), transparent 64%), radial-gradient(46% 44% at 82% 16%, rgba(130, 195, 255, 0.42), transparent 60%), radial-gradient(50% 46% at 52% 88%, rgba(168, 212, 255, 0.36), transparent 64%), linear-gradient(145deg, #eef5ff 0%, #d6e6fa 50%, #c5dbf8 100%)",
+              backgroundPosition: "0 0",
+              backgroundSize: "100% 100%",
+              backgroundRepeat: "no-repeat",
+            };
+      }
+      return appleWalls.dark
+        ? {
+            backgroundColor: "#080c18",
+            backgroundImage: `url("${appleWalls.dark}")`,
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          }
+        : {
+            backgroundColor: "#090e1b",
+            backgroundImage:
+              "radial-gradient(48% 52% at 16% 24%, rgba(10, 132, 255, 0.30), transparent 64%), radial-gradient(46% 42% at 84% 14%, rgba(59, 155, 255, 0.20), transparent 60%), linear-gradient(145deg, #0d1529 0%, #070b14 56%, #0f1a33 100%)",
+            backgroundPosition: "0 0",
+            backgroundSize: "100% 100%",
+            backgroundRepeat: "no-repeat",
+          };
+    }
+
+    return undefined;
+  }, [appleWalls, themeMode, themeVariant]);
+
+  useEffect(() => {
+    if (authStatus !== "ready") return;
     const wallEl = wallRef.current;
     if (!wallEl) return;
     return initLiquidGlass(wallEl, ".lg-glass");
-  }, [authStatus, isSmoked, themeMode]);
+  }, [authStatus, themeVariant, themeMode, activeAppleWall]);
 
   const handleSendPtyInput = useCallback(
     (runId: string, dagTaskId: string, data: string) =>
@@ -963,35 +1105,7 @@ export function App() {
         ref={wallRef}
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
-        style={
-          isSmokedLight
-            ? {
-                backgroundColor: "#d3c9bc",
-                backgroundImage: `url("${smokedQuartzBg}")`,
-                backgroundPosition: "0 0",
-                backgroundSize: "100% 100%",
-                backgroundRepeat: "no-repeat",
-                filter: "brightness(0.91) contrast(1.04)",
-              }
-            : isSmokedDark
-              ? smokedQuartzDarkBg
-                ? {
-                    backgroundColor: "#0e0a08",
-                    backgroundImage: `url("${smokedQuartzDarkBg}")`,
-                    backgroundPosition: "0 0",
-                    backgroundSize: "100% 100%",
-                    backgroundRepeat: "no-repeat",
-                  }
-                : {
-                    backgroundColor: "#0d0907",
-                    backgroundImage:
-                      "radial-gradient(46% 52% at 14% 28%, rgba(196, 113, 66, 0.24), transparent 64%), radial-gradient(50% 40% at 86% 12%, rgba(230, 158, 112, 0.16), transparent 60%), radial-gradient(54% 44% at 54% 92%, rgba(142, 68, 32, 0.22), transparent 64%), linear-gradient(135deg, #16100d 0%, #0b0806 54%, #18110d 100%)",
-                    backgroundPosition: "0 0",
-                    backgroundSize: "100% 100%",
-                    backgroundRepeat: "no-repeat",
-                  }
-              : undefined
-        }
+        style={wallStyle}
       />
 
       <div className="relative z-[1] flex h-full w-full gap-5 overflow-hidden p-5">
