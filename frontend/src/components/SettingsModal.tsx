@@ -4,9 +4,12 @@ import {
   Activity,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Cpu,
+  Database,
   Globe,
   KeyRound,
   Languages,
@@ -14,9 +17,11 @@ import {
   Lock,
   Moon,
   Palette,
+  Plus,
   Puzzle,
   RefreshCw,
   RotateCcw,
+  Search,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -27,7 +32,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { GlassCheckbox } from "./GlassCheckbox";
 import {
   ENABLE_PERSONAL_THEMES,
@@ -37,13 +42,20 @@ import {
   type ThemeVariant,
 } from "../store/useHubStore";
 import type {
+  CatalogListResponse,
+  CatalogSyncResponse,
   Contour,
+  CustomProviderIngestRequest,
+  CustomProviderIngestResponse,
   DevicePairCodeResponse,
+  DiscoveredModelItem,
   GeoCheckResult,
   HandoffClientInfo,
+  OriginCountryCode,
   PairedDeviceInfo,
   PairingStartResponse,
   PingResult,
+  ProviderKeysStatusResponse,
   ProviderLimitProfileUpdate,
   ProviderStatus,
   ProxyPolicy,
@@ -108,6 +120,46 @@ interface SettingsModalProps {
   onStartExtensionPairing: () => Promise<PairingStartResponse>;
   onRevokeHandoffClient: (clientId: string) => Promise<void>;
   onRefreshHandoffClients: () => Promise<void>;
+  catalogSummary?: CatalogListResponse;
+  onSyncCatalog?: (providerId?: string) => Promise<CatalogSyncResponse>;
+  onToggleCatalogModel?: (
+    modelId: string,
+    enabled: boolean,
+  ) => Promise<DiscoveredModelItem>;
+  onIngestCustomProvider?: (
+    body: CustomProviderIngestRequest,
+  ) => Promise<CustomProviderIngestResponse>;
+  onSaveProviderKeys?: (
+    providerId: string,
+    apiKeys: string[],
+    append: boolean,
+  ) => Promise<ProviderKeysStatusResponse>;
+  onDeleteProviderKeySlot?: (
+    providerId: string,
+    keySlot: string,
+  ) => Promise<ProviderKeysStatusResponse>;
+}
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000_000) {
+    return `${(tokens / 1_000_000_000).toFixed(2)}B`;
+  }
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}K`;
+  }
+  return String(tokens);
+}
+
+function formatCtxShort(ctx: number): string {
+  if (!ctx || ctx <= 0) return "—";
+  if (ctx >= 1_000_000) {
+    const m = ctx / 1_000_000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  return `${Math.max(1, Math.round(ctx / 1000))}K`;
 }
 
 const CONTOUR_HUMAN: Record<Contour, string> = {
@@ -263,6 +315,12 @@ export function SettingsModal({
   onStartExtensionPairing,
   onRevokeHandoffClient,
   onRefreshHandoffClients,
+  catalogSummary,
+  onSyncCatalog,
+  onToggleCatalogModel,
+  onIngestCustomProvider,
+  onSaveProviderKeys,
+  onDeleteProviderKeySlot,
 }: SettingsModalProps) {
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
@@ -303,6 +361,50 @@ export function SettingsModal({
   const [remotePairCodeDraft, setRemotePairCodeDraft] = useState("");
   const [claimingRemote, setClaimingRemote] = useState(false);
   const [remoteStatusOk, setRemoteStatusOk] = useState<string | null>(null);
+  const [catalogSyncing, setCatalogSyncing] = useState(false);
+  const [catalogBanner, setCatalogBanner] = useState<string | null>(null);
+  const [ingestModalOpen, setIngestModalOpen] = useState(false);
+  const [ingestName, setIngestName] = useState("");
+  const [ingestBaseUrl, setIngestBaseUrl] = useState("");
+  const [ingestKeysText, setIngestKeysText] = useState("");
+  const [ingestFreeTier, setIngestFreeTier] = useState(true);
+  const [ingestOrigin, setIngestOrigin] = useState<"" | OriginCountryCode>("");
+  const [ingestBusy, setIngestBusy] = useState(false);
+  const [multiKeyOpenByProvider, setMultiKeyOpenByProvider] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedModelsProviderId, setExpandedModelsProviderId] = useState<
+    string | null
+  >(null);
+  const [providerModelSearch, setProviderModelSearch] = useState<
+    Record<string, string>
+  >({});
+  const [togglingModelId, setTogglingModelId] = useState<string | null>(null);
+
+  const liveCatalogCounters = useMemo(() => {
+    let provTotal = 0;
+    let provFree = 0;
+    for (const p of providers) {
+      if (p.id === "mock" || p.id === "mock_cli") continue;
+      for (const m of p.models) {
+        provTotal += 1;
+        if (m.is_free || m.cost_tier === "local_free") {
+          provFree += 1;
+        }
+      }
+    }
+    return {
+      totalModels: Math.max(
+        provTotal,
+        catalogSummary?.total_catalog_models ?? 0,
+      ),
+      freeModels: Math.max(
+        provFree,
+        catalogSummary?.available_free_models ?? 0,
+      ),
+      freeTokensPool: catalogSummary?.available_free_tokens_pool ?? 0,
+    };
+  }, [catalogSummary, providers]);
 
   useEffect(() => {
     if (!userProfile) return;
@@ -354,20 +456,117 @@ export function SettingsModal({
 
   if (!open) return null;
 
-  const handleSaveKey = async (providerId: string) => {
-    const val = (secretDrafts[providerId] ?? "").trim();
-    if (!val) return;
+  const handleSaveKey = async (providerId: string, appendMode = false) => {
+    const raw = secretDrafts[providerId] ?? "";
+    const lines = raw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
     setBusyProviderId(providerId);
     setActionError(null);
     try {
-      await onSaveSecret(providerId, val);
+      if (onSaveProviderKeys && (lines.length > 1 || appendMode)) {
+        await onSaveProviderKeys(providerId, lines, appendMode);
+      } else {
+        await onSaveSecret(providerId, lines.join("\n"));
+      }
       setSecretDrafts((prev) => ({ ...prev, [providerId]: "" }));
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "Ошибка сохранения ключа",
+        err instanceof Error ? err.message : "Ошибка сохранения ключей",
       );
     } finally {
       setBusyProviderId(null);
+    }
+  };
+
+  const handleRemoveKeySlot = async (providerId: string, keySlot: string) => {
+    if (!onDeleteProviderKeySlot) return;
+    setBusyProviderId(providerId);
+    setActionError(null);
+    try {
+      await onDeleteProviderKeySlot(providerId, keySlot);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка удаления слота ключа",
+      );
+    } finally {
+      setBusyProviderId(null);
+    }
+  };
+
+  const handleSyncCatalogClick = async () => {
+    if (!onSyncCatalog) return;
+    setCatalogSyncing(true);
+    setActionError(null);
+    setCatalogBanner(null);
+    try {
+      const res = await onSyncCatalog();
+      setCatalogBanner(
+        `Синхронизировано каналов: ${res.synced_providers} · В каталоге: ${res.total_discovered} мод. · Бесплатных: ${res.available_free_models}`,
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка синхронизации каталога",
+      );
+    } finally {
+      setCatalogSyncing(false);
+    }
+  };
+
+  const handleIngestSubmit = async () => {
+    if (!onIngestCustomProvider) return;
+    const cleanName = ingestName.trim();
+    const cleanUrl = ingestBaseUrl.trim();
+    if (!cleanName || !cleanUrl) {
+      setActionError("Укажите название провайдера и Base URL");
+      return;
+    }
+    const keys = ingestKeysText
+      .split(/\r?\n/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    setIngestBusy(true);
+    setActionError(null);
+    try {
+      const res = await onIngestCustomProvider({
+        name: cleanName,
+        base_url: cleanUrl,
+        api_keys: keys,
+        is_free_tier: ingestFreeTier,
+        origin_country: ingestOrigin || null,
+      });
+      setCatalogBanner(
+        `Подключён «${res.provider.display_name}»: импортировано ${res.imported_models_count} мод. (${res.free_models_count} free), активных ключей: ${res.active_keys_count}`,
+      );
+      setIngestName("");
+      setIngestBaseUrl("");
+      setIngestKeysText("");
+      setIngestModalOpen(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Ошибка подключения OpenAI-совместимого URL",
+      );
+    } finally {
+      setIngestBusy(false);
+    }
+  };
+
+  const handleToggleModelItem = async (modelId: string, enabled: boolean) => {
+    if (!onToggleCatalogModel) return;
+    setTogglingModelId(modelId);
+    setActionError(null);
+    try {
+      await onToggleCatalogModel(modelId, enabled);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка переключения модели",
+      );
+    } finally {
+      setTogglingModelId(null);
     }
   };
 
@@ -606,6 +805,193 @@ export function SettingsModal({
         <div className="flex-1 overflow-y-auto bg-transparent p-6">
           {activeTab === "providers" && (
             <div className="space-y-4">
+              {/* Stage 6A: Dynamic 500+ Model Catalog Sync & 1-Click Auto-Ingest */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]">
+                        <Database className="h-4 w-4" />
+                      </span>
+                      <h3 className="text-xs font-semibold text-hub-text">
+                        Динамический каталог нейросетей и бесплатный пул
+                      </h3>
+                      <span className="tabular-nums rounded-full border border-[#B56840]/35 bg-[rgba(181,104,64,0.12)] px-2.5 py-0.5 text-[11px] font-semibold text-[#8C4A28]">
+                        Найдено моделей: {liveCatalogCounters.totalModels} ·
+                        Бесплатных: {liveCatalogCounters.freeModels}
+                      </span>
+                      {liveCatalogCounters.freeTokensPool > 0 && (
+                        <span className="tabular-nums rounded-full border border-hub-ok/30 bg-hub-okBg px-2.5 py-0.5 text-[11px] font-semibold text-hub-ok">
+                          Бесплатный пул:{" "}
+                          {formatCompactTokens(
+                            liveCatalogCounters.freeTokensPool,
+                          )}{" "}
+                          ток.
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-hub-textMuted">
+                      Авто-дискавери <code className="font-mono">/v1/models</code>{" "}
+                      и <code className="font-mono">/api/tags</code> по OpenRouter
+                      (<code className="font-mono">:free</code>), Groq, Cerebras,
+                      SambaNova, NVIDIA NIM, Hugging Face, GitHub Models, Mistral,
+                      Together, DeepInfra, Chutes, Ollama и LM Studio.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={catalogSyncing || !onSyncCatalog}
+                      onClick={() => void handleSyncCatalogClick()}
+                      className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          catalogSyncing ? "animate-spin" : ""
+                        }`}
+                      />
+                      <span>
+                        {catalogSyncing
+                          ? "Синхронизация..."
+                          : "Синхронизировать каталог (500+ моделей)"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIngestModalOpen((prev) => !prev)}
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-hub-text"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-[#8C4A28]" />
+                      <span>+ Подключить OpenAI-совместимый URL</span>
+                    </button>
+                  </div>
+                </div>
+
+                {catalogBanner && (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-hub-ok/30 bg-hub-okBg/90 px-3 py-2 text-xs text-hub-ok">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{catalogBanner}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCatalogBanner(null)}
+                      aria-label="Скрыть уведомление каталога"
+                      className="rounded-full p-0.5 hover:bg-black/5"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {ingestModalOpen && (
+                  <div className="mt-3.5 rounded-2xl border border-[#B56840]/35 bg-white/55 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-hub-text">
+                        1-клик Auto-Ingest OpenAI-совместимого провайдера
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIngestModalOpen(false)}
+                        className="rounded-full p-1 text-hub-textMuted hover:bg-black/5 hover:text-hub-text"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <label className="flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary">
+                        <span>Название провайдера</span>
+                        <input
+                          type="text"
+                          value={ingestName}
+                          onChange={(e) => setIngestName(e.target.value)}
+                          placeholder="Напр.: Chutes Multi-Key / Local vLLM"
+                          className="glass-input rounded-xl px-3 py-1.5 text-xs text-hub-text"
+                        />
+                      </label>
+
+                      <label className="flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary">
+                        <span>Base URL (проверяется через GET /models)</span>
+                        <input
+                          type="url"
+                          value={ingestBaseUrl}
+                          onChange={(e) => setIngestBaseUrl(e.target.value)}
+                          placeholder="https://llm.chutes.ai/v1 или http://127.0.0.1:8000/v1"
+                          className="glass-input rounded-xl px-3 py-1.5 font-mono text-xs text-hub-text"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="mt-3 flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary">
+                      <span>
+                        Пачка API-ключей (построчно, сохраняются в SecretVault)
+                      </span>
+                      <textarea
+                        rows={3}
+                        value={ingestKeysText}
+                        onChange={(e) => setIngestKeysText(e.target.value)}
+                        placeholder={"sk-key-1...\nsk-key-2...\nsk-key-3..."}
+                        className="glass-input rounded-xl px-3 py-2 font-mono text-xs text-hub-text placeholder:text-hub-textMuted"
+                      />
+                    </label>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-hub-text">
+                          <GlassCheckbox
+                            checked={ingestFreeTier}
+                            disabled={ingestBusy}
+                            onChange={(checked) => setIngestFreeTier(checked)}
+                            ariaLabel="Пометить все модели провайдера как бесплатный тир"
+                          />
+                          <span>Бесплатный пул (is_free_tier)</span>
+                        </label>
+
+                        <label className="flex items-center gap-1.5 text-xs text-hub-textSecondary">
+                          <span>Регион:</span>
+                          <select
+                            value={ingestOrigin}
+                            onChange={(e) =>
+                              setIngestOrigin(
+                                e.target.value as "" | OriginCountryCode,
+                              )
+                            }
+                            className="glass-input rounded-lg px-2 py-1 text-xs text-hub-text"
+                          >
+                            <option value="">Авто по модели</option>
+                            <option value="US">US</option>
+                            <option value="CN">CN</option>
+                            <option value="EU">EU</option>
+                            <option value="RU">RU</option>
+                            <option value="LOCAL">LOCAL</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          ingestBusy ||
+                          !ingestName.trim() ||
+                          !ingestBaseUrl.trim()
+                        }
+                        onClick={() => void handleIngestSubmit()}
+                        className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Server className="h-3.5 w-3.5" />
+                        <span>
+                          {ingestBusy
+                            ? "Проверка /models..."
+                            : "Проверить и импортировать"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
               {translatorStatus && onUpdateTranslator && (
                 <div className="glass-inner-card rounded-[20px] p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1082,55 +1468,216 @@ export function SettingsModal({
                       </div>
                     </div>
 
-                    {supportsSecret && (
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-                            prov.has_secret
-                              ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
-                              : "border-[#B8A898]/40 bg-[#EAE3DA]/70 text-hub-textMuted"
-                          }`}
-                        >
-                          {prov.has_secret ? "Ключ задан" : "Ключ не задан"}
-                        </span>
-                        <input
-                          type="password"
-                          value={draft}
-                          onChange={(e) =>
-                            setSecretDrafts((prev) => ({
-                              ...prev,
-                              [prov.id]: e.target.value,
-                            }))
-                          }
-                          placeholder={
-                            prov.has_secret
-                              ? "Введите новый ключ для замены..."
-                              : "Вставьте API-ключ..."
-                          }
-                          className="glass-input min-w-[220px] flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
-                        />
-                        <button
-                          type="button"
-                          disabled={!draft.trim() || isBusy}
-                          onClick={() => void handleSaveKey(prov.id)}
-                          className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
-                        >
-                          Сохранить в Keyring
-                        </button>
-                        {prov.has_secret && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleDeleteKey(prov.id)}
-                            title="Удалить ключ из Windows Credential Manager"
-                            className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1.5 text-xs font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Удалить</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {supportsSecret &&
+                      (() => {
+                        const keyPool = prov.key_pool ?? [];
+                        const totalKeys =
+                          prov.total_key_count ??
+                          (keyPool.length > 0
+                            ? keyPool.length
+                            : prov.has_secret
+                              ? 1
+                              : 0);
+                        const activeKeys =
+                          prov.active_key_count ??
+                          (keyPool.length > 0
+                            ? keyPool.filter((k) => k.is_active).length
+                            : prov.has_secret
+                              ? 1
+                              : 0);
+                        const isMultiOpen = Boolean(
+                          multiKeyOpenByProvider[prov.id],
+                        );
+
+                        return (
+                          <div className="mt-3 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`tabular-nums rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                                  activeKeys > 0
+                                    ? "border-hub-ok/25 bg-hub-okBg text-hub-ok"
+                                    : totalKeys > 0
+                                      ? "border-hub-warn/30 bg-hub-warnBg text-hub-warn"
+                                      : "border-[#B8A898]/40 bg-[#EAE3DA]/70 text-hub-textMuted"
+                                }`}
+                              >
+                                {totalKeys > 0
+                                  ? activeKeys === totalKeys
+                                    ? `Активно ключей: ${activeKeys}`
+                                    : `Активно ключей: ${activeKeys} / ${totalKeys}`
+                                  : "Ключ не задан"}
+                              </span>
+
+                              {!isMultiOpen && (
+                                <input
+                                  type="password"
+                                  value={draft}
+                                  onChange={(e) =>
+                                    setSecretDrafts((prev) => ({
+                                      ...prev,
+                                      [prov.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    totalKeys > 0
+                                      ? "Новый API-ключ для добавления или замены..."
+                                      : "Вставьте API-ключ..."
+                                  }
+                                  className="glass-input min-w-[200px] flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-hub-textMuted"
+                                />
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMultiKeyOpenByProvider((prev) => ({
+                                    ...prev,
+                                    [prov.id]: !isMultiOpen,
+                                  }))
+                                }
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium text-hub-text"
+                              >
+                                <KeyRound className="h-3.5 w-3.5 text-[#8C4A28]" />
+                                <span>
+                                  {isMultiOpen
+                                    ? "Одиночный ввод"
+                                    : "+ Пачка ключей"}
+                                </span>
+                              </button>
+
+                              {!isMultiOpen && (
+                                <>
+                                  {totalKeys > 0 && onSaveProviderKeys && (
+                                    <button
+                                      type="button"
+                                      disabled={!draft.trim() || isBusy}
+                                      onClick={() =>
+                                        void handleSaveKey(prov.id, true)
+                                      }
+                                      className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:cursor-not-allowed disabled:opacity-45"
+                                    >
+                                      + В пул
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={!draft.trim() || isBusy}
+                                    onClick={() =>
+                                      void handleSaveKey(prov.id, false)
+                                    }
+                                    className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    Сохранить в Keyring
+                                  </button>
+                                </>
+                              )}
+
+                              {prov.has_secret && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleDeleteKey(prov.id)}
+                                  title="Удалить все ключи провайдера из Windows Credential Manager"
+                                  className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1.5 text-xs font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Очистить</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {keyPool.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {keyPool.map((slot) => (
+                                  <span
+                                    key={slot.key_slot}
+                                    title={
+                                      slot.cooldown_until
+                                        ? `Cooldown до ${slot.cooldown_until}`
+                                        : slot.last_error_code ?? "Готов к ротации"
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                                      slot.is_active
+                                        ? "border-hub-ok/25 bg-hub-okBg/80 text-hub-ok"
+                                        : "border-hub-warn/30 bg-hub-warnBg text-hub-warn"
+                                    }`}
+                                  >
+                                    <span>
+                                      {slot.key_slot}:{" "}
+                                      {slot.is_active ? "OK" : slot.state}
+                                    </span>
+                                    {onDeleteProviderKeySlot && (
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() =>
+                                          void handleRemoveKeySlot(
+                                            prov.id,
+                                            slot.key_slot,
+                                          )
+                                        }
+                                        aria-label={`Удалить слот ${slot.key_slot}`}
+                                        className="rounded-full p-0.5 hover:bg-black/10"
+                                      >
+                                        <X className="h-2.5 w-2.5" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {isMultiOpen && (
+                              <div className="rounded-xl border border-[#B8A898]/40 bg-white/50 p-3">
+                                <textarea
+                                  rows={3}
+                                  value={draft}
+                                  onChange={(e) =>
+                                    setSecretDrafts((prev) => ({
+                                      ...prev,
+                                      [prov.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    "Вставьте несколько API-ключей построчно (по одному на строку):\nsk-key-1...\nsk-key-2...\nsk-key-3..."
+                                  }
+                                  className="glass-input w-full rounded-xl px-3 py-2 font-mono text-xs text-hub-text placeholder:text-hub-textMuted"
+                                />
+                                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[10px] text-hub-textMuted">
+                                    При 429 Rate Limit или исчерпании квоты шлюз
+                                    мгновенно переключится на следующий ключ пула.
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    {totalKeys > 0 && (
+                                      <button
+                                        type="button"
+                                        disabled={!draft.trim() || isBusy}
+                                        onClick={() =>
+                                          void handleSaveKey(prov.id, true)
+                                        }
+                                        className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1 text-xs font-medium text-hub-text disabled:opacity-45"
+                                      >
+                                        Добавить к пулу ({totalKeys})
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={!draft.trim() || isBusy}
+                                      onClick={() =>
+                                        void handleSaveKey(prov.id, false)
+                                      }
+                                      className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1 text-xs disabled:opacity-45"
+                                    >
+                                      Заменить пул в Keyring
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                     {ping && (
                       <div
@@ -1300,6 +1847,175 @@ export function SettingsModal({
                                       : "Сохранить лимиты"}
                                   </button>
                                 </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                    {/* Stage 6A: Collapsible Discovered Models List with Enable/Disable Toggles */}
+                    {prov.models.length > 0 &&
+                      (() => {
+                        const isModelsOpen =
+                          expandedModelsProviderId === prov.id;
+                        const enabledCount = prov.models.filter(
+                          (m) => m.enabled,
+                        ).length;
+                        const freeCount = prov.models.filter(
+                          (m) => m.is_free || m.cost_tier === "local_free",
+                        ).length;
+                        const searchVal = (
+                          providerModelSearch[prov.id] ?? ""
+                        )
+                          .trim()
+                          .toLowerCase();
+                        const filteredModels = searchVal
+                          ? prov.models.filter(
+                              (m) =>
+                                m.display_name
+                                  .toLowerCase()
+                                  .includes(searchVal) ||
+                                m.model_slug
+                                  .toLowerCase()
+                                  .includes(searchVal) ||
+                                (m.origin_country ?? "")
+                                  .toLowerCase()
+                                  .includes(searchVal),
+                            )
+                          : prov.models;
+                        const displayedModels = filteredModels.slice(0, 80);
+
+                        return (
+                          <div className="mt-2.5 border-t border-[#B8A898]/25 pt-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-hub-textSecondary">
+                                <span>
+                                  Модели в каталоге:{" "}
+                                  <strong className="tabular-nums text-hub-text">
+                                    {enabledCount} / {prov.models.length}
+                                  </strong>
+                                </span>
+                                {freeCount > 0 && (
+                                  <span className="tabular-nums rounded-full border border-hub-ok/30 bg-hub-okBg px-2 py-0.5 text-[10px] font-semibold text-hub-ok">
+                                    FREE: {freeCount}
+                                  </span>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedModelsProviderId(
+                                    isModelsOpen ? null : prov.id,
+                                  )
+                                }
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                              >
+                                <span>
+                                  {isModelsOpen
+                                    ? "Скрыть модели"
+                                    : `Модели (${prov.models.length})`}
+                                </span>
+                                {isModelsOpen ? (
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+
+                            {isModelsOpen && (
+                              <div className="mt-2.5 rounded-xl border border-[#B8A898]/35 bg-white/45 p-3">
+                                {prov.models.length > 6 && (
+                                  <div className="mb-2 flex items-center gap-2 rounded-lg border border-[#B8A898]/40 bg-white/80 px-2.5 py-1">
+                                    <Search className="h-3.5 w-3.5 text-hub-textMuted" />
+                                    <input
+                                      type="text"
+                                      value={providerModelSearch[prov.id] ?? ""}
+                                      onChange={(e) =>
+                                        setProviderModelSearch((prev) => ({
+                                          ...prev,
+                                          [prov.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={`Фильтр по ${prov.models.length} моделям ${prov.display_name}...`}
+                                      className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
+                                    />
+                                  </div>
+                                )}
+
+                                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                                  {displayedModels.map((mod) => {
+                                    const isModFree = Boolean(
+                                      mod.is_free ||
+                                        mod.cost_tier === "local_free",
+                                    );
+                                    return (
+                                      <div
+                                        key={mod.id}
+                                        className="flex items-center justify-between gap-2 rounded-lg border border-[#B8A898]/25 bg-white/65 px-2.5 py-1.5 text-xs"
+                                      >
+                                        <div className="flex min-w-0 items-center gap-2">
+                                          <GlassCheckbox
+                                            checked={mod.enabled}
+                                            disabled={
+                                              togglingModelId === mod.id ||
+                                              !onToggleCatalogModel
+                                            }
+                                            onChange={(checked) =>
+                                              void handleToggleModelItem(
+                                                mod.id,
+                                                checked,
+                                              )
+                                            }
+                                            ariaLabel={`Переключить модель ${mod.display_name}`}
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="truncate font-medium text-hub-text">
+                                                {mod.display_name}
+                                              </span>
+                                              {isModFree && (
+                                                <span className="shrink-0 rounded-full border border-hub-ok/30 bg-hub-okBg px-1.5 py-0.2 font-mono text-[9px] font-bold text-hub-ok">
+                                                  FREE
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="truncate font-mono text-[10px] text-hub-textMuted">
+                                              {mod.model_slug}
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
+                                          {mod.origin_country && (
+                                            <span className="rounded border border-[#B8A898]/35 bg-[#EAE3DA]/70 px-1.5 py-0.5 text-hub-textSecondary">
+                                              {mod.origin_country}
+                                            </span>
+                                          )}
+                                          <span className="tabular-nums rounded border border-[#B8A898]/35 bg-white/80 px-1.5 py-0.5 text-hub-textSecondary">
+                                            {formatCtxShort(mod.context_window)}
+                                          </span>
+                                          {mod.avg_ttft_ms &&
+                                          mod.avg_ttft_ms > 0 ? (
+                                            <span className="tabular-nums rounded border border-[#B56840]/30 bg-[rgba(181,104,64,0.12)] px-1.5 py-0.5 text-[#8C4A28]">
+                                              {Math.round(mod.avg_ttft_ms)}мс
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {filteredModels.length >
+                                  displayedModels.length && (
+                                  <div className="mt-2 text-center text-[10px] text-hub-textMuted">
+                                    Показано {displayedModels.length} из{" "}
+                                    {filteredModels.length} моделей — используйте
+                                    фильтр выше
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>

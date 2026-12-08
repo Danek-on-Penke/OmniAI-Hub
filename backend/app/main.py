@@ -68,6 +68,7 @@ from app.pipelines.registry import PipelineRegistry
 from app.pipelines.runner import PipelineRunnerService
 from app.projects.project_service import ProjectService
 from app.providers.base import ProviderAdapter
+from app.providers.catalog_sync import ModelCatalogSync
 from app.providers.circuit_breaker import CircuitBreakerService
 from app.providers.direct_api import DirectApiAdapter
 from app.providers.local_runtime import LocalRuntimeAdapter
@@ -121,6 +122,7 @@ def create_app(
     geo_check_endpoint_override: str | None = None,
     skills_dir_override: Path | None = None,
     obsidian_debounce_sec: float = 0.75,
+    auto_catalog_sync_on_boot: bool | None = None,
 ) -> FastAPI:
     """Create configured FastAPI application with strict lifespan isolation."""
     resolved_settings = settings or load_settings(argv=[])
@@ -189,6 +191,7 @@ def create_app(
             db=db,
             fx_usd_rub=providers_cfg.defaults.fx_usd_rub,
             ws_emit=ws_hub.broadcast,
+            vault=vault,
         )
 
         adapters: dict[str, ProviderAdapter] = {
@@ -199,6 +202,8 @@ def create_app(
                 geo_checker=geo_checker,
                 vault=vault,
                 redactor=redactor,
+                circuit_breaker=circuit_breaker,
+                quota_ledger=quota_ledger,
             ),
             Contour.LOCAL_RUNTIME.value: LocalRuntimeAdapter(proxy_router=proxy_router),
         }
@@ -211,6 +216,15 @@ def create_app(
             adapters=adapters,
         )
         await registry.preload_secrets_into_redactor()
+        catalog_sync = ModelCatalogSync(
+            db=db,
+            proxy_router=proxy_router,
+            vault=vault,
+            redactor=redactor,
+            audit=audit,
+            registry=registry,
+            quota_ledger=quota_ledger,
+        )
 
         skill_loader = SkillLoaderService(
             db=db,
@@ -395,6 +409,17 @@ def create_app(
             await obsidian_indexer.start_watcher()
             obsidian_boot_task = asyncio.create_task(obsidian_indexer.reindex_all(full=False))
 
+        should_boot_sync_catalog = (
+            auto_catalog_sync_on_boot
+            if auto_catalog_sync_on_boot is not None
+            else (proxy_transport_factory is None and not os.environ.get("PYTEST_CURRENT_TEST"))
+        )
+        catalog_boot_task: asyncio.Task[Any] | None = None
+        if should_boot_sync_catalog:
+            catalog_boot_task = asyncio.create_task(
+                catalog_sync.maybe_sync_if_stale(max_age_hours=6.0)
+            )
+
         dev_session_path: Path | None = None
         if resolved_settings.mode == "dev":
             dev_session_path = _write_dev_session_file(resolved_settings)
@@ -411,6 +436,7 @@ def create_app(
             circuit_breaker=circuit_breaker,
             quota_ledger=quota_ledger,
             registry=registry,
+            catalog_sync=catalog_sync,
             router=stage1_router,
             ws_hub=ws_hub,
             obsidian_indexer=obsidian_indexer,
@@ -465,6 +491,10 @@ def create_app(
             async with local_mcp_bundle.session_manager.run():
                 yield
         finally:
+            if catalog_boot_task is not None and not catalog_boot_task.done():
+                catalog_boot_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await catalog_boot_task
             if obsidian_boot_task is not None and not obsidian_boot_task.done():
                 obsidian_boot_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):

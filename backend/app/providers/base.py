@@ -20,6 +20,8 @@ class StreamChunk:
     reasoning_tokens: int | None = None
     finish_reason: str | None = None
     rate_limit_headers: dict[str, str] = field(default_factory=dict)
+    key_slot_used: str | None = None
+    ttft_ms: float | None = None
 
 
 class ProviderCallError(RuntimeError):

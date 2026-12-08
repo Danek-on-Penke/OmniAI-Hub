@@ -332,47 +332,66 @@ class Stage1Router:
         return deduped
 
     @staticmethod
-    def _sort_refs_by_complexity_tier(
-        refs: list[str],
-        provider_map: dict[str, ProviderStatus],
+    def _compute_candidate_score(
+        *,
+        model: ProviderModel,
+        cost_preference: CostPreference,
         complexity: int,
-    ) -> list[str]:
-        """In BALANCED auto-routing, stably group models by cost_tier for the prompt complexity."""
+        matrix_rank_idx: int | None,
+    ) -> tuple[int, int, int, float]:
+        """Compute deterministic sorting key (higher is better) combining Free Priority, Quality, Health, and Live TTFT."""
         if complexity <= 2:
-            tier_rank = {
-                CostTier.LOCAL_FREE: 0,
-                CostTier.CHEAP_API: 1,
-                CostTier.SUBSCRIPTION: 2,
-                CostTier.FLAGSHIP_API: 3,
-            }
+            min_quality = 0
         elif complexity == 3:
-            tier_rank = {
-                CostTier.CHEAP_API: 0,
-                CostTier.SUBSCRIPTION: 1,
-                CostTier.LOCAL_FREE: 2,
-                CostTier.FLAGSHIP_API: 3,
-            }
+            min_quality = 58
         else:
-            tier_rank = {
-                CostTier.FLAGSHIP_API: 0,
-                CostTier.SUBSCRIPTION: 1,
-                CostTier.CHEAP_API: 2,
-                CostTier.LOCAL_FREE: 3,
-            }
+            min_quality = 80
 
-        def _ref_key(ref: str) -> int:
-            pid, slug = ref.split("/", 1) if "/" in ref else (ref, "*")
-            if pid == "mock":
-                return 99
-            prov = provider_map.get(pid)
-            if prov is None:
-                return 50
-            for m in prov.models:
-                if m.model_slug == slug or m.id == ref:
-                    return tier_rank.get(m.cost_tier, 10)
-            return 20
+        eff_quality = int(model.quality_rank or 50)
+        if model.cost_tier == CostTier.FLAGSHIP_API and eff_quality < 85:
+            eff_quality = 88
 
-        return sorted(refs, key=_ref_key)
+        meets_quality = 1 if eff_quality >= min_quality else 0
+        is_free_flag = 1 if (model.is_free or model.cost_tier == CostTier.LOCAL_FREE) else 0
+
+        if is_free_flag == 1:
+            tier_fit = 3
+        elif complexity <= 3:
+            tier_fit = (
+                2
+                if model.cost_tier in {CostTier.CHEAP_API, CostTier.SUBSCRIPTION}
+                else 1
+            )
+        else:
+            tier_fit = (
+                2
+                if model.cost_tier == CostTier.FLAGSHIP_API
+                else (1 if (model.cost_tier == CostTier.SUBSCRIPTION or eff_quality >= 85) else 0)
+            )
+
+        health = max(0.0, min(1.0, float(model.health_score if model.health_score is not None else 1.0)))
+        health_pts = health * 100.0
+        ttft = float(model.avg_ttft_ms or 0.0)
+        ttft_pts = 35.0 * max(0.0, 1.0 - min(ttft, 5000.0) / 5000.0) if ttft > 0 else 18.0
+
+        capped_quality = min(eff_quality, 62) if complexity <= 2 else eff_quality
+        quality_pts = capped_quality * 0.16
+        matrix_pts = (
+            max(0.0, 8.0 - (matrix_rank_idx * 0.5))
+            if matrix_rank_idx is not None
+            else 0.0
+        )
+        composite = round(health_pts + ttft_pts + quality_pts + matrix_pts, 4)
+
+        if cost_preference == CostPreference.ECO_FIRST:
+            return (is_free_flag, meets_quality, tier_fit, composite)
+        if cost_preference == CostPreference.QUALITY_FIRST:
+            is_flagship = 1 if (model.cost_tier == CostTier.FLAGSHIP_API or eff_quality >= 85) else 0
+            return (is_flagship, eff_quality, is_free_flag, composite)
+        if cost_preference == CostPreference.LOCAL_ONLY:
+            return (meets_quality, is_free_flag, tier_fit, composite)
+        # BALANCED: filter/group by required task complexity quality class first, then prioritize FREE models by health & TTFT
+        return (meets_quality, is_free_flag, tier_fit, composite)
 
     async def select_candidate_routes(
         self,
@@ -381,7 +400,7 @@ class Stage1Router:
         extra_context_tokens: int = 0,
         max_candidates: int = 10,
     ) -> tuple[TriageAssessment, list[SelectedRoute], list[str]]:
-        """Classify prompt and resolve ordered list of eligible fallback-ready routes."""
+        """Classify prompt and resolve ordered list of eligible fallback-ready routes across 500+ models."""
         providers = await self._registry.list_providers()
         provider_map = {p.id: p for p in providers}
         contours_map = {p.id: p.contour.value for p in providers}
@@ -417,17 +436,47 @@ class Stage1Router:
         rule = assessment.rule
         explicit_pinned = bool(request.explicit_provider_id or request.explicit_model_id)
         candidate_refs = self._build_candidate_refs(request, triage, rule)
-        if not explicit_pinned and request.cost_preference == CostPreference.BALANCED:
-            candidate_refs = self._sort_refs_by_complexity_tier(
-                candidate_refs,
-                provider_map,
-                triage.complexity,
-            )
         estimated_input_tokens = estimate_tokens(request.prompt) + max(0, extra_context_tokens)
 
+        image_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+        needs_vision = bool(
+            request.requires_vision
+            or any(str(f).lower().endswith(image_exts) for f in request.mentioned_files)
+        )
+        needs_tools = bool(request.requires_tools)
+
+        if not explicit_pinned:
+            # Dynamically append all enabled models from active catalog/custom/seeded providers (excluding mock, which stays at tail)
+            mock_tail = [r for r in candidate_refs if r.startswith("mock/")]
+            non_mock_refs = [r for r in candidate_refs if not r.startswith("mock/")]
+            seen_refs = set(non_mock_refs)
+            for prov in providers:
+                if prov.id in {"mock", "mock_cli"} or not prov.enabled:
+                    continue
+                if prov.contour not in {Contour.DIRECT_API, Contour.LOCAL_RUNTIME}:
+                    continue
+                if request.cost_preference == CostPreference.LOCAL_ONLY and prov.contour != Contour.LOCAL_RUNTIME:
+                    continue
+                for m in prov.models:
+                    if not m.enabled or m.id in seen_refs:
+                        continue
+                    if m.supported_categories and rule.category_id not in m.supported_categories:
+                        continue
+                    seen_refs.add(m.id)
+                    non_mock_refs.append(m.id)
+            candidate_refs = [*non_mock_refs, *mock_tail]
+
+        matrix_order_map = {
+            ref: idx for idx, ref in enumerate(self._build_candidate_refs(request, triage, rule))
+        }
+
         rejection_reasons: list[str] = []
-        eligible: list[SelectedRoute] = []
         seen_model_ids: set[str] = set()
+        provider_gate_cache: dict[str, tuple[bool, str | None]] = {}
+        scored_real: list[
+            tuple[tuple[int, int, int, float], ProviderStatus, ProviderModel, str | None]
+        ] = []
+        mock_candidates: list[tuple[ProviderStatus, ProviderModel, str | None]] = []
 
         for ref in candidate_refs:
             pid_part, slug_part = ref.split("/", 1) if "/" in ref else (ref, "*")
@@ -441,13 +490,6 @@ class Stage1Router:
                 continue
 
             for provider in matching_providers:
-                if not provider.enabled:
-                    rejection_reasons.append(f"{provider.id}: disabled")
-                    continue
-                if provider.contour not in {Contour.DIRECT_API, Contour.LOCAL_RUNTIME}:
-                    rejection_reasons.append(f"{provider.id}: contour {provider.contour.value} requires later stage")
-                    continue
-
                 if slug_part == "*":
                     matched_models = [m for m in provider.models if m.enabled]
                 else:
@@ -458,48 +500,96 @@ class Stage1Router:
                     rejection_reasons.append(f"{ref}: model not found or disabled")
                     continue
 
-                # Gate 1: Circuit Breaker
-                cb_ok, cb_state, cb_reason = await self._cb.can_execute(provider.id)
-                if not cb_ok:
-                    rejection_reasons.append(f"{provider.id}: circuit {cb_state.value} ({cb_reason})")
-                    continue
-
-                # Gate 2: Quotas
-                quota_ok, quota_reason = await self._quota.has_available_quota(provider.id)
-                if not quota_ok:
-                    rejection_reasons.append(f"{provider.id}: {quota_reason}")
-                    continue
-
-                # Gate 3: Secret present for Contour A (except mock)
-                if provider.contour == Contour.DIRECT_API and provider.id != "mock" and not provider.has_secret:
-                    rejection_reasons.append(f"{provider.id}: API key not configured")
-                    continue
-
-                # Gate 4: Geo-Drift pre-flight for STATIC_PINNED_PROXY
-                egress_country: str | None = provider.geo_pin_country
-                if provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY:
-                    geo_res = await self._geo.ensure_provider_geo_ok(provider.id)
-                    if geo_res is not None and not geo_res.is_healthy:
-                        rejection_reasons.append(f"{provider.id}: GEO_BLOCKED ({geo_res.detail})")
+                if provider.id not in provider_gate_cache:
+                    if not provider.enabled:
+                        rejection_reasons.append(f"{provider.id}: disabled")
+                        provider_gate_cache[provider.id] = (False, None)
                         continue
-                    if geo_res is not None and geo_res.actual_country:
-                        egress_country = geo_res.actual_country
+                    if provider.contour not in {Contour.DIRECT_API, Contour.LOCAL_RUNTIME}:
+                        rejection_reasons.append(
+                            f"{provider.id}: contour {provider.contour.value} requires later stage"
+                        )
+                        provider_gate_cache[provider.id] = (False, None)
+                        continue
+                    if (
+                        not explicit_pinned
+                        and request.cost_preference == CostPreference.LOCAL_ONLY
+                        and provider.contour != Contour.LOCAL_RUNTIME
+                    ):
+                        provider_gate_cache[provider.id] = (False, None)
+                        continue
 
-                # Gate 5: In auto mode, skip Stage 5 pipeline-only runtimes and probe local LLM runtime
-                if not explicit_pinned and provider.contour == Contour.LOCAL_RUNTIME:
-                    if provider.id in _PIPELINE_ONLY_LOCAL_RUNTIMES:
-                        rejection_reasons.append(f"{provider.id}: requires Stage 5 specialized pipeline")
+                    # Gate 1: Circuit Breaker
+                    cb_ok, cb_state, cb_reason = await self._cb.can_execute(provider.id)
+                    if not cb_ok:
+                        rejection_reasons.append(f"{provider.id}: circuit {cb_state.value} ({cb_reason})")
+                        provider_gate_cache[provider.id] = (False, None)
                         continue
-                    local_ok = await self._probe_local_runtime(provider.id)
-                    if not local_ok:
-                        rejection_reasons.append(f"{provider.id}: local runtime unavailable")
+
+                    # Gate 2: Quotas (Multi-Key Pool aware)
+                    quota_ok, quota_reason = await self._quota.has_available_quota(provider.id)
+                    if not quota_ok:
+                        rejection_reasons.append(f"{provider.id}: {quota_reason}")
+                        provider_gate_cache[provider.id] = (False, None)
                         continue
+
+                    # Gate 3: Secret present for Contour A (except mock and keyless local custom endpoints)
+                    if (
+                        provider.contour == Contour.DIRECT_API
+                        and provider.id != "mock"
+                        and not provider.has_secret
+                        and not provider.is_custom
+                    ):
+                        rejection_reasons.append(f"{provider.id}: API key not configured")
+                        provider_gate_cache[provider.id] = (False, None)
+                        continue
+
+                    # Gate 4: Geo-Drift pre-flight for STATIC_PINNED_PROXY
+                    egress_country: str | None = provider.geo_pin_country
+                    if provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY:
+                        geo_res = await self._geo.ensure_provider_geo_ok(provider.id)
+                        if geo_res is not None and not geo_res.is_healthy:
+                            rejection_reasons.append(f"{provider.id}: GEO_BLOCKED ({geo_res.detail})")
+                            provider_gate_cache[provider.id] = (False, None)
+                            continue
+                        if geo_res is not None and geo_res.actual_country:
+                            egress_country = geo_res.actual_country
+
+                    # Gate 5: In auto mode, skip Stage 5 pipeline-only runtimes and probe local LLM runtime
+                    if not explicit_pinned and provider.contour == Contour.LOCAL_RUNTIME:
+                        if provider.id in _PIPELINE_ONLY_LOCAL_RUNTIMES:
+                            rejection_reasons.append(
+                                f"{provider.id}: requires Stage 5 specialized pipeline"
+                            )
+                            provider_gate_cache[provider.id] = (False, None)
+                            continue
+                        local_ok = await self._probe_local_runtime(provider.id)
+                        if not local_ok:
+                            rejection_reasons.append(f"{provider.id}: local runtime unavailable")
+                            provider_gate_cache[provider.id] = (False, None)
+                            continue
+
+                    provider_gate_cache[provider.id] = (True, egress_country)
+
+                prov_ok, egress_country = provider_gate_cache[provider.id]
+                if not prov_ok:
+                    continue
 
                 for model in matched_models:
                     if model.id in seen_model_ids:
                         continue
                     if not explicit_pinned and "text" not in model.modalities and "code" not in model.modalities:
                         rejection_reasons.append(f"{model.id}: missing text/chat modality")
+                        continue
+                    if not explicit_pinned and needs_vision and not (
+                        model.supports_vision or "vision" in model.modalities
+                    ):
+                        rejection_reasons.append(f"{model.id}: missing vision support")
+                        continue
+                    if not explicit_pinned and needs_tools and not (
+                        model.supports_tools or "tool_use" in model.modalities
+                    ):
+                        rejection_reasons.append(f"{model.id}: missing tool_use support")
                         continue
                     # Gate 6: Context window sufficiency
                     if model.context_window < estimated_input_tokens + 256:
@@ -509,53 +599,71 @@ class Stage1Router:
                         continue
 
                     seen_model_ids.add(model.id)
-                    if explicit_pinned:
-                        reason = f"Explicit selection: {provider.display_name} ({model.model_slug}) via {provider.proxy_policy.value}"
+                    if explicit_pinned or provider.id == "mock":
+                        mock_candidates.append((provider, model, egress_country))
                     else:
-                        reason = (
-                            f"Category #{rule.category_id} ({rule.category_slug}, c={triage.complexity}) -> {model.id} "
-                            f"({model.cost_tier.value}, {provider.proxy_policy.value}, {assessment.triage_source.value})"
-                        )
-                        if rejection_reasons:
-                            meaningful = [
-                                r
-                                for r in rejection_reasons
-                                if "API key not configured" not in r
-                                and "local runtime unavailable" not in r
-                                and "requires later stage" not in r
-                            ]
-                            other = [
-                                r
-                                for r in rejection_reasons
-                                if r not in meaningful
-                            ]
-                            shown_skips = [*dict.fromkeys([*meaningful, *other])][:4]
-                            reason += f"; skipped: {'; '.join(shown_skips)}"
-
-                    escalations = list(rule.escalation_targets[:3])
-                    if (
-                        self._enable_mock
-                        and "mock/mock-reasoning" not in escalations
-                        and model.id != "mock/mock-reasoning"
-                    ):
-                        escalations.append("mock/mock-reasoning")
-
-                    eligible.append(
-                        SelectedRoute(
-                            provider=provider,
+                        score_key = self._compute_candidate_score(
                             model=model,
-                            triage=triage,
-                            triage_source=assessment.triage_source,
-                            triage_latency_ms=assessment.triage_latency_ms,
-                            egress_country=egress_country,
-                            decision_reason=reason,
-                            escalation_targets=escalations,
-                            required_contours=list(assessment.required_contours),
-                            escalation_recommended=assessment.escalation_recommended,
+                            cost_preference=request.cost_preference,
+                            complexity=triage.complexity,
+                            matrix_rank_idx=matrix_order_map.get(model.id),
                         )
-                    )
-                    if len(eligible) >= max_candidates:
-                        return assessment, eligible, rejection_reasons
+                        scored_real.append((score_key, provider, model, egress_country))
+
+        if not explicit_pinned:
+            scored_real.sort(key=lambda item: item[0], reverse=True)
+
+        ordered_final: list[tuple[ProviderStatus, ProviderModel, str | None]] = [
+            (prov, mod, eg) for _, prov, mod, eg in scored_real
+        ] + mock_candidates
+
+        eligible: list[SelectedRoute] = []
+        for provider, model, egress_country in ordered_final[:max_candidates]:
+            if explicit_pinned:
+                reason = f"Explicit selection: {provider.display_name} ({model.model_slug}) via {provider.proxy_policy.value}"
+            else:
+                free_tag = ", FREE" if (model.is_free or model.cost_tier == CostTier.LOCAL_FREE) else ""
+                ttft_tag = f", ttft={model.avg_ttft_ms:.0f}ms" if model.avg_ttft_ms > 0 else ""
+                reason = (
+                    f"Category #{rule.category_id} ({rule.category_slug}, c={triage.complexity}) -> {model.id} "
+                    f"({model.cost_tier.value}{free_tag}, health={model.health_score:.2f}{ttft_tag}, "
+                    f"{provider.proxy_policy.value}, {assessment.triage_source.value})"
+                )
+                if rejection_reasons:
+                    meaningful = [
+                        r
+                        for r in rejection_reasons
+                        if "API key not configured" not in r
+                        and "local runtime unavailable" not in r
+                        and "requires later stage" not in r
+                        and "requires Stage 5 specialized pipeline" not in r
+                    ]
+                    other = [r for r in rejection_reasons if r not in meaningful]
+                    shown_skips = [*dict.fromkeys([*meaningful, *other])][:4]
+                    reason += f"; skipped: {'; '.join(shown_skips)}"
+
+            escalations = list(rule.escalation_targets[:3])
+            if (
+                self._enable_mock
+                and "mock/mock-reasoning" not in escalations
+                and model.id != "mock/mock-reasoning"
+            ):
+                escalations.append("mock/mock-reasoning")
+
+            eligible.append(
+                SelectedRoute(
+                    provider=provider,
+                    model=model,
+                    triage=triage,
+                    triage_source=assessment.triage_source,
+                    triage_latency_ms=assessment.triage_latency_ms,
+                    egress_country=egress_country,
+                    decision_reason=reason,
+                    escalation_targets=escalations,
+                    required_contours=list(assessment.required_contours),
+                    escalation_recommended=assessment.escalation_recommended,
+                )
+            )
 
         if not eligible:
             raise RouteExhaustedError(

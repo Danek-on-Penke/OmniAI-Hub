@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS providers (
     base_url             TEXT,
     runtime_endpoint     TEXT,
     health               TEXT NOT NULL DEFAULT 'HEALTHY' CHECK (health IN ('HEALTHY', 'DEGRADED', 'UNAVAILABLE', 'GEO_BLOCKED')),
+    is_free_tier         INTEGER NOT NULL DEFAULT 0 CHECK (is_free_tier IN (0, 1)),
+    is_custom            INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
     cli_config_json      TEXT NOT NULL DEFAULT '{}',
     handoff_config_json  TEXT NOT NULL DEFAULT '{}',
     created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -455,6 +457,7 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
     cost_rub                    REAL NOT NULL DEFAULT 0.0,
     latency_ms                  INTEGER NOT NULL DEFAULT 0,
     escalated                   INTEGER NOT NULL DEFAULT 0 CHECK (escalated IN (0, 1)),
+    key_slot                    TEXT,
     created_at                  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -537,8 +540,51 @@ CREATE TABLE IF NOT EXISTS paired_devices (
 );
 
 -- -----------------------------------------------------------------------------
--- 16. Производительные индексы
+-- 16. Динамический каталог 500+ моделей и Multi-Key Pool (Этап 6A)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS discovered_models (
+    id               TEXT PRIMARY KEY, -- <provider_id>/<model_slug>
+    provider_id      TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    model_slug       TEXT NOT NULL,
+    display_name     TEXT NOT NULL,
+    tier             TEXT NOT NULL CHECK (tier IN ('local_free', 'cheap_api', 'balanced', 'flagship_api')),
+    is_free          INTEGER NOT NULL DEFAULT 0 CHECK (is_free IN (0, 1)),
+    context_length   INTEGER NOT NULL DEFAULT 128000,
+    supports_tools   INTEGER NOT NULL DEFAULT 0 CHECK (supports_tools IN (0, 1)),
+    supports_vision  INTEGER NOT NULL DEFAULT 0 CHECK (supports_vision IN (0, 1)),
+    origin_country   TEXT NOT NULL DEFAULT 'US' CHECK (origin_country IN ('US', 'CN', 'EU', 'RU', 'LOCAL')),
+    avg_ttft_ms      REAL NOT NULL DEFAULT 0.0,
+    health_score     REAL NOT NULL DEFAULT 1.0 CHECK (health_score >= 0.0 AND health_score <= 1.0),
+    quality_rank     INTEGER NOT NULL DEFAULT 50,
+    is_dynamic       INTEGER NOT NULL DEFAULT 0 CHECK (is_dynamic IN (0, 1)),
+    last_seen_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    enabled          INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    UNIQUE (provider_id, model_slug)
+);
+
+CREATE TABLE IF NOT EXISTS provider_key_pool (
+    id                 TEXT PRIMARY KEY, -- pk:<provider_id>:<key_slot>
+    provider_id        TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    key_slot           TEXT NOT NULL, -- 'key_1', 'key_2', ...
+    slot_index         INTEGER NOT NULL CHECK (slot_index >= 1),
+    secret_ref         TEXT NOT NULL, -- keyring://OmniAIHub/provider:<provider_id>:<key_slot>
+    state              TEXT NOT NULL DEFAULT 'CLOSED' CHECK (state IN ('CLOSED', 'OPEN', 'HALF_OPEN')),
+    failure_count      INTEGER NOT NULL DEFAULT 0,
+    last_error_code    TEXT,
+    last_error_message TEXT,
+    cooldown_until     TEXT,
+    last_used_at       TEXT,
+    created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (provider_id, key_slot)
+);
+
+-- -----------------------------------------------------------------------------
+-- 17. Производительные индексы
+-- -----------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_discovered_models_filter ON discovered_models(provider_id, is_free, tier, enabled);
+CREATE INDEX IF NOT EXISTS idx_provider_key_pool_prov ON provider_key_pool(provider_id, slot_index);
+CREATE INDEX IF NOT EXISTS idx_usage_ledger_prov_key ON usage_ledger(provider_id, key_slot, created_at);
 CREATE INDEX IF NOT EXISTS idx_paired_devices_hash ON paired_devices(token_hash, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_models_provider_tier ON models(provider_id, cost_tier, enabled);
 CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at);

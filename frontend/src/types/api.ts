@@ -16,6 +16,25 @@ export type CostTier =
   | "cheap_api"
   | "flagship_api";
 
+export type DiscoveredModelTier =
+  | "local_free"
+  | "cheap_api"
+  | "balanced"
+  | "flagship_api";
+
+export type OriginCountryCode = "US" | "CN" | "EU" | "RU" | "LOCAL";
+
+export interface ProviderKeySlotStatus {
+  key_slot: string;
+  slot_index: number;
+  state: CircuitState;
+  is_active: boolean;
+  cooldown_until?: string | null;
+  last_error_code?: string | null;
+  failure_count: number;
+  last_used_at?: string | null;
+}
+
 export type ExecutionMode =
   | "direct_chat"
   | "single_cli_agent"
@@ -115,6 +134,13 @@ export interface ProviderModel {
     | "slow_reasoning"
     | "async_media_job";
   enabled: boolean;
+  is_free?: boolean;
+  tier?: DiscoveredModelTier;
+  supports_tools?: boolean;
+  supports_vision?: boolean;
+  avg_ttft_ms?: number;
+  health_score?: number;
+  quality_rank?: number;
 }
 
 export interface QuotaBucketStatus {
@@ -143,6 +169,11 @@ export interface ProviderStatus {
   base_url: string | null;
   runtime_endpoint: string | null;
   has_secret: boolean;
+  is_free_tier?: boolean;
+  is_custom?: boolean;
+  total_key_count?: number;
+  active_key_count?: number;
+  key_pool?: ProviderKeySlotStatus[];
   health: ProviderHealth;
   circuit_state: CircuitState;
   cooldown_until: string | null;
@@ -1264,6 +1295,8 @@ export interface ProviderSlidingQuotaStatus {
   health: ProviderHealth;
   circuit_state: CircuitState;
   cooldown_until?: string | null;
+  total_key_count?: number;
+  active_key_count?: number;
   limits: ProviderLimitProfile;
   windows: QuotaWindowUsage[];
   any_exhausted: boolean;
@@ -1378,5 +1411,77 @@ export interface PairedDeviceInfo {
   last_ip?: string | null;
   revoked_at?: string | null;
   is_revoked: boolean;
+}
+
+export interface DiscoveredModelItem {
+  id: string;
+  provider_id: string;
+  provider_display_name?: string;
+  model_slug: string;
+  display_name: string;
+  tier: DiscoveredModelTier;
+  is_free: boolean;
+  context_length: number;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  origin_country: OriginCountryCode;
+  avg_ttft_ms: number;
+  health_score: number;
+  quality_rank?: number;
+  last_seen_at: string;
+  enabled: boolean;
+}
+
+export interface ProviderCatalogSyncResult {
+  provider_id: string;
+  ok: boolean;
+  discovered_count: number;
+  free_count: number;
+  detail: string;
+}
+
+export interface CatalogSyncResponse {
+  synced_providers: number;
+  failed_providers: number;
+  total_discovered: number;
+  free_discovered: number;
+  available_free_models: number;
+  available_free_tokens_pool: number;
+  provider_results: ProviderCatalogSyncResult[];
+  synced_at: string;
+}
+
+export interface CatalogListResponse {
+  items: DiscoveredModelItem[];
+  total: number;
+  total_catalog_models: number;
+  available_free_models: number;
+  available_free_tokens_pool: number;
+  limit: number;
+  offset: number;
+  last_synced_at?: string | null;
+}
+
+export interface ProviderKeysStatusResponse {
+  provider_id: string;
+  total_key_count: number;
+  active_key_count: number;
+  key_pool: ProviderKeySlotStatus[];
+}
+
+export interface CustomProviderIngestRequest {
+  name: string;
+  base_url: string;
+  api_keys: string[];
+  is_free_tier: boolean;
+  origin_country?: OriginCountryCode | null;
+}
+
+export interface CustomProviderIngestResponse {
+  provider: ProviderStatus;
+  imported_models_count: number;
+  free_models_count: number;
+  active_keys_count: number;
+  discovered_models: DiscoveredModelItem[];
 }
 

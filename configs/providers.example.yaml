@@ -429,6 +429,330 @@ providers:
         supported_categories: [1, 3, 23, 25]
         latency_class: "fast"
 
+  - id: "groq"
+    display_name: "Groq LPU Inference API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:groq"
+    base_url: "https://api.groq.com/openai/v1"
+    timeout_sec: 60
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "llama-3.3-70b-versatile"
+        display_name: "Llama 3.3 70B Versatile (Groq LPU)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "triage_fast", "general_fast"]
+        supported_categories: [1, 3, 4, 5, 6, 7, 18, 19, 20, 25]
+        latency_class: "ultra_fast"
+
+  - id: "cerebras"
+    display_name: "Cerebras Wafer-Scale API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:cerebras"
+    base_url: "https://api.cerebras.ai/v1"
+    timeout_sec: 60
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "llama-3.3-70b"
+        display_name: "Llama 3.3 70B (Cerebras Free Tier)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "triage_fast", "general_fast"]
+        supported_categories: [1, 3, 4, 5, 6, 7, 18, 20, 25]
+        latency_class: "ultra_fast"
+
+  - id: "sambanova"
+    display_name: "SambaNova Cloud API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:sambanova"
+    base_url: "https://api.sambanova.ai/v1"
+    timeout_sec: 90
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "DeepSeek-R1"
+        origin_country: "CN"
+        display_name: "DeepSeek R1 (SambaNova RDU)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "reasoning"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "reasoning", "coding_fast"]
+        supported_categories: [1, 4, 5, 7, 20, 25]
+        latency_class: "fast"
+
+  - id: "nvidia_nim"
+    display_name: "NVIDIA NIM Build API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:nvidia_nim"
+    base_url: "https://integrate.api.nvidia.com/v1"
+    timeout_sec: 120
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "nvidia/llama-3.1-nemotron-ultra-253b-v1"
+        display_name: "Nemotron Ultra 253B (NVIDIA NIM)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use", "reasoning"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "reasoning"]
+        supported_categories: [1, 4, 5, 7, 20, 25]
+        latency_class: "balanced"
+
+  - id: "huggingface"
+    display_name: "Hugging Face Inference Router"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:huggingface"
+    base_url: "https://router.huggingface.co/v1"
+    timeout_sec: 120
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "Qwen/Qwen2.5-72B-Instruct"
+        origin_country: "CN"
+        display_name: "Qwen 2.5 72B Instruct (HF Serverless)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "coding_fast"]
+        supported_categories: [1, 3, 4, 5, 18, 20, 25]
+        latency_class: "balanced"
+
+  - id: "github_models"
+    display_name: "GitHub Models Marketplace API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:github_models"
+    base_url: "https://models.inference.ai.azure.com"
+    timeout_sec: 90
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "gpt-4o"
+        display_name: "GPT-4o (GitHub Models Free)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "vision", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "coding_fast"]
+        supported_categories: [1, 3, 4, 5, 6, 7, 14, 24, 25]
+        latency_class: "fast"
+
+  - id: "mistral"
+    display_name: "Mistral La Plateforme API"
+    contour: "direct_api"
+    origin_country: "EU"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:mistral"
+    base_url: "https://api.mistral.ai/v1"
+    timeout_sec: 90
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "codestral-latest"
+        origin_country: "EU"
+        display_name: "Codestral Latest (Mistral Free Tier)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 256000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "coding_fast"]
+        supported_categories: [1, 4, 5, 6, 7, 25]
+        latency_class: "fast"
+
+  - id: "cloudflare_ai"
+    display_name: "Cloudflare Workers AI"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:cloudflare_ai"
+    base_url: "https://api.cloudflare.com/client/v4/accounts/default/ai/v1"
+    timeout_sec: 90
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        display_name: "Llama 3.3 70B FP8 (Cloudflare Workers AI)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "general_fast"]
+        supported_categories: [1, 3, 4, 5, 18, 25]
+        latency_class: "fast"
+
+  - id: "together"
+    display_name: "Together AI Aggregator"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:together"
+    base_url: "https://api.together.xyz/v1"
+    timeout_sec: 120
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "USD"
+      monthly_budget: 20.0
+    models:
+      - slug: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free"
+        display_name: "Llama 3.3 70B Turbo Free (Together)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "general_fast"]
+        supported_categories: [1, 3, 4, 5, 18, 25]
+        latency_class: "fast"
+
+  - id: "deepinfra"
+    display_name: "DeepInfra Serverless API"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:deepinfra"
+    base_url: "https://api.deepinfra.com/v1/openai"
+    timeout_sec: 120
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "USD"
+      monthly_budget: 20.0
+    models:
+      - slug: "deepseek-ai/DeepSeek-V3"
+        origin_country: "CN"
+        display_name: "DeepSeek V3 (DeepInfra)"
+        cost_tier: "cheap_api"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "USD"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.25
+        output_price: 0.85
+        role_tags: ["coding_fast", "general_eco"]
+        supported_categories: [1, 3, 4, 5, 6, 7, 25]
+        latency_class: "fast"
+
+  - id: "chutes"
+    display_name: "Chutes AI Bittensor Aggregator"
+    contour: "direct_api"
+    origin_country: "US"
+    enabled: true
+    proxy_policy: "PROXY_POOL"
+    proxy_profile_id: "pool_global"
+    secret_ref: "keyring://OmniAIHub/provider:chutes"
+    base_url: "https://llm.chutes.ai/v1"
+    timeout_sec: 120
+    quota:
+      quota_mode: "exact_api"
+      budget_currency: "NONE"
+      monthly_budget: 0.0
+    models:
+      - slug: "deepseek-ai/DeepSeek-R1"
+        origin_country: "CN"
+        display_name: "DeepSeek R1 (Chutes Free Tier)"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "reasoning"]
+        context_window: 128000
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "per_1m_tokens"
+        input_price: 0.0
+        output_price: 0.0
+        role_tags: ["free_tier", "reasoning"]
+        supported_categories: [1, 4, 5, 7, 20, 25]
+        latency_class: "balanced"
+
   - id: "fal_ai"
     display_name: "Fal.ai Media API"
     contour: "direct_api"
@@ -660,6 +984,31 @@ providers:
         role_tags: ["obsidian_embedding"]
         supported_categories: [2, 25]
         latency_class: "ultra_fast"
+
+  - id: "lm_studio_local"
+    display_name: "LM Studio Local Server (/v1/models)"
+    contour: "local_runtime"
+    origin_country: "LOCAL"
+    enabled: false
+    proxy_policy: "DIRECT"
+    proxy_profile_id: "direct"
+    runtime_endpoint: "http://127.0.0.1:1234"
+    timeout_sec: 180
+    quota:
+      quota_mode: "unlimited_local"
+      budget_currency: "NONE"
+    models:
+      - slug: "qwen2.5-coder-14b-instruct"
+        display_name: "LM Studio Local GGUF Model"
+        cost_tier: "local_free"
+        modalities: ["text", "code", "tool_use"]
+        context_window: 32768
+        max_output_tokens: 8192
+        currency: "NONE"
+        billing_unit: "subscription_included"
+        role_tags: ["coding_local", "privacy_local"]
+        supported_categories: [1, 3, 4, 5, 6, 7, 25]
+        latency_class: "fast"
 
   - id: "comfyui_local"
     display_name: "ComfyUI Node Studio (Local GPU)"

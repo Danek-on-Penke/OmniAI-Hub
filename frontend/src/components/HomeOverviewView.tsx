@@ -386,6 +386,14 @@ export function HomeOverviewView({
     refetchOnWindowFocus: false,
   });
 
+  const catalogSummaryQuery = useQuery({
+    queryKey: ["providers-catalog-summary"],
+    queryFn: () =>
+      apiClient.getProvidersCatalog({ limit: 1, enabled_only: true }),
+    staleTime: 25_000,
+    refetchOnWindowFocus: false,
+  });
+
   const obsidianStatus: ObsidianStatus | undefined = obsidianStatusQuery.data;
   const auditLogs: AuditLogEntry[] = useMemo(
     () => auditPreviewQuery.data ?? [],
@@ -423,6 +431,31 @@ export function HomeOverviewView({
   const cliBridgeCount = enabledProviders.filter(
     (p) => p.contour === "cli_agent_bridge",
   ).length;
+
+  const catalogModelStats = useMemo(() => {
+    let activeFromProviders = 0;
+    let freeFromProviders = 0;
+    for (const p of enabledProviders) {
+      if (p.id === "mock" || p.id === "mock_cli") continue;
+      for (const m of p.models) {
+        if (!m.enabled) continue;
+        activeFromProviders += 1;
+        if (m.is_free || m.cost_tier === "local_free") {
+          freeFromProviders += 1;
+        }
+      }
+    }
+    const catData = catalogSummaryQuery.data;
+    const activeModels = Math.max(
+      activeFromProviders,
+      catData?.total ?? 0,
+    );
+    const freeModels = Math.max(
+      freeFromProviders,
+      catData?.available_free_models ?? 0,
+    );
+    return { activeModels, freeModels };
+  }, [catalogSummaryQuery.data, enabledProviders]);
 
   const totalRequests = analytics?.total_requests ?? 0;
   const totalTokens =
@@ -1302,14 +1335,25 @@ export function HomeOverviewView({
         <div className="col-span-12 flex flex-col gap-4 xl:col-span-4">
           {/* Card 1: Unified 2x2 System Overview */}
           <section className="glass-inner-card rounded-[22px] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-hub-text">
-                Обзор системы
-              </h3>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="text-sm font-semibold text-hub-text">
+                  Обзор системы
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings("providers")}
+                  title="Открыть динамический каталог моделей"
+                  className="tabular-nums truncate rounded-full border border-[#9E522A]/30 bg-[rgba(158,82,42,0.12)] px-2 py-0.5 text-[10px] font-semibold text-[#7C3B1A] transition hover:bg-[rgba(158,82,42,0.20)]"
+                >
+                  {catalogModelStats.activeModels} мод. ·{" "}
+                  {catalogModelStats.freeModels} free
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={onOpenAnalytics}
-                className="text-[11px] font-medium text-[#7C3B1A] hover:underline"
+                className="shrink-0 text-[11px] font-medium text-[#7C3B1A] hover:underline"
               >
                 Отчёт →
               </button>
@@ -1372,6 +1416,10 @@ export function HomeOverviewView({
                   <span className="text-xs font-normal text-hub-textMuted">
                     / {enabledProviders.length}
                   </span>
+                </div>
+                <div className="tabular-nums mt-0.5 truncate text-[10px] font-medium text-[#7C3B1A]">
+                  {catalogModelStats.activeModels} мод. ·{" "}
+                  {catalogModelStats.freeModels} free
                 </div>
                 <svg viewBox="0 0 108 34" className="mt-1.5 h-8 w-full">
                   {lollipopStems.map((ratio, idx) => {

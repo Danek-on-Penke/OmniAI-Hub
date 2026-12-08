@@ -231,6 +231,7 @@ class DatabaseManager:
             await self._migrate_orchestrator_three_tier(conn)
             await self._migrate_stage4b_translation_columns(conn)
             await self._migrate_stage5b_columns_and_tables(conn)
+            await self._migrate_stage6a_catalog_and_multikey(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -268,6 +269,7 @@ class DatabaseManager:
                 "ALTER TABLE usage_ledger ADD COLUMN project_name_snapshot TEXT NOT NULL DEFAULT '';",
             ),
             ("total_tokens", "ALTER TABLE usage_ledger ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0;"),
+            ("key_slot", "ALTER TABLE usage_ledger ADD COLUMN key_slot TEXT;"),
         ]
         added_any = False
         for col_name, ddl in migrations:
@@ -544,6 +546,95 @@ class DatabaseManager:
         await conn.commit()
 
     @staticmethod
+    async def _migrate_stage6a_catalog_and_multikey(conn: aiosqlite.Connection) -> None:
+        """Idempotently add Stage 6A discovered_models, provider_key_pool, and provider/ledger columns."""
+        p_cur = await conn.execute("PRAGMA table_info(providers);")
+        prov_cols = {str(r[1]) for r in await p_cur.fetchall()}
+        await p_cur.close()
+        if prov_cols:
+            if "is_free_tier" not in prov_cols:
+                await conn.execute(
+                    "ALTER TABLE providers ADD COLUMN is_free_tier INTEGER NOT NULL DEFAULT 0;"
+                )
+            if "is_custom" not in prov_cols:
+                await conn.execute(
+                    "ALTER TABLE providers ADD COLUMN is_custom INTEGER NOT NULL DEFAULT 0;"
+                )
+
+        u_cur = await conn.execute("PRAGMA table_info(usage_ledger);")
+        u_cols = {str(r[1]) for r in await u_cur.fetchall()}
+        await u_cur.close()
+        if u_cols and "key_slot" not in u_cols:
+            await conn.execute("ALTER TABLE usage_ledger ADD COLUMN key_slot TEXT;")
+
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS discovered_models (
+                id               TEXT PRIMARY KEY,
+                provider_id      TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+                model_slug       TEXT NOT NULL,
+                display_name     TEXT NOT NULL,
+                tier             TEXT NOT NULL CHECK (tier IN ('local_free', 'cheap_api', 'balanced', 'flagship_api')),
+                is_free          INTEGER NOT NULL DEFAULT 0 CHECK (is_free IN (0, 1)),
+                context_length   INTEGER NOT NULL DEFAULT 128000,
+                supports_tools   INTEGER NOT NULL DEFAULT 0 CHECK (supports_tools IN (0, 1)),
+                supports_vision  INTEGER NOT NULL DEFAULT 0 CHECK (supports_vision IN (0, 1)),
+                origin_country   TEXT NOT NULL DEFAULT 'US' CHECK (origin_country IN ('US', 'CN', 'EU', 'RU', 'LOCAL')),
+                avg_ttft_ms      REAL NOT NULL DEFAULT 0.0,
+                health_score     REAL NOT NULL DEFAULT 1.0 CHECK (health_score >= 0.0 AND health_score <= 1.0),
+                quality_rank     INTEGER NOT NULL DEFAULT 50,
+                is_dynamic       INTEGER NOT NULL DEFAULT 0 CHECK (is_dynamic IN (0, 1)),
+                last_seen_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                enabled          INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                UNIQUE (provider_id, model_slug)
+            );
+            """
+        )
+        dm_cur = await conn.execute("PRAGMA table_info(discovered_models);")
+        dm_cols = {str(r[1]) for r in await dm_cur.fetchall()}
+        await dm_cur.close()
+        if dm_cols:
+            if "quality_rank" not in dm_cols:
+                await conn.execute(
+                    "ALTER TABLE discovered_models ADD COLUMN quality_rank INTEGER NOT NULL DEFAULT 50;"
+                )
+            if "is_dynamic" not in dm_cols:
+                await conn.execute(
+                    "ALTER TABLE discovered_models ADD COLUMN is_dynamic INTEGER NOT NULL DEFAULT 0;"
+                )
+
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS provider_key_pool (
+                id                 TEXT PRIMARY KEY,
+                provider_id        TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+                key_slot           TEXT NOT NULL,
+                slot_index         INTEGER NOT NULL CHECK (slot_index >= 1),
+                secret_ref         TEXT NOT NULL,
+                state              TEXT NOT NULL DEFAULT 'CLOSED' CHECK (state IN ('CLOSED', 'OPEN', 'HALF_OPEN')),
+                failure_count      INTEGER NOT NULL DEFAULT 0,
+                last_error_code    TEXT,
+                last_error_message TEXT,
+                cooldown_until     TEXT,
+                last_used_at       TEXT,
+                created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                UNIQUE (provider_id, key_slot)
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_discovered_models_filter ON discovered_models(provider_id, is_free, tier, enabled);"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_provider_key_pool_prov ON provider_key_pool(provider_id, slot_index);"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_usage_ledger_prov_key ON usage_ledger(provider_id, key_slot, created_at);"
+        )
+        await conn.commit()
+
+    @staticmethod
     async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:
         """Safely migrate legacy Stages 0-4 pipeline_artifacts CHECK constraint to include 'html'."""
         cur = await conn.execute(
@@ -774,6 +865,69 @@ class DatabaseManager:
                             effective_model_origin,
                             json.dumps(model.supported_categories),
                             model.latency_class,
+                            1 if model.enabled else 0,
+                        ),
+                    )
+
+                    is_free_seed = (
+                        model.cost_tier == CostTier.LOCAL_FREE
+                        or ":free" in model.slug.lower()
+                        or (
+                            model.currency == "NONE"
+                            and model.input_price == 0.0
+                            and model.output_price == 0.0
+                            and model.unit_price == 0.0
+                        )
+                    )
+                    if is_free_seed:
+                        disc_tier = "local_free"
+                    elif model.cost_tier == CostTier.FLAGSHIP_API:
+                        disc_tier = "flagship_api"
+                    elif model.cost_tier == CostTier.SUBSCRIPTION:
+                        disc_tier = "balanced"
+                    else:
+                        disc_tier = "cheap_api"
+
+                    raw_origin = (effective_model_origin or "").strip().upper()
+                    if raw_origin in {"US", "CN", "EU", "RU", "LOCAL"}:
+                        disc_origin = raw_origin
+                    elif provider.contour == Contour.LOCAL_RUNTIME:
+                        disc_origin = "LOCAL"
+                    else:
+                        disc_origin = "US"
+
+                    role_set = {r.lower() for r in model.role_tags}
+                    if model.cost_tier == CostTier.FLAGSHIP_API or "flagship_reasoning" in role_set:
+                        seed_rank = 90
+                    elif "triage_fast" in role_set or "general_fast" in role_set or "general_eco" in role_set:
+                        seed_rank = 50
+                    elif "reasoning" in role_set or "code_planner" in role_set:
+                        seed_rank = 75
+                    else:
+                        seed_rank = 62
+
+                    await conn.execute(
+                        """
+                        INSERT INTO discovered_models (
+                            id, provider_id, model_slug, display_name, tier, is_free,
+                            context_length, supports_tools, supports_vision, origin_country,
+                            avg_ttft_ms, health_score, quality_rank, is_dynamic, last_seen_at, enabled
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 1.0, ?, 0, ?, ?)
+                        ON CONFLICT(id) DO NOTHING;
+                        """,
+                        (
+                            model_id,
+                            provider.id,
+                            model.slug,
+                            model.display_name,
+                            disc_tier,
+                            1 if is_free_seed else 0,
+                            model.context_window,
+                            1 if "tool_use" in model.modalities else 0,
+                            1 if "vision" in model.modalities else 0,
+                            disc_origin,
+                            seed_rank,
+                            now,
                             1 if model.enabled else 0,
                         ),
                     )

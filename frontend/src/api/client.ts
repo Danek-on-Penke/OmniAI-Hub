@@ -11,14 +11,20 @@ import type {
   AuditChainVerifyResult,
   AuditLogEntry,
   AuditSeverity,
+  CatalogListResponse,
+  CatalogSyncResponse,
   ChatCompletionAcceptedResponse,
   ChatPromptRequest,
   ConversationDetail,
   ConversationSummary,
   CostPreference,
+  CustomProviderIngestRequest,
+  CustomProviderIngestResponse,
   DevSessionBridgeResponse,
   DeviceClaimResponse,
   DevicePairCodeResponse,
+  DiscoveredModelItem,
+  DiscoveredModelTier,
   ErrorResponse,
   EscalateRequest,
   GeoCheckResult,
@@ -70,6 +76,7 @@ import type {
   ProjectFileMutationResponse,
   ProjectFileWriteRequest,
   ProjectMkdirRequest,
+  ProviderKeysStatusResponse,
   ProviderLimitProfile,
   ProviderLimitProfileUpdate,
   ProviderStatus,
@@ -365,6 +372,88 @@ export class HubApiClient {
 
   listProviders(): Promise<ProviderStatus[]> {
     return this.request<ProviderStatus[]>("/providers");
+  }
+
+  getProvidersCatalog(options?: {
+    only_free?: boolean;
+    provider_id?: string;
+    tier?: DiscoveredModelTier;
+    search?: string;
+    min_context?: number;
+    enabled_only?: boolean;
+    limit?: number;
+    offset?: number;
+  }): Promise<CatalogListResponse> {
+    const params = new URLSearchParams();
+    if (options?.only_free) params.set("only_free", "true");
+    if (options?.provider_id) params.set("provider_id", options.provider_id);
+    if (options?.tier) params.set("tier", options.tier);
+    if (options?.search) params.set("search", options.search);
+    if (options?.min_context !== undefined) {
+      params.set("min_context", String(options.min_context));
+    }
+    if (options?.enabled_only) params.set("enabled_only", "true");
+    if (options?.limit !== undefined) params.set("limit", String(options.limit));
+    if (options?.offset !== undefined) {
+      params.set("offset", String(options.offset));
+    }
+    const qs = params.toString();
+    return this.request<CatalogListResponse>(
+      `/providers/catalog${qs ? `?${qs}` : ""}`,
+    );
+  }
+
+  syncProvidersCatalog(providerId?: string): Promise<CatalogSyncResponse> {
+    return this.request<CatalogSyncResponse>("/providers/catalog/sync", {
+      method: "POST",
+      body: JSON.stringify(providerId ? { provider_id: providerId } : {}),
+    });
+  }
+
+  toggleCatalogModel(
+    modelId: string,
+    enabled: boolean,
+  ): Promise<DiscoveredModelItem> {
+    return this.request<DiscoveredModelItem>("/providers/catalog/models", {
+      method: "PATCH",
+      body: JSON.stringify({ model_id: modelId, enabled }),
+    });
+  }
+
+  ingestCustomProvider(
+    body: CustomProviderIngestRequest,
+  ): Promise<CustomProviderIngestResponse> {
+    return this.request<CustomProviderIngestResponse>(
+      "/providers/custom/ingest",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  putProviderKeys(
+    providerId: string,
+    apiKeys: string[],
+    append = true,
+  ): Promise<ProviderKeysStatusResponse> {
+    return this.request<ProviderKeysStatusResponse>(
+      `/providers/${encodeURIComponent(providerId)}/keys`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ api_keys: apiKeys, append }),
+      },
+    );
+  }
+
+  deleteProviderKeySlot(
+    providerId: string,
+    keySlot: string,
+  ): Promise<ProviderKeysStatusResponse> {
+    return this.request<ProviderKeysStatusResponse>(
+      `/providers/${encodeURIComponent(providerId)}/keys/${encodeURIComponent(keySlot)}`,
+      { method: "DELETE" },
+    );
   }
 
   patchProvider(providerId: string, enabled: boolean): Promise<ProviderStatus> {

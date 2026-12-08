@@ -205,6 +205,8 @@ async def _stream_chat_task(
     active_route = candidate_routes[0]
     active_receipt = receipt
     failed_providers: set[str] = set()
+    first_token_ms: float | None = None
+    used_key_slot: str | None = None
 
     try:
         # Yield briefly so the HTTP 202 response can reach the client before deltas fly.
@@ -267,12 +269,17 @@ async def _stream_chat_task(
                         if res.redacted_count > 0:
                             item["content"] = res.text
 
+                attempt_t0 = time.perf_counter()
+                first_token_ms = None
+                used_key_slot = None
                 async for chunk in adapter.stream_chat(
                     provider=current_route.provider,
                     model_slug=current_route.model.model_slug,
                     messages=dispatch_history,
                 ):
                     if chunk.delta_text:
+                        if first_token_ms is None:
+                            first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
                         accumulated.append(chunk.delta_text)
                         await container.ws_hub.broadcast(
                             WsDirection.SERVER_TO_CLIENT,
@@ -284,6 +291,10 @@ async def _stream_chat_task(
                                 "is_reasoning": chunk.is_reasoning,
                             },
                         )
+                    if chunk.ttft_ms is not None:
+                        first_token_ms = chunk.ttft_ms
+                    if chunk.key_slot_used is not None:
+                        used_key_slot = chunk.key_slot_used
                     if chunk.prompt_tokens is not None:
                         prompt_tokens = chunk.prompt_tokens
                     if chunk.completion_tokens is not None:
@@ -293,6 +304,12 @@ async def _stream_chat_task(
                 break
             except ProviderCallError as exc:
                 safe_msg = container.redactor.redact(exc.message)
+                with contextlib.suppress(Exception):
+                    await container.catalog_sync.record_model_telemetry(
+                        current_route.model.id,
+                        ttft_ms=None,
+                        success=False,
+                    )
                 failed_providers.add(current_route.provider.id)
                 if exc.error_code not in {"CIRCUIT_OPEN", "QUOTA_EXHAUSTED"}:
                     await container.circuit_breaker.record_failure(
@@ -415,6 +432,12 @@ async def _stream_chat_task(
 
         await _update_message_content(container, assistant_message_id, conversation_id, full_text)
         await container.circuit_breaker.record_success(active_route.provider.id)
+        with contextlib.suppress(Exception):
+            await container.catalog_sync.record_model_telemetry(
+                active_route.model.id,
+                ttft_ms=first_token_ms,
+                success=True,
+            )
         usage = await container.quota_ledger.record_usage(
             provider_id=active_route.provider.id,
             model=active_route.model,
@@ -426,6 +449,7 @@ async def _stream_chat_task(
             latency_ms=latency_ms,
             escalated=escalated,
             conversation_id=conversation_id,
+            key_slot=used_key_slot,
         )
 
         completed_payload: dict[str, Any] = {

@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import ContainerDep
 from app.core.models import (
+    CatalogListResponse,
+    CatalogModelToggleRequest,
+    CatalogSyncRequest,
+    CatalogSyncResponse,
+    CustomProviderIngestRequest,
+    CustomProviderIngestResponse,
+    DiscoveredModelItem,
+    DiscoveredModelTier,
     PingResult,
+    ProviderKeysStatusResponse,
+    ProviderKeysUpdateRequest,
     ProviderLimitProfile,
     ProviderLimitProfileUpdate,
     ProviderStatus,
@@ -41,6 +53,97 @@ class CheckGeoBody(BaseModel):
 @router.get("/providers", response_model=list[ProviderStatus])
 async def list_providers(container: ContainerDep) -> list[ProviderStatus]:
     return await container.registry.list_providers()
+
+
+@router.get("/providers/catalog", response_model=CatalogListResponse)
+async def list_providers_catalog(
+    container: ContainerDep,
+    only_free: Annotated[bool, Query()] = False,
+    provider_id: Annotated[str | None, Query()] = None,
+    tier: Annotated[DiscoveredModelTier | None, Query()] = None,
+    search: Annotated[str | None, Query()] = None,
+    min_context: Annotated[int | None, Query(ge=0)] = None,
+    enabled_only: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CatalogListResponse:
+    return await container.catalog_sync.list_catalog(
+        only_free=only_free,
+        provider_id=provider_id,
+        tier=tier,
+        search=search,
+        min_context=min_context,
+        enabled_only=enabled_only,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/providers/catalog/sync", response_model=CatalogSyncResponse)
+async def sync_providers_catalog(
+    container: ContainerDep,
+    body: CatalogSyncRequest | None = None,
+) -> CatalogSyncResponse:
+    target_pid = body.provider_id if body else None
+    return await container.catalog_sync.sync_catalog(provider_id=target_pid)
+
+
+@router.patch("/providers/catalog/models", response_model=DiscoveredModelItem)
+async def toggle_catalog_model(
+    body: CatalogModelToggleRequest,
+    container: ContainerDep,
+) -> DiscoveredModelItem:
+    updated = await container.catalog_sync.set_model_enabled(body.model_id, body.enabled)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Catalog model {body.model_id!r} not found")
+    return updated
+
+
+@router.post("/providers/custom/ingest", response_model=CustomProviderIngestResponse)
+async def ingest_custom_openai_provider(
+    body: CustomProviderIngestRequest,
+    container: ContainerDep,
+) -> CustomProviderIngestResponse:
+    try:
+        return await container.catalog_sync.ingest_custom_provider(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.put("/providers/{provider_id}/keys", response_model=ProviderKeysStatusResponse)
+async def put_provider_key_pool(
+    provider_id: str,
+    body: ProviderKeysUpdateRequest,
+    container: ContainerDep,
+) -> ProviderKeysStatusResponse:
+    try:
+        res = await container.registry.set_provider_keys(
+            provider_id,
+            body.api_keys,
+            append=body.append,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Provider {provider_id!r} not found")
+    return res
+
+
+@router.delete("/providers/{provider_id}/keys/{key_slot}", response_model=ProviderKeysStatusResponse)
+async def delete_provider_key_slot(
+    provider_id: str,
+    key_slot: str,
+    container: ContainerDep,
+) -> ProviderKeysStatusResponse:
+    res = await container.registry.delete_provider_key_slot(provider_id, key_slot)
+    if res is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Key slot {key_slot!r} or provider {provider_id!r} not found",
+        )
+    return res
 
 
 @router.patch("/providers/{provider_id}", response_model=ProviderStatus)

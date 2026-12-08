@@ -521,6 +521,8 @@ class ChatPromptRequest(BaseModel):
     mentioned_skills: list[str] = Field(default_factory=list)
     translation_enabled: bool | None = None
     translation_round_trip: bool | None = None
+    requires_tools: bool = False
+    requires_vision: bool = False
 
 
 class ObsidianRefItem(BaseModel):
@@ -567,6 +569,21 @@ class RoutingReceipt(BaseModel):
     dlp_redacted_count: int = 0
 
 
+DiscoveredModelTier = Literal["local_free", "cheap_api", "balanced", "flagship_api"]
+OriginCountryCode = Literal["US", "CN", "EU", "RU", "LOCAL"]
+
+
+class ProviderKeySlotStatus(BaseModel):
+    key_slot: str
+    slot_index: int
+    state: CircuitState = CircuitState.CLOSED
+    is_active: bool = True
+    cooldown_until: str | None = None
+    last_error_code: str | None = None
+    failure_count: int = 0
+    last_used_at: str | None = None
+
+
 class ProviderModel(BaseModel):
     id: str
     provider_id: str
@@ -599,6 +616,13 @@ class ProviderModel(BaseModel):
         "async_media_job",
     ]
     enabled: bool
+    is_free: bool = False
+    tier: DiscoveredModelTier = "cheap_api"
+    supports_tools: bool = False
+    supports_vision: bool = False
+    avg_ttft_ms: float = 0.0
+    health_score: float = 1.0
+    quality_rank: int = 50
 
 
 class QuotaBucketStatus(BaseModel):
@@ -627,6 +651,11 @@ class ProviderStatus(BaseModel):
     base_url: str | None = None
     runtime_endpoint: str | None = None
     has_secret: bool = False
+    is_free_tier: bool = False
+    is_custom: bool = False
+    total_key_count: int = 0
+    active_key_count: int = 0
+    key_pool: list[ProviderKeySlotStatus] = Field(default_factory=list)
     health: ProviderHealth
     circuit_state: CircuitState
     cooldown_until: str | None = None
@@ -1196,6 +1225,8 @@ class ProviderSlidingQuotaStatus(BaseModel):
     health: ProviderHealth
     circuit_state: CircuitState
     cooldown_until: str | None = None
+    total_key_count: int = 0
+    active_key_count: int = 0
     limits: ProviderLimitProfile
     windows: list[QuotaWindowUsage] = Field(default_factory=list)
     any_exhausted: bool = False
@@ -1289,6 +1320,8 @@ class MegapromptPrepareRequest(BaseModel):
     mentioned_skills: list[str] = Field(default_factory=list)
     translation_enabled: bool | None = None
     translation_round_trip: bool | None = None
+    requires_tools: bool = False
+    requires_vision: bool = False
 
 
 class MegapromptDeconstruction(BaseModel):
@@ -1715,3 +1748,94 @@ class SystemPreferencesUpdateRequest(BaseModel):
     auto_megaprompt_short_complex: bool | None = None
     dlp_enabled: bool | None = None
     dlp_allow_paid_zero_retention: bool | None = None
+
+
+# ---------------------------------------------------------------------------
+# Stage 6A Contracts: Dynamic 500+ Model Catalog, Multi-Key Pool & Auto-Ingest
+# ---------------------------------------------------------------------------
+
+
+class DiscoveredModelItem(BaseModel):
+    id: str
+    provider_id: str
+    provider_display_name: str = ""
+    model_slug: str
+    display_name: str
+    tier: DiscoveredModelTier
+    is_free: bool
+    context_length: int
+    supports_tools: bool
+    supports_vision: bool
+    origin_country: OriginCountryCode
+    avg_ttft_ms: float = 0.0
+    health_score: float = 1.0
+    quality_rank: int = 50
+    last_seen_at: str
+    enabled: bool = True
+
+
+class ProviderCatalogSyncResult(BaseModel):
+    provider_id: str
+    ok: bool
+    discovered_count: int = 0
+    free_count: int = 0
+    detail: str = ""
+
+
+class CatalogSyncRequest(BaseModel):
+    provider_id: str | None = None
+
+
+class CatalogSyncResponse(BaseModel):
+    synced_providers: int
+    failed_providers: int
+    total_discovered: int
+    free_discovered: int
+    available_free_models: int
+    available_free_tokens_pool: int
+    provider_results: list[ProviderCatalogSyncResult] = Field(default_factory=list)
+    synced_at: str
+
+
+class CatalogListResponse(BaseModel):
+    items: list[DiscoveredModelItem] = Field(default_factory=list)
+    total: int
+    total_catalog_models: int
+    available_free_models: int
+    available_free_tokens_pool: int
+    limit: int
+    offset: int
+    last_synced_at: str | None = None
+
+
+class CatalogModelToggleRequest(BaseModel):
+    model_id: str = Field(min_length=1)
+    enabled: bool
+
+
+class ProviderKeysUpdateRequest(BaseModel):
+    api_keys: list[str] = Field(min_length=1)
+    append: bool = True
+
+
+class ProviderKeysStatusResponse(BaseModel):
+    provider_id: str
+    total_key_count: int
+    active_key_count: int
+    key_pool: list[ProviderKeySlotStatus] = Field(default_factory=list)
+
+
+class CustomProviderIngestRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=4, max_length=500)
+    api_keys: list[str] = Field(default_factory=list)
+    is_free_tier: bool = True
+    origin_country: OriginCountryCode | None = None
+
+
+class CustomProviderIngestResponse(BaseModel):
+    provider: ProviderStatus
+    imported_models_count: int
+    free_models_count: int
+    active_keys_count: int
+    discovered_models: list[DiscoveredModelItem] = Field(default_factory=list)

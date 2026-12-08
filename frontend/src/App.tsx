@@ -579,6 +579,14 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const catalogSummaryQuery = useQuery({
+    queryKey: ["providers-catalog-summary"],
+    queryFn: () =>
+      apiClient!.getProvidersCatalog({ limit: 1, enabled_only: true }),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+    staleTime: 25_000,
+  });
+
   const conversationDetailQuery = useQuery({
     queryKey: ["conversation", activeConversationId],
     queryFn: () => apiClient!.getConversation(activeConversationId!),
@@ -1325,15 +1333,94 @@ export function App() {
         onClose={closeSettings}
         onToggleProvider={async (providerId, enabled) => {
           await apiClient.patchProvider(providerId, enabled);
-          await queryClient.invalidateQueries({ queryKey: ["providers"] });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
         }}
         onSaveSecret={async (providerId, secretValue) => {
           await apiClient.putProviderSecret(providerId, secretValue);
-          await queryClient.invalidateQueries({ queryKey: ["providers"] });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
         }}
         onDeleteSecret={async (providerId) => {
           await apiClient.deleteProviderSecret(providerId);
-          await queryClient.invalidateQueries({ queryKey: ["providers"] });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+        }}
+        catalogSummary={catalogSummaryQuery.data}
+        onSyncCatalog={async (providerId) => {
+          const res = await apiClient.syncProvidersCatalog(providerId);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onToggleCatalogModel={async (modelId, enabled) => {
+          const res = await apiClient.toggleCatalogModel(modelId, enabled);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onIngestCustomProvider={async (body) => {
+          const res = await apiClient.ingestCustomProvider(body);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onSaveProviderKeys={async (providerId, apiKeys, append) => {
+          const res = await apiClient.putProviderKeys(
+            providerId,
+            apiKeys,
+            append,
+          );
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onDeleteProviderKeySlot={async (providerId, keySlot) => {
+          const res = await apiClient.deleteProviderKeySlot(
+            providerId,
+            keySlot,
+          );
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({ queryKey: ["quotas-analytics"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
         }}
         onPingProvider={async (providerId) => {
           const res = await apiClient.pingProvider(providerId);

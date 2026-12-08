@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from app.pipelines.registry import PipelineRegistry
     from app.pipelines.runner import PipelineRunnerService
     from app.projects.project_service import ProjectService
+    from app.providers.catalog_sync import ModelCatalogSync
     from app.providers.circuit_breaker import CircuitBreakerService
     from app.providers.quota_ledger import QuotaLedgerService
     from app.providers.registry import ProviderRegistryService
@@ -54,6 +55,7 @@ class AppContainer:
     circuit_breaker: CircuitBreakerService
     quota_ledger: QuotaLedgerService
     registry: ProviderRegistryService
+    catalog_sync: ModelCatalogSync
     router: Stage1Router
     ws_hub: WsHub
     obsidian_indexer: ObsidianIndexerService

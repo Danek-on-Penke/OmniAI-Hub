@@ -11,11 +11,12 @@ from app.core.models import (
     AuditSeverity,
     CircuitState,
     ProviderHealth,
+    ProviderKeySlotStatus,
     WsDirection,
     WsEventType,
     utc_now_iso,
 )
-from app.core.security import SecretRedactor
+from app.core.security import SecretRedactor, SecretVault
 
 WsEmitCallback = Callable[[WsDirection, WsEventType, dict[str, Any]], Awaitable[Any]]
 
@@ -338,6 +339,19 @@ class CircuitBreakerService:
                 "UPDATE providers SET health = ?, updated_at = ? WHERE id = ?;",
                 (ProviderHealth.HEALTHY.value, now_iso, provider_id),
             )
+            await conn.execute(
+                """
+                UPDATE provider_key_pool
+                SET state = ?,
+                    failure_count = 0,
+                    last_error_code = NULL,
+                    last_error_message = NULL,
+                    cooldown_until = NULL,
+                    updated_at = ?
+                WHERE provider_id = ?;
+                """,
+                (CircuitState.CLOSED.value, now_iso, provider_id),
+            )
             await conn.commit()
         finally:
             await conn.close()
@@ -357,3 +371,218 @@ class CircuitBreakerService:
             cooldown_until=None,
             reason="Manual reset by user",
         )
+
+    async def list_key_pool_statuses(
+        self,
+        provider_id: str,
+        *,
+        vault: SecretVault | None = None,
+        fallback_secret_ref: str | None = None,
+        provider_cb_state: CircuitState = CircuitState.CLOSED,
+        provider_cooldown_until: str | None = None,
+        provider_error_code: str | None = None,
+    ) -> list[ProviderKeySlotStatus]:
+        """Return per-slot key pool statuses without ever exposing secret values."""
+        now_dt = datetime.now(tz=UTC)
+        now_iso = utc_now_iso()
+        conn = await self._db.open_connection()
+        try:
+            cur = await conn.execute(
+                "SELECT * FROM provider_key_pool WHERE provider_id = ? ORDER BY slot_index ASC;",
+                (provider_id,),
+            )
+            rows = list(await cur.fetchall())
+            await cur.close()
+
+            statuses: list[ProviderKeySlotStatus] = []
+            dirty = False
+            for row in rows:
+                secret_ref = str(row["secret_ref"])
+                if vault is not None:
+                    try:
+                        if not vault.has_secret(secret_ref):
+                            continue
+                    except Exception:
+                        continue
+
+                state = CircuitState(str(row["state"]))
+                cooldown_until = row["cooldown_until"]
+                last_code = row["last_error_code"]
+                if state == CircuitState.OPEN and last_code not in {"AUTH_401", "AUTH_403"}:
+                    cd_dt = _parse_iso(cooldown_until)
+                    if cd_dt is not None and now_dt >= cd_dt:
+                        state = CircuitState.HALF_OPEN
+                        cooldown_until = None
+                        await conn.execute(
+                            "UPDATE provider_key_pool SET state = ?, cooldown_until = NULL, updated_at = ? WHERE id = ?;",
+                            (CircuitState.HALF_OPEN.value, now_iso, row["id"]),
+                        )
+                        dirty = True
+
+                statuses.append(
+                    ProviderKeySlotStatus(
+                        key_slot=str(row["key_slot"]),
+                        slot_index=int(row["slot_index"]),
+                        state=state,
+                        is_active=(state != CircuitState.OPEN),
+                        cooldown_until=cooldown_until,
+                        last_error_code=last_code,
+                        failure_count=int(row["failure_count"] or 0),
+                        last_used_at=row["last_used_at"],
+                    )
+                )
+
+            if dirty:
+                await conn.commit()
+        finally:
+            await conn.close()
+
+        if statuses:
+            return statuses
+
+        # Legacy single-key fallback via providers.secret_ref
+        if fallback_secret_ref and vault is not None:
+            try:
+                if vault.has_secret(fallback_secret_ref):
+                    is_open = provider_cb_state == CircuitState.OPEN
+                    cd_dt = _parse_iso(provider_cooldown_until)
+                    if is_open and provider_error_code not in {"AUTH_401", "AUTH_403"} and cd_dt and now_dt >= cd_dt:
+                        is_open = False
+                    return [
+                        ProviderKeySlotStatus(
+                            key_slot="key_1",
+                            slot_index=1,
+                            state=CircuitState.OPEN if is_open else CircuitState.CLOSED,
+                            is_active=not is_open,
+                            cooldown_until=provider_cooldown_until if is_open else None,
+                            last_error_code=provider_error_code if is_open else None,
+                            failure_count=1 if is_open else 0,
+                            last_used_at=None,
+                        )
+                    ]
+            except Exception:
+                pass
+        return []
+
+    async def record_key_success(self, provider_id: str, key_slot: str) -> None:
+        """Mark a specific key slot healthy and record last_used_at."""
+        now_iso = utc_now_iso()
+        conn = await self._db.open_connection()
+        try:
+            await conn.execute(
+                """
+                UPDATE provider_key_pool
+                SET state = ?,
+                    failure_count = 0,
+                    last_error_code = NULL,
+                    last_error_message = NULL,
+                    cooldown_until = NULL,
+                    last_used_at = ?,
+                    updated_at = ?
+                WHERE provider_id = ? AND key_slot = ?;
+                """,
+                (CircuitState.CLOSED.value, now_iso, now_iso, provider_id, key_slot),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    async def record_key_failure(
+        self,
+        provider_id: str,
+        key_slot: str,
+        *,
+        status_code: int | None,
+        error_code: str,
+        message: str,
+        retry_after_sec: int | None = None,
+        base_cooldown_sec: int = 60,
+        max_cooldown_sec: int = 1800,
+    ) -> CircuitState:
+        """Put a single key slot into cooldown on 429/auth/503 without closing healthy sibling keys."""
+        safe_msg = self._redactor.redact(message)
+        now_dt = datetime.now(tz=UTC)
+        now_iso = now_dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+        conn = await self._db.open_connection()
+        try:
+            cur = await conn.execute(
+                "SELECT * FROM provider_key_pool WHERE provider_id = ? AND key_slot = ?;",
+                (provider_id, key_slot),
+            )
+            row = await cur.fetchone()
+            await cur.close()
+            if row is None:
+                return CircuitState.CLOSED
+
+            failures = int(row["failure_count"] or 0) + 1
+            cooldown_until: str | None = None
+            eff_code = error_code
+
+            if status_code in (401, 403):
+                new_state = CircuitState.OPEN
+                eff_code = f"AUTH_{status_code}"
+            elif status_code in (429, 503) or error_code in {"RATE_LIMIT", "QUOTA_EXHAUSTED", "SERVICE_UNAVAILABLE"}:
+                new_state = CircuitState.OPEN
+                delay = (
+                    retry_after_sec
+                    if retry_after_sec is not None and retry_after_sec > 0
+                    else min(max_cooldown_sec, base_cooldown_sec * (2 ** max(0, failures - 1)))
+                )
+                cooldown_until = (
+                    (now_dt + timedelta(seconds=delay))
+                    .isoformat(timespec="milliseconds")
+                    .replace("+00:00", "Z")
+                )
+            elif failures >= 3:
+                new_state = CircuitState.OPEN
+                delay = min(max_cooldown_sec, base_cooldown_sec * (2 ** max(0, failures - 3)))
+                cooldown_until = (
+                    (now_dt + timedelta(seconds=delay))
+                    .isoformat(timespec="milliseconds")
+                    .replace("+00:00", "Z")
+                )
+            else:
+                new_state = CircuitState.CLOSED
+
+            await conn.execute(
+                """
+                UPDATE provider_key_pool
+                SET state = ?,
+                    failure_count = ?,
+                    last_error_code = ?,
+                    last_error_message = ?,
+                    cooldown_until = ?,
+                    updated_at = ?
+                WHERE id = ?;
+                """,
+                (
+                    new_state.value,
+                    failures,
+                    eff_code,
+                    safe_msg,
+                    cooldown_until,
+                    now_iso,
+                    row["id"],
+                ),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        if new_state == CircuitState.OPEN:
+            await self._audit.log_event(
+                event_type="KEY_SLOT_COOLDOWN",
+                actor="circuit_breaker",
+                severity=AuditSeverity.WARN,
+                target_type="provider_key",
+                target_id=f"{provider_id}:{key_slot}",
+                payload={
+                    "provider_id": provider_id,
+                    "key_slot": key_slot,
+                    "status_code": status_code,
+                    "error_code": eff_code,
+                    "cooldown_until": cooldown_until,
+                },
+            )
+        return new_state

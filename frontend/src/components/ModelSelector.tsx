@@ -81,6 +81,29 @@ interface ModelOptionItem {
   statusTone: "ok" | "local" | "warn" | "err" | "muted";
   disabled: boolean;
   isSelected: boolean;
+  isFree?: boolean;
+  contextBadge?: string | null;
+  ttftBadge?: string | null;
+  sortRank: number;
+}
+
+const MAX_RENDERED_MODELS = 60;
+
+function formatContextBadge(ctx?: number | null): string | null {
+  if (!ctx || ctx <= 0) return null;
+  if (ctx >= 1_000_000) {
+    const millions = ctx / 1_000_000;
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`;
+  }
+  return `${Math.max(1, Math.round(ctx / 1000))}K`;
+}
+
+function formatTtftBadge(ttftMs?: number | null): string | null {
+  if (!ttftMs || ttftMs <= 0) return null;
+  if (ttftMs >= 1000) {
+    return `${(ttftMs / 1000).toFixed(1)}с`;
+  }
+  return `${Math.round(ttftMs)}мс`;
 }
 
 const STATUS_BADGE_CLASSES: Record<ModelOptionItem["statusTone"], string> = {
@@ -141,6 +164,7 @@ export function ModelSelector({
     null,
   );
   const [modelSearch, setModelSearch] = useState("");
+  const [onlyFreeFilter, setOnlyFreeFilter] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const selectorContainerRef = useRef<HTMLDivElement | null>(null);
@@ -183,123 +207,202 @@ export function ModelSelector({
         ? selectedModelId
         : `Автомаршрут · ${COST_PREF_LABELS[costPreference]}`;
 
-  const groupedOptions = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    const groups: {
-      key: "auto" | Contour;
-      label: string;
-      items: ModelOptionItem[];
-    }[] = [];
-
-    const autoTitle = `Автомаршрут · ${COST_PREF_LABELS[costPreference]}`;
-    const autoMatches =
-      !q ||
-      autoTitle.toLowerCase().includes(q) ||
-      "auto smart triage eco balanced flagship local".includes(q);
-    if (autoMatches) {
-      groups.push({
-        key: "auto",
-        label: "Автомаршрут",
-        items: [
-          {
-            key: "__auto__",
-            groupKey: "auto",
-            groupLabel: "Автомаршрут",
-            providerId: null,
-            modelId: null,
-            title: "Автомаршрут",
-            subtitle: `Режим: ${COST_PREF_LABELS[costPreference]} · умный подбор модели`,
-            statusLabel: "Авто",
-            statusTone: "local",
-            disabled: false,
-            isSelected: selectionMode === "auto",
-          },
-        ],
-      });
+  const catalogStats = useMemo(() => {
+    let totalModels = 0;
+    let freeModels = 0;
+    for (const prov of providers) {
+      if (prov.id === "mock_cli") continue;
+      for (const m of prov.models) {
+        if (!m.enabled || !prov.enabled) continue;
+        totalModels += 1;
+        if (m.is_free || m.cost_tier === "local_free") {
+          freeModels += 1;
+        }
+      }
     }
+    return { totalModels, freeModels };
+  }, [providers]);
 
-    for (const contour of CONTOUR_ORDER) {
-      const groupProviders = providers.filter((p) => p.contour === contour);
-      if (groupProviders.length === 0) continue;
+  const { groupedOptions, totalMatchedModels, renderedModelsCount } =
+    useMemo(() => {
+      const q = modelSearch.trim().toLowerCase();
+      const groups: {
+        key: "auto" | Contour;
+        label: string;
+        items: ModelOptionItem[];
+      }[] = [];
 
-      const isWorkspaceOnly =
-        contour === "cli_agent_bridge" || contour === "web_handoff";
-      const items: ModelOptionItem[] = [];
+      const autoTitle = `Автомаршрут · ${COST_PREF_LABELS[costPreference]}`;
+      const autoMatches =
+        !q ||
+        autoTitle.toLowerCase().includes(q) ||
+        "auto smart triage eco balanced flagship local free".includes(q);
+      if (autoMatches) {
+        groups.push({
+          key: "auto",
+          label: "Автомаршрут",
+          items: [
+            {
+              key: "__auto__",
+              groupKey: "auto",
+              groupLabel: "Автомаршрут",
+              providerId: null,
+              modelId: null,
+              title: "Автомаршрут",
+              subtitle: `Режим: ${COST_PREF_LABELS[costPreference]} · умный подбор из ${catalogStats.totalModels} мод.`,
+              statusLabel: "Авто",
+              statusTone: "local",
+              disabled: false,
+              isSelected: selectionMode === "auto",
+              sortRank: 10_000,
+            },
+          ],
+        });
+      }
 
-      for (const prov of groupProviders) {
-        for (const model of prov.models) {
-          const matchesQuery =
-            !q ||
-            model.display_name.toLowerCase().includes(q) ||
-            model.id.toLowerCase().includes(q) ||
-            prov.display_name.toLowerCase().includes(q) ||
-            prov.id.toLowerCase().includes(q);
-          if (!matchesQuery) continue;
+      const allCandidates: ModelOptionItem[] = [];
 
-          const needsKey =
-            prov.contour === "direct_api" &&
-            prov.id !== "mock" &&
-            !prov.has_secret;
-          const isDisabled =
-            isWorkspaceOnly || !prov.enabled || !model.enabled;
+      for (const contour of CONTOUR_ORDER) {
+        const groupProviders = providers.filter((p) => p.contour === contour);
+        if (groupProviders.length === 0) continue;
 
-          let statusLabel = "Готов";
-          let statusTone: ModelOptionItem["statusTone"] = "ok";
+        const isWorkspaceOnly =
+          contour === "cli_agent_bridge" || contour === "web_handoff";
 
-          if (contour === "cli_agent_bridge") {
-            statusLabel = "Оркестратор";
-            statusTone = "muted";
-          } else if (contour === "web_handoff") {
-            statusLabel = "Пайплайны";
-            statusTone = "muted";
-          } else if (!prov.enabled || !model.enabled) {
-            statusLabel = "Выкл.";
-            statusTone = "muted";
-          } else if (prov.circuit_state === "OPEN") {
-            statusLabel = "Пауза";
-            statusTone = "warn";
-          } else if (needsKey) {
-            statusLabel = "Нет ключа";
-            statusTone = "err";
-          } else if (prov.contour === "local_runtime") {
-            statusLabel = "Локально";
-            statusTone = "local";
+        for (const prov of groupProviders) {
+          for (const model of prov.models) {
+            const isFree = Boolean(
+              model.is_free || model.cost_tier === "local_free",
+            );
+            if (onlyFreeFilter && !isFree) continue;
+
+            const nameLower = model.display_name.toLowerCase();
+            const slugLower = model.model_slug.toLowerCase();
+            const idLower = model.id.toLowerCase();
+            const provNameLower = prov.display_name.toLowerCase();
+            const originLower = (model.origin_country ?? "").toLowerCase();
+
+            if (q) {
+              const matchesQuery =
+                nameLower.includes(q) ||
+                slugLower.includes(q) ||
+                idLower.includes(q) ||
+                provNameLower.includes(q) ||
+                prov.id.toLowerCase().includes(q) ||
+                originLower === q ||
+                (q === "free" && isFree);
+              if (!matchesQuery) continue;
+            }
+
+            const needsKey =
+              prov.contour === "direct_api" &&
+              prov.id !== "mock" &&
+              !prov.has_secret &&
+              !prov.is_custom;
+            const isDisabled =
+              isWorkspaceOnly || !prov.enabled || !model.enabled;
+
+            let statusLabel = "Готов";
+            let statusTone: ModelOptionItem["statusTone"] = "ok";
+
+            if (contour === "cli_agent_bridge") {
+              statusLabel = "Оркестратор";
+              statusTone = "muted";
+            } else if (contour === "web_handoff") {
+              statusLabel = "Пайплайны";
+              statusTone = "muted";
+            } else if (!prov.enabled || !model.enabled) {
+              statusLabel = "Выкл.";
+              statusTone = "muted";
+            } else if (prov.circuit_state === "OPEN") {
+              statusLabel = "Пауза";
+              statusTone = "warn";
+            } else if (needsKey) {
+              statusLabel = "Нет ключа";
+              statusTone = "err";
+            } else if (prov.contour === "local_runtime") {
+              statusLabel = "Локально";
+              statusTone = "local";
+            }
+
+            const isSelected =
+              selectionMode === "explicit" && selectedModelId === model.id;
+
+            let rank = 0;
+            if (isSelected) rank += 5000;
+            if (!isDisabled && !needsKey && prov.circuit_state !== "OPEN") {
+              rank += 800;
+            } else if (!isDisabled && prov.circuit_state !== "OPEN") {
+              rank += 250;
+            } else if (!isDisabled) {
+              rank += 120;
+            }
+            if (q) {
+              if (slugLower.startsWith(q) || nameLower.startsWith(q)) {
+                rank += 400;
+              } else if (nameLower.includes(q) || slugLower.includes(q)) {
+                rank += 200;
+              }
+            }
+            if (isFree) rank += 90;
+            rank += (model.quality_rank ?? 50) * 1.2;
+            rank += (model.health_score ?? 1) * 40;
+            if (model.avg_ttft_ms && model.avg_ttft_ms > 0) {
+              rank += Math.max(0, 25 - model.avg_ttft_ms / 200);
+            }
+            if (prov.id === "mock") rank -= 300;
+
+            allCandidates.push({
+              key: model.id,
+              groupKey: contour,
+              groupLabel: CONTOUR_LABELS[contour],
+              providerId: prov.id,
+              modelId: model.id,
+              title: model.display_name,
+              subtitle: model.origin_country
+                ? `${prov.display_name} · ${model.origin_country}`
+                : prov.display_name,
+              statusLabel,
+              statusTone,
+              disabled: isDisabled,
+              isSelected,
+              isFree,
+              contextBadge: formatContextBadge(model.context_window),
+              ttftBadge: formatTtftBadge(model.avg_ttft_ms),
+              sortRank: rank,
+            });
           }
+        }
+      }
 
-          items.push({
-            key: model.id,
-            groupKey: contour,
-            groupLabel: CONTOUR_LABELS[contour],
-            providerId: prov.id,
-            modelId: model.id,
-            title: model.display_name,
-            subtitle: prov.display_name,
-            statusLabel,
-            statusTone,
-            disabled: isDisabled,
-            isSelected:
-              selectionMode === "explicit" && selectedModelId === model.id,
+      allCandidates.sort((a, b) => b.sortRank - a.sortRank);
+      const capped = allCandidates.slice(0, MAX_RENDERED_MODELS);
+
+      for (const contour of CONTOUR_ORDER) {
+        const items = capped.filter((it) => it.groupKey === contour);
+        if (items.length > 0) {
+          groups.push({
+            key: contour,
+            label: CONTOUR_LABELS[contour],
+            items,
           });
         }
       }
 
-      if (items.length > 0) {
-        groups.push({
-          key: contour,
-          label: CONTOUR_LABELS[contour],
-          items,
-        });
-      }
-    }
-
-    return groups;
-  }, [
-    costPreference,
-    modelSearch,
-    providers,
-    selectedModelId,
-    selectionMode,
-  ]);
+      return {
+        groupedOptions: groups,
+        totalMatchedModels: allCandidates.length,
+        renderedModelsCount: capped.length,
+      };
+    }, [
+      catalogStats.totalModels,
+      costPreference,
+      modelSearch,
+      onlyFreeFilter,
+      providers,
+      selectedModelId,
+      selectionMode,
+    ]);
 
   const navigableOptions = useMemo(
     () => groupedOptions.flatMap((g) => g.items.filter((item) => !item.disabled)),
@@ -320,7 +423,7 @@ export function ModelSelector({
     if (!triggerEl) return;
     const triggerRect = triggerEl.getBoundingClientRect();
     const anchorRect = anchorRef?.current?.getBoundingClientRect() ?? triggerRect;
-    const width = Math.min(360, Math.max(240, window.innerWidth - 16));
+    const width = Math.min(418, Math.max(260, window.innerWidth - 16));
     const maxAllowedLeft = Math.max(8, window.innerWidth - width - 8);
     const left = Math.min(Math.max(8, triggerRect.left), maxAllowedLeft);
 
@@ -607,31 +710,60 @@ export function ModelSelector({
               }}
               className="glass-model-popover z-[80] flex flex-col rounded-[22px] p-2.5 text-hub-text"
             >
-              {/* Quick Search Bar */}
-              <div className="mb-2 flex shrink-0 items-center gap-2 rounded-xl border border-[#604430]/25 bg-white/85 px-2.5 py-1.5 shadow-[inset_0_1px_2px_rgba(46,28,16,0.06)] focus-within:border-[#9E522A]/65 focus-within:bg-white">
-                <Search className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={modelSearch}
-                  onChange={(e) => {
-                    setModelSearch(e.target.value);
-                    setHighlightedIndex(0);
-                  }}
-                  placeholder="Найти модель или провайдер…"
-                  aria-label="Поиск модели или провайдера"
-                  className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
-                />
-                {modelSearch && (
+              {/* Quick Search Bar + Free Filter Chip */}
+              <div className="mb-2 shrink-0 space-y-1.5">
+                <div className="flex items-center gap-2 rounded-xl border border-[#604430]/25 bg-white/85 px-2.5 py-1.5 shadow-[inset_0_1px_2px_rgba(46,28,16,0.06)] focus-within:border-[#9E522A]/65 focus-within:bg-white">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-hub-textMuted" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={modelSearch}
+                    onChange={(e) => {
+                      setModelSearch(e.target.value);
+                      setHighlightedIndex(0);
+                    }}
+                    placeholder="Поиск по 500+ моделям и провайдерам…"
+                    aria-label="Поиск модели или провайдера"
+                    className="w-full bg-transparent text-xs text-hub-text placeholder:text-hub-textMuted focus:outline-none"
+                  />
+                  {modelSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setModelSearch("")}
+                      aria-label="Очистить поиск моделей"
+                      className="rounded-full p-0.5 text-hub-textMuted hover:bg-[#604430]/10 hover:text-hub-text"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 px-0.5">
                   <button
                     type="button"
-                    onClick={() => setModelSearch("")}
-                    aria-label="Очистить поиск моделей"
-                    className="rounded-full p-0.5 text-hub-textMuted hover:bg-[#604430]/10 hover:text-hub-text"
+                    aria-pressed={onlyFreeFilter}
+                    onClick={() => {
+                      setOnlyFreeFilter((prev) => !prev);
+                      setHighlightedIndex(0);
+                    }}
+                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                      onlyFreeFilter
+                        ? "border-emerald-700/40 bg-emerald-500/18 text-emerald-900"
+                        : "border-[#604430]/25 bg-white/70 text-hub-textSecondary hover:bg-white"
+                    }`}
                   >
-                    <X className="h-3 w-3" />
+                    <span>Только бесплатные</span>
+                    <span className="tabular-nums rounded-full bg-black/[0.06] px-1.5 py-0.2 font-mono text-[9px]">
+                      {catalogStats.freeModels}
+                    </span>
                   </button>
-                )}
+
+                  <span className="tabular-nums text-[10px] text-hub-textMuted">
+                    {totalMatchedModels > renderedModelsCount
+                      ? `${renderedModelsCount} из ${totalMatchedModels}`
+                      : `${totalMatchedModels} мод.`}
+                  </span>
+                </div>
               </div>
 
               <div
@@ -695,11 +827,33 @@ export function ModelSelector({
                               }`}
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="truncate font-medium text-hub-text">
-                                  {item.title}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-medium text-hub-text">
+                                    {item.title}
+                                  </span>
+                                  {item.isFree && (
+                                    <span className="shrink-0 rounded-full border border-emerald-700/30 bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-900">
+                                      FREE
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="truncate text-[11px] text-hub-textMuted">
-                                  {item.subtitle}
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-hub-textMuted">
+                                  <span className="truncate">
+                                    {item.subtitle}
+                                  </span>
+                                  {item.contextBadge && (
+                                    <span className="tabular-nums shrink-0 rounded border border-[#604430]/20 bg-white/65 px-1 py-0.2 font-mono text-[9px] font-medium text-hub-textSecondary">
+                                      {item.contextBadge}
+                                    </span>
+                                  )}
+                                  {item.ttftBadge && (
+                                    <span
+                                      title="Среднее время первого токена (TTFT)"
+                                      className="tabular-nums shrink-0 rounded border border-[#9E522A]/25 bg-[rgba(158,82,42,0.10)] px-1 py-0.2 font-mono text-[9px] font-medium text-[#7C3B1A]"
+                                    >
+                                      TTFT {item.ttftBadge}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 
@@ -722,6 +876,12 @@ export function ModelSelector({
                       </div>
                     </div>
                   ))
+                )}
+                {totalMatchedModels > renderedModelsCount && (
+                  <div className="rounded-xl border border-[#604430]/15 bg-white/55 px-2.5 py-1.5 text-center text-[10px] text-hub-textMuted">
+                    Показано {renderedModelsCount} лучших из{" "}
+                    {totalMatchedModels} моделей — уточните поиск для остальных
+                  </div>
                 )}
               </div>
             </div>
