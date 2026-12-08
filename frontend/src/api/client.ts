@@ -17,6 +17,8 @@ import type {
   ConversationSummary,
   CostPreference,
   DevSessionBridgeResponse,
+  DeviceClaimResponse,
+  DevicePairCodeResponse,
   ErrorResponse,
   EscalateRequest,
   GeoCheckResult,
@@ -53,6 +55,7 @@ import type {
   OrchestratorRun,
   OrchestratorRunCreateRequest,
   OrchestratorTaskLogsResponse,
+  PairedDeviceInfo,
   PairingStartResponse,
   PingResult,
   PipelineManifest,
@@ -80,10 +83,14 @@ import type {
   SkillReferenceResponse,
   SkillTemplateResponse,
   StopGenerationResponse,
+  SystemPreferencesResponse,
+  SystemPreferencesUpdateRequest,
   TokensSummaryResponse,
   TranslatorStatusResponse,
   TranslatorUpdateRequest,
   TriagePreviewResponse,
+  UserProfileResponse,
+  UserProfileUpdateRequest,
 } from "../types/api";
 
 export interface SessionCredentials {
@@ -154,6 +161,37 @@ export function saveManualSession(creds: SessionCredentials): void {
 
 export function clearManualSession(): void {
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+export async function claimDevicePairing(params: {
+  host: string;
+  port: number;
+  pairingCode: string;
+  deviceName: string;
+}): Promise<DeviceClaimResponse> {
+  const cleanHost = params.host.trim() || "127.0.0.1";
+  const baseUrl = `http://${cleanHost}:${params.port}/api/v1`;
+  const resp = await fetch(`${baseUrl}/auth/devices/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pairing_code: params.pairingCode.trim(),
+      device_name: params.deviceName.trim() || "Ноутбук",
+    }),
+  });
+  if (!resp.ok) {
+    let errMsg = `${resp.status} ${resp.statusText}`;
+    let errCode = `HTTP_${resp.status}`;
+    try {
+      const parsed = (await resp.json()) as Partial<ErrorResponse>;
+      if (parsed?.message) errMsg = parsed.message;
+      if (parsed?.error_code) errCode = parsed.error_code;
+    } catch {
+      // ignore non-JSON
+    }
+    throw new ApiError(resp.status, errCode, errMsg);
+  }
+  return (await resp.json()) as DeviceClaimResponse;
 }
 
 export async function fetchViteDevSession(): Promise<SessionCredentials | null> {
@@ -1006,5 +1044,46 @@ export class HubApiClient {
         language: params.language,
       }),
     });
+  }
+
+  getPreferences(): Promise<SystemPreferencesResponse> {
+    return this.request<SystemPreferencesResponse>("/system/preferences");
+  }
+
+  updatePreferences(
+    body: SystemPreferencesUpdateRequest,
+  ): Promise<SystemPreferencesResponse> {
+    return this.request<SystemPreferencesResponse>("/system/preferences", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getProfile(): Promise<UserProfileResponse> {
+    return this.request<UserProfileResponse>("/profile");
+  }
+
+  updateProfile(body: UserProfileUpdateRequest): Promise<UserProfileResponse> {
+    return this.request<UserProfileResponse>("/profile", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  }
+
+  issueDevicePairCode(): Promise<DevicePairCodeResponse> {
+    return this.request<DevicePairCodeResponse>("/auth/devices/pair-code", {
+      method: "POST",
+    });
+  }
+
+  listPairedDevices(): Promise<PairedDeviceInfo[]> {
+    return this.request<PairedDeviceInfo[]>("/auth/devices");
+  }
+
+  revokePairedDevice(deviceId: string): Promise<void> {
+    return this.request<void>(
+      `/auth/devices/${encodeURIComponent(deviceId)}`,
+      { method: "DELETE" },
+    );
   }
 }

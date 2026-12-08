@@ -17,7 +17,7 @@ import {
 import { useEffect, useId, useMemo, useState } from "react";
 import type { HubApiClient } from "../api/client";
 import { AnimatedNumber } from "../hooks/useCountUp";
-import type { MemoryTab, SettingsTab } from "../store/useHubStore";
+import { useHubStore, type MemoryTab, type SettingsTab } from "../store/useHubStore";
 import type {
   AuditLogEntry,
   ConversationSummary,
@@ -78,6 +78,7 @@ const FILTER_TABS: ReadonlyArray<{
 ];
 
 const DONUT_PALETTE = ["#9E522A", "#D9956E", "#5C3C2A", "#B69C86"] as const;
+const DONUT_PALETTE_DARK = ["#DF8E5C", "#EBB690", "#9A7D6A", "#685042"] as const;
 
 function formatRelativeTime(isoDate: string): string {
   const ts = Date.parse(isoDate);
@@ -190,6 +191,8 @@ export function HomeOverviewView({
   const [barMetric, setBarMetric] = useState<"requests" | "cost">("requests");
   const [hoveredBarIdx, setHoveredBarIdx] = useState<number | null>(null);
   const [chartsAnimated, setChartsAnimated] = useState(false);
+  const themeMode = useHubStore((s) => s.themeMode);
+  const isDark = themeMode === "dark";
 
   const areaGradId = useId();
   const gaugeGradId = useId();
@@ -426,6 +429,7 @@ export function HomeOverviewView({
     const circumference = 2 * Math.PI * radius;
     const gap = slices.length > 1 ? 6 : 0;
 
+    const palette = isDark ? DONUT_PALETTE_DARK : DONUT_PALETTE;
     let cursorRatio = 0;
     const computed = slices.map((s, idx) => {
       const ratio = s.value / sum;
@@ -436,7 +440,7 @@ export function HomeOverviewView({
       return {
         ...s,
         pct,
-        color: DONUT_PALETTE[idx % DONUT_PALETTE.length],
+        color: palette[idx % palette.length],
         segLen,
         circumference,
         dashOffset,
@@ -448,6 +452,7 @@ export function HomeOverviewView({
     analytics?.by_provider,
     cliBridgeCount,
     directApiCount,
+    isDark,
     localRuntimeCount,
     providers,
   ]);
@@ -653,7 +658,11 @@ export function HomeOverviewView({
                     cx="2"
                     cy="2"
                     r="1"
-                    fill="rgba(96, 68, 48, 0.22)"
+                    fill={
+                      isDark
+                        ? "rgba(226, 178, 144, 0.20)"
+                        : "rgba(96, 68, 48, 0.22)"
+                    }
                   />
                 </pattern>
               </defs>
@@ -663,7 +672,11 @@ export function HomeOverviewView({
                 cy="195"
                 r="88"
                 fill="none"
-                stroke="rgba(158, 82, 42, 0.18)"
+                stroke={
+                  isDark
+                    ? "rgba(223, 142, 92, 0.24)"
+                    : "rgba(158, 82, 42, 0.18)"
+                }
                 strokeDasharray="4 5"
               />
               <circle
@@ -671,14 +684,22 @@ export function HomeOverviewView({
                 cy="195"
                 r="158"
                 fill="none"
-                stroke="rgba(96, 68, 48, 0.14)"
+                stroke={
+                  isDark
+                    ? "rgba(226, 178, 144, 0.14)"
+                    : "rgba(96, 68, 48, 0.14)"
+                }
               />
               <circle
                 cx="370"
                 cy="195"
                 r="235"
                 fill="none"
-                stroke="rgba(96, 68, 48, 0.1)"
+                stroke={
+                  isDark
+                    ? "rgba(226, 178, 144, 0.10)"
+                    : "rgba(96, 68, 48, 0.1)"
+                }
                 strokeDasharray="3 6"
               />
             </svg>
@@ -979,7 +1000,11 @@ export function HomeOverviewView({
                       cy="50"
                       r="37"
                       fill="none"
-                      stroke="rgba(96, 68, 48, 0.14)"
+                      stroke={
+                        isDark
+                          ? "rgba(226, 178, 144, 0.16)"
+                          : "rgba(96, 68, 48, 0.14)"
+                      }
                       strokeWidth="11"
                     />
                     {donutData.slices.map((slice, idx) => (
@@ -1110,7 +1135,9 @@ export function HomeOverviewView({
                           className={`bar-pill-grow w-4 max-w-full rounded-full ${
                             isHighlighted
                               ? "bg-gradient-to-t from-[#9E522A] via-[#B56840] to-[#D9956E] shadow-[0_6px_14px_-4px_rgba(158,82,42,0.45)]"
-                              : "bg-[#47352A]/25 hover:bg-[#47352A]/40"
+                              : isDark
+                                ? "bg-[#E2B290]/20 hover:bg-[#E2B290]/35"
+                                : "bg-[#47352A]/25 hover:bg-[#47352A]/40"
                           }`}
                         />
                       </div>
@@ -1180,7 +1207,7 @@ export function HomeOverviewView({
                   <path
                     d={costSpark.linePath}
                     fill="none"
-                    stroke="#9E522A"
+                    stroke={isDark ? "#DF8E5C" : "#9E522A"}
                     strokeWidth="1.8"
                     strokeLinecap="round"
                     pathLength={1}
@@ -1214,7 +1241,11 @@ export function HomeOverviewView({
                           y1={31}
                           x2={x}
                           y2={yTop}
-                          stroke="rgba(96, 68, 48, 0.35)"
+                          stroke={
+                            isDark
+                              ? "rgba(226, 178, 144, 0.36)"
+                              : "rgba(96, 68, 48, 0.35)"
+                          }
                           strokeWidth="2"
                           strokeLinecap="round"
                           style={{
@@ -1226,7 +1257,15 @@ export function HomeOverviewView({
                           cx={x}
                           cy={yTop}
                           r="3.2"
-                          fill={idx === 0 ? "#9E522A" : "#5C3C2A"}
+                          fill={
+                            idx === 0
+                              ? isDark
+                                ? "#DF8E5C"
+                                : "#9E522A"
+                              : isDark
+                                ? "#B89A84"
+                                : "#5C3C2A"
+                          }
                           style={{
                             transition: "all 1050ms var(--ease-luxury)",
                             transitionDelay: `${idx * 70}ms`,
@@ -1290,7 +1329,7 @@ export function HomeOverviewView({
                   <path
                     d={reqSpark.linePath}
                     fill="none"
-                    stroke="#7C3B1A"
+                    stroke={isDark ? "#E69E70" : "#7C3B1A"}
                     strokeWidth="1.9"
                     strokeLinecap="round"
                     pathLength={1}
@@ -1326,7 +1365,11 @@ export function HomeOverviewView({
                           y1={y1}
                           x2={x2}
                           y2={y2}
-                          stroke="rgba(96, 68, 48, 0.35)"
+                          stroke={
+                            isDark
+                              ? "rgba(226, 178, 144, 0.36)"
+                              : "rgba(96, 68, 48, 0.35)"
+                          }
                           strokeWidth="1.2"
                           strokeLinecap="round"
                         />
@@ -1336,7 +1379,11 @@ export function HomeOverviewView({
                     <path
                       d="M 12 44 A 32 32 0 0 1 76 44"
                       fill="none"
-                      stroke="rgba(96, 68, 48, 0.16)"
+                      stroke={
+                        isDark
+                          ? "rgba(226, 178, 144, 0.18)"
+                          : "rgba(96, 68, 48, 0.16)"
+                      }
                       strokeWidth="7"
                       strokeLinecap="round"
                     />

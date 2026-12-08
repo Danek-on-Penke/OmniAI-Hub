@@ -37,8 +37,8 @@ import type {
   Project,
 } from "../../types/api";
 import {
-  SMOKED_QUARTZ_THEME_NAME,
   ensureSmokedQuartzMonacoTheme,
+  getSmokedQuartzMonacoTheme,
   inferMonacoLanguage,
   initLocalMonaco,
   parseUnifiedDiffByFile,
@@ -197,6 +197,12 @@ export function CodeWorkbenchPanel({
   >(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
+  const themeMode = useHubStore((s) => s.themeMode);
+  const monacoThemeName = getSmokedQuartzMonacoTheme(themeMode);
+
+  useEffect(() => {
+    monacoRef.current?.editor.setTheme(monacoThemeName);
+  }, [monacoThemeName]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1035,7 +1041,7 @@ export function CodeWorkbenchPanel({
                         path={activeMonacoPath}
                         language={activeLang}
                         value={activeTab.content}
-                        theme={SMOKED_QUARTZ_THEME_NAME}
+                        theme={monacoThemeName}
                         beforeMount={(monacoInstance: Monaco) => {
                           monacoRef.current = monacoInstance;
                           ensureSmokedQuartzMonacoTheme(monacoInstance);
@@ -1452,7 +1458,7 @@ export function CodeWorkbenchPanel({
                           language={inferMonacoLanguage(activeDiffEntry.path)}
                           original={activeDiffEntry.original}
                           modified={activeDiffEntry.modified}
-                          theme={SMOKED_QUARTZ_THEME_NAME}
+                          theme={monacoThemeName}
                           beforeMount={(monacoInstance: Monaco) => {
                             ensureSmokedQuartzMonacoTheme(monacoInstance);
                           }}
@@ -1477,7 +1483,7 @@ export function CodeWorkbenchPanel({
                       language="diff"
                       original=""
                       modified={diffPatch}
-                      theme={SMOKED_QUARTZ_THEME_NAME}
+                      theme={monacoThemeName}
                       beforeMount={(monacoInstance: Monaco) => {
                         ensureSmokedQuartzMonacoTheme(monacoInstance);
                       }}

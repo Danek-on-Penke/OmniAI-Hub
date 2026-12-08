@@ -209,6 +209,7 @@ async def get_conversation(
                 translation_tokens_saved=int(rec_raw.get("translation_tokens_saved") or 0),
                 translation_round_trip=bool(rec_raw.get("translation_round_trip", 0)),
                 translation_skipped_reason=rec_raw.get("translation_skipped_reason"),
+                dlp_redacted_count=int(rec_raw.get("dlp_redacted_count") or 0),
             )
 
         u_raw = usage_by_msg.get(msg_id)

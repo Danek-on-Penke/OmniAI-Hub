@@ -31,14 +31,31 @@ export type AuthStatus =
   | "needs_token"
   | "auth_error";
 
-export type SettingsTab = "providers" | "proxies" | "extension" | "appearance";
+export type SettingsTab =
+  | "providers"
+  | "proxies"
+  | "extension"
+  | "appearance"
+  | "profile";
 export type ThemeVariant = "alabaster" | "smoked" | "aurora";
 export type ThemeMode = "light" | "dark";
 export type WorkspaceMode = "chat" | "code" | "media" | "audio";
 export type WorkbenchCodeTab = "files" | "diff" | "terminal";
 
+export interface SavedNodeEntry {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  token: string;
+  isLocal: boolean;
+  addedAt: string;
+}
+
 const THEME_VARIANT_STORAGE_KEY = "omniai_theme_v2_variant";
 const THEME_MODE_STORAGE_KEY = "omniai_theme_v2_mode";
+const SAVED_NODES_STORAGE_KEY = "omniai_remote_nodes_v1";
+const ACTIVE_NODE_STORAGE_KEY = "omniai_active_node_v1";
 const CHAT_DRAFTS_STORAGE_KEY = "omniai_chat_drafts_v1";
 const CHAT_ORG_STORAGE_KEY = "omniai_chat_org_v1";
 const WORKSPACE_MODES_STORAGE_KEY = "omniai_workspace_modes_v1";
@@ -323,7 +340,7 @@ function readInitialThemeMode(): ThemeMode {
   if (typeof window === "undefined") return "light";
   try {
     const raw = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
-    if (raw === "light") {
+    if (raw === "light" || raw === "dark") {
       return raw;
     }
   } catch {
@@ -347,6 +364,53 @@ export function applyDocumentTheme(
 const initialThemeVariant = readInitialThemeVariant();
 const initialThemeMode = readInitialThemeMode();
 applyDocumentTheme(initialThemeVariant, initialThemeMode);
+
+function readInitialSavedNodes(): SavedNodeEntry[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_NODES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (n): n is SavedNodeEntry =>
+        Boolean(n) &&
+        typeof n === "object" &&
+        typeof (n as SavedNodeEntry).id === "string" &&
+        typeof (n as SavedNodeEntry).host === "string" &&
+        typeof (n as SavedNodeEntry).token === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedNodes(nodes: SavedNodeEntry[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SAVED_NODES_STORAGE_KEY, JSON.stringify(nodes));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function readInitialActiveNodeId(): string {
+  if (typeof window === "undefined") return "local";
+  try {
+    return window.localStorage.getItem(ACTIVE_NODE_STORAGE_KEY) || "local";
+  } catch {
+    return "local";
+  }
+}
+
+function persistActiveNodeId(nodeId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ACTIVE_NODE_STORAGE_KEY, nodeId);
+  } catch {
+    // Ignore storage error
+  }
+}
 export type MainView =
   | "home"
   | "chat"
@@ -403,6 +467,8 @@ interface HubStoreState {
   settingsTab: SettingsTab;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
+  savedNodes: SavedNodeEntry[];
+  activeNodeId: string;
   activeView: MainView;
   memoryTab: MemoryTab;
   obsidianProgress: ObsidianIndexProgressPayload | null;
@@ -477,6 +543,9 @@ interface HubStoreState {
   setThemeVariant: (variant: ThemeVariant) => void;
   setThemeMode: (mode: ThemeMode) => void;
   toggleThemeMode: () => void;
+  addSavedNode: (node: SavedNodeEntry) => void;
+  removeSavedNode: (nodeId: string) => void;
+  setActiveNodeId: (nodeId: string) => void;
   setActiveView: (view: MainView) => void;
   setMemoryTab: (tab: MemoryTab) => void;
   setObsidianProgress: (progress: ObsidianIndexProgressPayload | null) => void;
@@ -532,6 +601,7 @@ function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
     translation_tokens_saved: payload.translation_tokens_saved ?? 0,
     translation_round_trip: payload.translation_round_trip ?? false,
     translation_skipped_reason: payload.translation_skipped_reason ?? null,
+    dlp_redacted_count: payload.dlp_redacted_count ?? 0,
   };
 }
 
@@ -566,6 +636,8 @@ export const useHubStore = create<HubStoreState>((set) => ({
   settingsTab: "providers",
   themeVariant: initialThemeVariant,
   themeMode: initialThemeMode,
+  savedNodes: readInitialSavedNodes(),
+  activeNodeId: readInitialActiveNodeId(),
   activeView: "chat",
   memoryTab: "obsidian",
   obsidianProgress: null,
@@ -1084,6 +1156,29 @@ export const useHubStore = create<HubStoreState>((set) => ({
       }
       applyDocumentTheme(state.themeVariant, nextMode);
       return { themeMode: nextMode };
+    }),
+  addSavedNode: (node) =>
+    set((state) => {
+      const next = [
+        ...state.savedNodes.filter((n) => n.id !== node.id),
+        node,
+      ];
+      persistSavedNodes(next);
+      return { savedNodes: next };
+    }),
+  removeSavedNode: (nodeId) =>
+    set((state) => {
+      const next = state.savedNodes.filter((n) => n.id !== nodeId);
+      persistSavedNodes(next);
+      const nextActive =
+        state.activeNodeId === nodeId ? "local" : state.activeNodeId;
+      persistActiveNodeId(nextActive);
+      return { savedNodes: next, activeNodeId: nextActive };
+    }),
+  setActiveNodeId: (nodeId) =>
+    set(() => {
+      persistActiveNodeId(nodeId);
+      return { activeNodeId: nodeId };
     }),
   setActiveView: (activeView) => set({ activeView }),
   setMemoryTab: (memoryTab) => set({ memoryTab }),

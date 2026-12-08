@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
 from app.api.deps import AppContainer, ContainerDep
+from app.core.dlp_guard import scrub_secrets_for_egress, should_apply_dlp
 from app.core.models import (
     AuditSeverity,
     ChatPromptRequest,
@@ -36,7 +37,7 @@ from app.core.security import PathSecurityError
 from app.memory.embeddings import estimate_tokens
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
-from app.services.translator import has_cyrillic, is_native_russian_model
+from app.services.translator import is_native_russian_model
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat & Router"])
 
@@ -159,6 +160,7 @@ def _receipt_ws_payload(
         "translation_tokens_saved": receipt.translation_tokens_saved,
         "translation_round_trip": receipt.translation_round_trip,
         "translation_skipped_reason": receipt.translation_skipped_reason,
+        "dlp_redacted_count": receipt.dlp_redacted_count,
     }
 
 
@@ -242,12 +244,28 @@ async def _stream_chat_task(
                 dispatch_history = [dict(item) for item in history]
                 if (
                     translated_user_prompt is not None
-                    and not is_native_russian_model(current_route.provider.id, current_route.model)
+                    and not is_native_russian_model(
+                        current_route.provider.id,
+                        current_route.model,
+                        current_route.provider,
+                    )
                 ):
                     for idx in range(len(dispatch_history) - 1, -1, -1):
                         if dispatch_history[idx].get("role") == "user":
                             dispatch_history[idx]["content"] = translated_user_prompt
                             break
+
+                route_dlp, _dlp_reason = should_apply_dlp(
+                    current_route.provider,
+                    current_route.model,
+                    dlp_enabled=container.settings.dlp_enabled,
+                    dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
+                )
+                if route_dlp:
+                    for item in dispatch_history:
+                        res = scrub_secrets_for_egress(str(item.get("content") or ""))
+                        if res.redacted_count > 0:
+                            item["content"] = res.text
 
                 async for chunk in adapter.stream_chat(
                     provider=current_route.provider,
@@ -375,7 +393,11 @@ async def _stream_chat_task(
             translated_user_prompt is not None
             and round_trip_translate
             and full_text.strip()
-            and not is_native_russian_model(active_route.provider.id, active_route.model)
+            and not is_native_russian_model(
+                active_route.provider.id,
+                active_route.model,
+                active_route.provider,
+            )
         ):
             try:
                 back_res = await container.translator_service.translate_code_safe(
@@ -562,10 +584,40 @@ async def _start_completion(
 
     selected = candidate_routes[0]
 
-    tr_cfg = container.translator_service.config
-    effective_translate = (
-        req.translation_enabled if req.translation_enabled is not None else tr_cfg.enabled
+    dlp_active, dlp_reason = should_apply_dlp(
+        selected.provider,
+        selected.model,
+        dlp_enabled=container.settings.dlp_enabled,
+        dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
     )
+    prompt_for_egress = req.prompt
+    system_prompt_for_egress = assembled.system_prompt
+    dlp_redacted_count = 0
+    if dlp_active:
+        p_scrub = scrub_secrets_for_egress(req.prompt)
+        s_scrub = scrub_secrets_for_egress(assembled.system_prompt)
+        dlp_redacted_count = p_scrub.redacted_count + s_scrub.redacted_count
+        if p_scrub.redacted_count > 0:
+            prompt_for_egress = p_scrub.text
+        if s_scrub.redacted_count > 0:
+            system_prompt_for_egress = s_scrub.text
+        if dlp_redacted_count > 0:
+            categories = list(dict.fromkeys([*p_scrub.matched_categories, *s_scrub.matched_categories]))
+            await container.audit.log_event(
+                event_type="DLP_SECRET_REDACTED",
+                actor="dlp_guard",
+                severity=AuditSeverity.WARN,
+                target_type="provider",
+                target_id=selected.provider.id,
+                payload={
+                    "model_id": selected.model.id,
+                    "redacted_count": dlp_redacted_count,
+                    "categories": categories,
+                    "policy_reason": dlp_reason,
+                },
+            )
+
+    tr_cfg = container.translator_service.config
     effective_round_trip = (
         req.translation_round_trip
         if req.translation_round_trip is not None
@@ -579,22 +631,32 @@ async def _start_completion(
     translation_tokens_saved = 0
     translation_skipped_reason: str | None = None
 
-    if effective_translate and has_cyrillic(req.prompt):
-        if is_native_russian_model(selected.provider.id, selected.model):
-            translation_skipped_reason = "native_russian_model"
-            translation_direction = "none"
-        else:
-            tr_res = await container.translator_service.translate_code_safe(
-                req.prompt,
-                direction="ru->en",
-            )
-            translation_engine = tr_res.engine_used
-            translation_provider = tr_res.provider_used
-            if tr_res.applied:
-                translated_user_prompt = tr_res.translated_text
-                translation_applied = True
-                translation_direction = "ru->en->ru" if effective_round_trip else "ru->en"
-                translation_tokens_saved = tr_res.tokens_saved
+    should_translate, skip_reason = container.router.resolve_translation_plan(
+        prompt=prompt_for_egress,
+        selected=selected,
+        translator_enabled=tr_cfg.enabled,
+        explicit_override=req.translation_enabled,
+    )
+    if skip_reason == "native_russian_model":
+        translation_skipped_reason = skip_reason
+        translation_direction = "none"
+    elif should_translate:
+        tr_res = await container.translator_service.translate_code_safe(
+            prompt_for_egress,
+            direction="ru->en",
+        )
+        translation_engine = tr_res.engine_used
+        translation_provider = tr_res.provider_used
+        if tr_res.applied:
+            translated_user_prompt = tr_res.translated_text
+            translation_applied = True
+            translation_direction = "ru->en->ru" if effective_round_trip else "ru->en"
+            translation_tokens_saved = tr_res.tokens_saved
+        elif tr_res.translated_text != prompt_for_egress:
+            translated_user_prompt = tr_res.translated_text
+
+    if dlp_redacted_count > 0 and translated_user_prompt is None and prompt_for_egress != req.prompt:
+        translated_user_prompt = prompt_for_egress
 
     now = utc_now_iso()
     user_msg_id = uuid4().hex
@@ -669,6 +731,7 @@ async def _start_completion(
         translation_tokens_saved=translation_tokens_saved,
         translation_round_trip=effective_round_trip if translation_applied else False,
         translation_skipped_reason=translation_skipped_reason,
+        dlp_redacted_count=dlp_redacted_count,
     )
 
     await container.ws_hub.broadcast(
@@ -689,7 +752,7 @@ async def _start_completion(
             candidate_routes=candidate_routes,
             receipt=receipt,
             escalated=escalated_from_receipt_id is not None,
-            system_prompt=assembled.system_prompt,
+            system_prompt=system_prompt_for_egress,
             translated_user_prompt=translated_user_prompt,
             round_trip_translate=effective_round_trip if translation_applied else False,
         )

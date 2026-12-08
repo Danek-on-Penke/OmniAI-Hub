@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 def default_repo_root() -> Path:
@@ -30,6 +30,7 @@ class AppSettings(BaseModel):
     """Resolved runtime configuration for OmniAI Hub backend."""
 
     host: str = "127.0.0.1"
+    allow_tunnel: bool = False
     port: int = Field(default=18470, ge=0, le=65535)
     mode: Literal["dev", "prod"] = "prod"
     data_dir: Path = Field(default_factory=default_local_app_data)
@@ -41,6 +42,9 @@ class AppSettings(BaseModel):
     translator_engine: Literal["external", "offline_cpu"] = "external"
     translator_external_provider: Literal["google", "yandex"] = "google"
     translator_round_trip: bool = False
+    auto_megaprompt_short_complex: bool = False
+    dlp_enabled: bool = True
+    dlp_allow_paid_zero_retention: bool = False
     config_file: Path | None = None
     repo_root: Path = Field(default_factory=default_repo_root)
     enable_mock: bool | None = None
@@ -52,13 +56,35 @@ class AppSettings(BaseModel):
 
     @field_validator("host")
     @classmethod
-    def validate_host(cls, value: str) -> str:
-        normalized = value.strip()
+    def normalize_host(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_bind_host(self) -> AppSettings:
+        normalized = self.host
+        if normalized in {"127.0.0.1", "localhost", "::1"}:
+            return self
+        if not self.allow_tunnel:
+            if normalized in {"0.0.0.0", "::", "[::]"}:
+                raise ValueError(
+                    "Binding to 0.0.0.0 or :: is forbidden without --allow-tunnel / allow_tunnel=True."
+                )
+            raise ValueError(
+                f"Unsupported bind host {normalized!r}; use 127.0.0.1 or localhost unless tunnel mode is enabled."
+            )
         if normalized in {"0.0.0.0", "::", "[::]"}:
-            raise ValueError("Binding to 0.0.0.0 or :: is forbidden in MVP (local loopback only).")
-        if normalized not in {"127.0.0.1", "localhost", "::1"}:
-            raise ValueError(f"Unsupported bind host {normalized!r}; use 127.0.0.1 or localhost.")
-        return normalized
+            return self
+        import ipaddress
+
+        try:
+            addr = ipaddress.ip_address(normalized.strip("[]"))
+        except ValueError as exc:
+            raise ValueError(
+                f"Unsupported tunnel bind host {normalized!r}; expected 0.0.0.0, ::, loopback, Tailscale or private LAN IP."
+            ) from exc
+        if addr.is_loopback or addr.is_private or addr in ipaddress.ip_network("100.64.0.0/10"):
+            return self
+        raise ValueError(f"Refusing to bind tunnel to non-private public IP {normalized!r}.")
 
     @field_validator("data_dir", "repo_root", mode="before")
     @classmethod
@@ -160,6 +186,30 @@ class AppSettings(BaseModel):
         self.config_file = cfg_path
         return cfg_path
 
+    def persist_preferences_config(
+        self,
+        *,
+        auto_megaprompt_short_complex: bool,
+        dlp_enabled: bool,
+        dlp_allow_paid_zero_retention: bool,
+    ) -> Path:
+        """Persist non-secret UX & DLP safety preferences to local config.yaml."""
+        cfg_path = self.effective_config_file
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = _read_yaml_mapping(cfg_path)
+        existing["auto_megaprompt_short_complex"] = auto_megaprompt_short_complex
+        existing["dlp_enabled"] = dlp_enabled
+        existing["dlp_allow_paid_zero_retention"] = dlp_allow_paid_zero_retention
+        cfg_path.write_text(
+            yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        self.auto_megaprompt_short_complex = auto_megaprompt_short_complex
+        self.dlp_enabled = dlp_enabled
+        self.dlp_allow_paid_zero_retention = dlp_allow_paid_zero_retention
+        self.config_file = cfg_path
+        return cfg_path
+
     @property
     def is_mock_enabled(self) -> bool:
         if self.enable_mock is not None:
@@ -210,6 +260,8 @@ def build_cli_parser() -> argparse.ArgumentParser:
     """Create CLI argument parser matching 00_SYSTEM_OVERVIEW.md section 5.1."""
     parser = argparse.ArgumentParser(prog="omniai-hub", add_help=True)
     parser.add_argument("--host", type=str, default=None)
+    parser.add_argument("--allow-tunnel", dest="allow_tunnel", action="store_true", default=None)
+    parser.add_argument("--no-tunnel", dest="allow_tunnel", action="store_false")
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--mode", choices=["dev", "prod"], default=None)
     parser.add_argument("--data-dir", type=str, default=None)
@@ -339,7 +391,33 @@ def load_settings(
         else bool(yaml_cfg.get("translator_round_trip", False))
     )
 
+    def pick_bool(cli_val: bool | None, env_key: str, yaml_key: str, default_val: bool) -> bool:
+        if cli_val is not None:
+            return cli_val
+        env_v = env.get(env_key)
+        if env_v is not None and env_v.strip() != "":
+            return _parse_bool(env_v)
+        if yaml_key in yaml_cfg and yaml_cfg[yaml_key] is not None:
+            return bool(yaml_cfg[yaml_key])
+        return default_val
+
+    allow_tunnel_val = pick_bool(parsed.allow_tunnel, "OMNIAI_ALLOW_TUNNEL", "allow_tunnel", False)
+    auto_mega_val = pick_bool(
+        None,
+        "OMNIAI_AUTO_MEGAPROMPT_SHORT_COMPLEX",
+        "auto_megaprompt_short_complex",
+        False,
+    )
+    dlp_enabled_val = pick_bool(None, "OMNIAI_DLP_ENABLED", "dlp_enabled", True)
+    dlp_paid_val = pick_bool(
+        None,
+        "OMNIAI_DLP_ALLOW_PAID_ZERO_RETENTION",
+        "dlp_allow_paid_zero_retention",
+        False,
+    )
+
     return AppSettings(
+        allow_tunnel=allow_tunnel_val,
         host=str(pick(parsed.host, "OMNIAI_HOST", "host", "127.0.0.1")),
         port=int(raw_port),
         mode="dev" if mode_val == "dev" else "prod",
@@ -352,6 +430,9 @@ def load_settings(
         translator_engine=tr_engine,
         translator_external_provider=tr_ext,
         translator_round_trip=tr_rt,
+        auto_megaprompt_short_complex=auto_mega_val,
+        dlp_enabled=dlp_enabled_val,
+        dlp_allow_paid_zero_retention=dlp_paid_val,
         config_file=cfg_path if cfg_path.exists() else None,
         repo_root=repo_root or default_repo_root(),
         enable_mock=raw_enable_mock,

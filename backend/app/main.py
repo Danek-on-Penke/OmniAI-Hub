@@ -22,6 +22,7 @@ from app import __version__
 from app.api.deps import AppContainer
 from app.api.middleware import GatewaySecurityMiddleware
 from app.api.routes_approvals import router as approvals_router
+from app.api.routes_auth import router as auth_router
 from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
 from app.api.routes_handoff import router as handoff_router
@@ -39,6 +40,7 @@ from app.api.ws_hub import WsHub, ws_router
 from app.core.approvals import ApprovalService
 from app.core.config import AppSettings, load_settings
 from app.core.database import AuditLogger, DatabaseManager
+from app.core.device_auth import DeviceAuthService
 from app.core.guardrails import GuardrailsEngine
 from app.core.logging import configure_logging, shutdown_logging
 from app.core.models import AuditSeverity, Contour, ErrorResponse
@@ -99,8 +101,9 @@ class _LocalMcpRouteApp:
 def _write_dev_session_file(settings: AppSettings) -> Path:
     session_path = settings.effective_run_dir / "dev-session.json"
     session_path.parent.mkdir(parents=True, exist_ok=True)
+    advertise_host = "127.0.0.1" if settings.host in {"0.0.0.0", "::", "[::]"} else settings.host
     payload = {
-        "host": settings.host,
+        "host": advertise_host,
         "port": settings.port,
         "token": settings.boot_session_token,
         "mode": settings.mode,
@@ -136,7 +139,11 @@ def create_app(
             [(p.name, p.regex) for p in guardrails_cfg.redaction_patterns]
         )
 
-        vault = SecretVault(redactor=redactor, backend=keyring_backend)
+        vault = SecretVault(
+            redactor=redactor,
+            backend=keyring_backend,
+            fallback_vault_path=resolved_settings.data_dir / "secrets.vault.enc",
+        )
         schema_sql = resolved_settings.repo_root / "schemas" / "database.sql"
         db = DatabaseManager(
             db_path=resolved_settings.effective_db_path,
@@ -146,6 +153,13 @@ def create_app(
         await db.seed_registry(providers_cfg, include_mock=resolved_settings.is_mock_enabled)
 
         audit = AuditLogger(db=db, redactor=redactor)
+        device_auth = DeviceAuthService(
+            db=db,
+            audit=audit,
+            allow_tunnel=resolved_settings.allow_tunnel,
+            port=resolved_settings.port,
+        )
+        await device_auth.ensure_tunnel_boot_state()
         ws_hub = WsHub(redactor=redactor)
         proxy_router = ProxyRouter(
             db=db,
@@ -416,6 +430,7 @@ def create_app(
             artifact_store=artifact_store,
             pipeline_runner=pipeline_runner,
             handoff_service=handoff_service,
+            device_auth=device_auth,
             translator_service=translator_service,
             media_transcriber=media_transcriber,
             providers_cfg=providers_cfg,
@@ -490,6 +505,7 @@ def create_app(
         return JSONResponse(status_code=exc.status_code, content=err.model_dump())
 
     app.include_router(system_router)
+    app.include_router(auth_router)
     app.include_router(projects_router)
     app.include_router(terminal_router)
     app.include_router(memory_router)

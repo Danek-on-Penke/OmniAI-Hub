@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS providers (
     proxy_policy         TEXT NOT NULL CHECK (proxy_policy IN ('DIRECT', 'STATIC_PINNED_PROXY', 'PROXY_POOL')),
     proxy_profile_id     TEXT REFERENCES proxy_profiles(id) ON DELETE SET NULL,
     geo_pin_country      TEXT,
+    origin_country       TEXT,
     secret_ref           TEXT, -- keyring://OmniAIHub/provider:<id>
     base_url             TEXT,
     runtime_endpoint     TEXT,
@@ -87,6 +88,7 @@ CREATE TABLE IF NOT EXISTS models (
     unit_price                REAL NOT NULL DEFAULT 0.0,
     role_tags_json            TEXT NOT NULL DEFAULT '[]',
     native_language           TEXT,
+    origin_country            TEXT,
     supported_categories_json TEXT NOT NULL DEFAULT '[]',
     latency_class             TEXT NOT NULL DEFAULT 'balanced'
                               CHECK (latency_class IN ('ultra_fast', 'fast', 'balanced', 'slow_reasoning', 'async_media_job')),
@@ -189,6 +191,7 @@ CREATE TABLE IF NOT EXISTS routing_receipts (
     translation_tokens_saved  INTEGER NOT NULL DEFAULT 0,
     translation_round_trip    INTEGER NOT NULL DEFAULT 0 CHECK (translation_round_trip IN (0, 1)),
     translation_skipped_reason TEXT,
+    dlp_redacted_count        INTEGER NOT NULL DEFAULT 0 CHECK (dlp_redacted_count >= 0),
     created_at                TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -512,8 +515,31 @@ BEGIN
 END;
 
 -- -----------------------------------------------------------------------------
--- 15. Производительные индексы
+-- 15. Профиль владельца и доверенные устройства туннеля (Этап 5B)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_profile (
+    id                    TEXT PRIMARY KEY CHECK (id = 'owner'),
+    display_name          TEXT NOT NULL DEFAULT 'Пользователь',
+    avatar_initials       TEXT NOT NULL DEFAULT 'OH',
+    node_name             TEXT NOT NULL DEFAULT 'Домашний ПК',
+    remote_access_enabled INTEGER NOT NULL DEFAULT 0 CHECK (remote_access_enabled IN (0, 1)),
+    updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS paired_devices (
+    id           TEXT PRIMARY KEY,
+    device_name  TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE, -- Строго SHA-256 hex от device_token (секрет не хранится в БД)
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_seen_at TEXT,
+    last_ip      TEXT,
+    revoked_at   TEXT
+);
+
+-- -----------------------------------------------------------------------------
+-- 16. Производительные индексы
+-- -----------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_paired_devices_hash ON paired_devices(token_hash, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_models_provider_tier ON models(provider_id, cost_tier, enabled);
 CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_receipts_cat_created ON routing_receipts(category_id, created_at);

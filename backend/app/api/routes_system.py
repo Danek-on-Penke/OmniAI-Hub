@@ -20,6 +20,8 @@ from app.core.models import (
     LlmOpsDayBreakdown,
     LlmOpsProviderBreakdown,
     QuotasAnalyticsResponse,
+    SystemPreferencesResponse,
+    SystemPreferencesUpdateRequest,
     TokensSummaryResponse,
 )
 from app.services.translator import (
@@ -315,3 +317,40 @@ async def update_translator_settings(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"error_code": "TRANSLATOR_UPDATE_FAILED", "message": str(exc)},
         ) from exc
+
+
+@router.get("/system/preferences", response_model=SystemPreferencesResponse, tags=["System"])
+async def get_system_preferences(container: ContainerDep) -> SystemPreferencesResponse:
+    return SystemPreferencesResponse(
+        auto_megaprompt_short_complex=container.settings.auto_megaprompt_short_complex,
+        dlp_enabled=container.settings.dlp_enabled,
+        dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
+    )
+
+
+@router.put("/system/preferences", response_model=SystemPreferencesResponse, tags=["System"])
+async def update_system_preferences(
+    body: SystemPreferencesUpdateRequest,
+    container: ContainerDep,
+) -> SystemPreferencesResponse:
+    next_auto_mega = (
+        body.auto_megaprompt_short_complex
+        if body.auto_megaprompt_short_complex is not None
+        else container.settings.auto_megaprompt_short_complex
+    )
+    next_dlp = body.dlp_enabled if body.dlp_enabled is not None else container.settings.dlp_enabled
+    next_paid = (
+        body.dlp_allow_paid_zero_retention
+        if body.dlp_allow_paid_zero_retention is not None
+        else container.settings.dlp_allow_paid_zero_retention
+    )
+    container.settings.persist_preferences_config(
+        auto_megaprompt_short_complex=next_auto_mega,
+        dlp_enabled=next_dlp,
+        dlp_allow_paid_zero_retention=next_paid,
+    )
+    return SystemPreferencesResponse(
+        auto_megaprompt_short_complex=container.settings.auto_megaprompt_short_complex,
+        dlp_enabled=container.settings.dlp_enabled,
+        dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
+    )

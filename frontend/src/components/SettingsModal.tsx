@@ -10,29 +10,37 @@ import {
   Globe,
   KeyRound,
   Languages,
+  Laptop,
   Lock,
   Moon,
   Palette,
   Puzzle,
   RefreshCw,
   RotateCcw,
+  Server,
   ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
+  UserCheck,
   X,
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { GlassCheckbox } from "./GlassCheckbox";
 import type {
+  SavedNodeEntry,
   SettingsTab,
   ThemeMode,
   ThemeVariant,
 } from "../store/useHubStore";
 import type {
   Contour,
+  DevicePairCodeResponse,
   GeoCheckResult,
   HandoffClientInfo,
+  PairedDeviceInfo,
   PairingStartResponse,
   PingResult,
   ProviderLimitProfileUpdate,
@@ -40,8 +48,12 @@ import type {
   ProxyPolicy,
   ProxyProfileStatus,
   QuotasAnalyticsResponse,
+  SystemPreferencesResponse,
+  SystemPreferencesUpdateRequest,
   TranslatorStatusResponse,
   TranslatorUpdateRequest,
+  UserProfileResponse,
+  UserProfileUpdateRequest,
 } from "../types/api";
 
 interface SettingsModalProps {
@@ -55,6 +67,27 @@ interface SettingsModalProps {
   onUpdateTranslator?: (
     body: TranslatorUpdateRequest,
   ) => Promise<TranslatorStatusResponse>;
+  systemPreferences?: SystemPreferencesResponse;
+  onUpdatePreferences?: (
+    body: SystemPreferencesUpdateRequest,
+  ) => Promise<SystemPreferencesResponse>;
+  userProfile?: UserProfileResponse;
+  onUpdateProfile?: (
+    body: UserProfileUpdateRequest,
+  ) => Promise<UserProfileResponse>;
+  pairedDevices?: PairedDeviceInfo[];
+  onIssueDevicePairCode?: () => Promise<DevicePairCodeResponse>;
+  onRevokePairedDevice?: (deviceId: string) => Promise<void>;
+  onClaimRemoteNode?: (params: {
+    host: string;
+    port: number;
+    pairingCode: string;
+    deviceName: string;
+  }) => Promise<void>;
+  savedNodes?: SavedNodeEntry[];
+  activeNodeId?: string;
+  onSwitchNode?: (nodeId: string) => Promise<void>;
+  onRemoveSavedNode?: (nodeId: string) => void;
   themeVariant: ThemeVariant;
   themeMode: ThemeMode;
   onChangeThemeVariant: (variant: ThemeVariant) => void;
@@ -194,6 +227,18 @@ export function SettingsModal({
   handoffClients,
   translatorStatus,
   onUpdateTranslator,
+  systemPreferences,
+  onUpdatePreferences,
+  userProfile,
+  onUpdateProfile,
+  pairedDevices = [],
+  onIssueDevicePairCode,
+  onRevokePairedDevice,
+  onClaimRemoteNode,
+  savedNodes = [],
+  activeNodeId = "local",
+  onSwitchNode,
+  onRemoveSavedNode,
   themeVariant,
   themeMode,
   onChangeThemeVariant,
@@ -234,6 +279,46 @@ export function SettingsModal({
   const [savedLimitsOkId, setSavedLimitsOkId] = useState<string | null>(null);
   const [translatorBusy, setTranslatorBusy] = useState(false);
   const [yandexKeyDraft, setYandexKeyDraft] = useState("");
+  const [prefsBusy, setPrefsBusy] = useState(false);
+  const [profileNameDraft, setProfileNameDraft] = useState("");
+  const [profileInitialsDraft, setProfileInitialsDraft] = useState("");
+  const [profileNodeDraft, setProfileNodeDraft] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [devicePairInfo, setDevicePairInfo] =
+    useState<DevicePairCodeResponse | null>(null);
+  const [devicePairSecondsLeft, setDevicePairSecondsLeft] = useState(0);
+  const [devicePairBusy, setDevicePairBusy] = useState(false);
+  const [revokingDeviceId, setRevokingDeviceId] = useState<string | null>(null);
+  const [remoteHostDraft, setRemoteHostDraft] = useState("");
+  const [remotePortDraft, setRemotePortDraft] = useState("18470");
+  const [remoteDeviceNameDraft, setRemoteDeviceNameDraft] = useState("Ноутбук");
+  const [remotePairCodeDraft, setRemotePairCodeDraft] = useState("");
+  const [claimingRemote, setClaimingRemote] = useState(false);
+  const [remoteStatusOk, setRemoteStatusOk] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userProfile) return;
+    setProfileNameDraft(userProfile.display_name);
+    setProfileInitialsDraft(userProfile.avatar_initials);
+    setProfileNodeDraft(userProfile.node_name);
+  }, [userProfile]);
+
+  useEffect(() => {
+    if (!open || !devicePairInfo) return;
+    const expiresMs = Date.parse(devicePairInfo.expires_at);
+    const tick = () => {
+      if (Number.isNaN(expiresMs)) {
+        setDevicePairSecondsLeft(0);
+        return;
+      }
+      setDevicePairSecondsLeft(
+        Math.max(0, Math.ceil((expiresMs - Date.now()) / 1000)),
+      );
+    };
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [open, devicePairInfo]);
 
   useEffect(() => {
     if (!open) return;
@@ -407,6 +492,12 @@ export function SettingsModal({
       label: "Расширение (Контур D)",
       icon: Puzzle,
       count: handoffClients.length,
+    },
+    {
+      id: "profile",
+      label: "Профиль и синхронизация",
+      icon: UserCheck,
+      count: savedNodes.length > 0 ? savedNodes.length + 1 : undefined,
     },
     {
       id: "appearance",
@@ -800,6 +891,110 @@ export function SettingsModal({
                 </div>
               )}
 
+              {systemPreferences && onUpdatePreferences && (
+                <div className="glass-inner-card rounded-[20px] p-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-hub-text">
+                          <GlassCheckbox
+                            checked={systemPreferences.auto_megaprompt_short_complex}
+                            disabled={prefsBusy}
+                            onChange={(checked) => {
+                              setPrefsBusy(true);
+                              setActionError(null);
+                              void onUpdatePreferences({
+                                auto_megaprompt_short_complex: checked,
+                              })
+                                .catch((err) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  ),
+                                )
+                                .finally(() => setPrefsBusy(false));
+                            }}
+                            ariaLabel="Авто-мегапромпт для сложных коротких задач"
+                          />
+                          <span>Авто-мегапромпт для сложных коротких задач</span>
+                        </label>
+                        <p className="mt-1 text-[11px] leading-snug text-hub-textMuted">
+                          При сложности ≥ 4 и коротком запросе (до 160 симв.)
+                          шлюз сам запустит 2-шаговый Промпт-архитектор. Ручной
+                          запуск — через <code className="font-mono">@megaprompt</code>.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-emerald-600/30 bg-emerald-500/15 text-emerald-700">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-hub-text">
+                          <GlassCheckbox
+                            checked={systemPreferences.dlp_enabled}
+                            disabled={prefsBusy}
+                            onChange={(checked) => {
+                              setPrefsBusy(true);
+                              setActionError(null);
+                              void onUpdatePreferences({ dlp_enabled: checked })
+                                .catch((err) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  ),
+                                )
+                                .finally(() => setPrefsBusy(false));
+                            }}
+                            ariaLabel="Включить DLP-маскировку секретов"
+                          />
+                          <span>DLP Secret Scrubber (защита от утечек)</span>
+                        </label>
+                        <label
+                          className={`flex items-center gap-2 text-[11px] font-medium ${
+                            systemPreferences.dlp_enabled
+                              ? "cursor-pointer text-hub-textSecondary"
+                              : "cursor-not-allowed text-hub-textMuted opacity-60"
+                          }`}
+                        >
+                          <GlassCheckbox
+                            checked={
+                              systemPreferences.dlp_allow_paid_zero_retention
+                            }
+                            disabled={prefsBusy || !systemPreferences.dlp_enabled}
+                            onChange={(checked) => {
+                              setPrefsBusy(true);
+                              setActionError(null);
+                              void onUpdatePreferences({
+                                dlp_allow_paid_zero_retention: checked,
+                              })
+                                .catch((err) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  ),
+                                )
+                                .finally(() => setPrefsBusy(false));
+                            }}
+                            ariaLabel="Пропускать DLP для платных Zero-Retention API"
+                          />
+                          <span>
+                            Пропускать DLP для платных Zero-Retention API (локальные модели Контура B всегда без масок)
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {providers.map((prov) => {
                 const draft = secretDrafts[prov.id] ?? "";
                 const ping = pingResults[prov.id];
@@ -991,8 +1186,8 @@ export function SettingsModal({
                                       key={w.window_key}
                                       className={`tabular-nums rounded-full border px-2 py-0.5 font-mono ${
                                         w.exhausted
-                                          ? "border-rose-700/35 bg-rose-100/85 text-rose-900"
-                                          : "border-[#B8A898]/40 bg-[#EAE3DA]/65 text-hub-textSecondary"
+                                          ? "quota-window-pill-exhausted"
+                                          : "quota-window-pill"
                                       }`}
                                     >
                                       {w.window_key}:{" "}
@@ -1429,17 +1624,489 @@ export function SettingsModal({
             </div>
           )}
 
+          {activeTab === "profile" && (
+            <div className="space-y-4">
+              {/* 1. Local Profile & Node Identity */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Локальный профиль и имя этого узла
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Имя, инициалы и идентификатор ПК отображаются на ваших
+                      подключённых устройствах без облачных аккаунтов.
+                    </p>
+                  </div>
+                  {userProfile && (
+                    <span className="rounded-full border border-[#B8A898]/35 px-2.5 py-0.5 text-[10px] font-medium text-hub-textSecondary">
+                      {userProfile.allow_tunnel
+                        ? "Туннель: порт открыт (-AllowTunnel)"
+                        : "Только localhost (127.0.0.1)"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                      Имя владельца
+                    </label>
+                    <input
+                      type="text"
+                      value={profileNameDraft}
+                      onChange={(e) => setProfileNameDraft(e.target.value)}
+                      placeholder="Пользователь"
+                      className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                      Инициалы
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={profileInitialsDraft}
+                      onChange={(e) =>
+                        setProfileInitialsDraft(e.target.value.toUpperCase())
+                      }
+                      placeholder="OH"
+                      className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                      Имя этого узла (ПК)
+                    </label>
+                    <input
+                      type="text"
+                      value={profileNodeDraft}
+                      onChange={(e) => setProfileNodeDraft(e.target.value)}
+                      placeholder="Домашний ПК"
+                      className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {onUpdateProfile && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-hub-textSecondary">
+                      <GlassCheckbox
+                        checked={Boolean(userProfile?.remote_access_enabled)}
+                        disabled={profileSaving || !userProfile?.allow_tunnel}
+                        onChange={(checked) => {
+                          setProfileSaving(true);
+                          setActionError(null);
+                          void onUpdateProfile({
+                            remote_access_enabled: checked,
+                          })
+                            .catch((err) =>
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : String(err),
+                              ),
+                            )
+                            .finally(() => setProfileSaving(false));
+                        }}
+                        ariaLabel="Разрешить подключения по туннелю"
+                      />
+                      <span>
+                        Разрешить входящий туннель (Tailscale / Private LAN)
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={profileSaving}
+                      onClick={() => {
+                        setProfileSaving(true);
+                        setActionError(null);
+                        void onUpdateProfile({
+                          display_name: profileNameDraft.trim() || "Пользователь",
+                          avatar_initials: profileInitialsDraft.trim() || "OH",
+                          node_name: profileNodeDraft.trim() || "Домашний ПК",
+                        })
+                          .catch((err) =>
+                            setActionError(
+                              err instanceof Error ? err.message : String(err),
+                            ),
+                          )
+                          .finally(() => setProfileSaving(false));
+                      }}
+                      className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      {profileSaving ? "Сохранение..." : "Сохранить профиль"}
+                    </button>
+                  </div>
+                )}
+
+                {userProfile && !userProfile.allow_tunnel && (
+                  <p className="mt-2 text-[11px] text-hub-textMuted">
+                    Чтобы подключить ноутбук к этому ПК по сети Tailscale или
+                    LAN, запустите шлюз с флагом{" "}
+                    <code className="font-mono text-hub-textSecondary">
+                      .\scripts\dev.ps1 -AllowTunnel
+                    </code>
+                    .
+                  </p>
+                )}
+              </div>
+
+              {/* 2. 1-Click Node Switcher (Local vs Remote Tunnel PCs) */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <h3 className="text-xs font-semibold text-hub-text">
+                  Переключение узла (Ноут ↔ Домашний ПК)
+                </h3>
+                <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                  Переключайтесь между локальным шлюзом на этом устройстве и
+                  сохранённым домашним ПК в 1 клик.
+                </p>
+
+                <div className="mt-3 space-y-2">
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                      activeNodeId === "local"
+                        ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)]"
+                        : "border-[#B8A898]/30 bg-white/40"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Laptop className="h-4 w-4 text-hub-accentText" />
+                      <div>
+                        <div className="text-xs font-semibold text-hub-text">
+                          Локальный узел (127.0.0.1)
+                        </div>
+                        <div className="text-[10px] text-hub-textMuted">
+                          Локальный шлюз этого устройства
+                        </div>
+                      </div>
+                    </div>
+                    {activeNodeId === "local" ? (
+                      <span className="rounded-full bg-hub-okBg px-2.5 py-0.5 text-[10px] font-semibold text-hub-ok">
+                        Активен
+                      </span>
+                    ) : (
+                      onSwitchNode && (
+                        <button
+                          type="button"
+                          onClick={() => void onSwitchNode("local")}
+                          className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1 text-[11px] font-medium text-hub-text"
+                        >
+                          Переключиться
+                        </button>
+                      )
+                    )}
+                  </div>
+
+                  {savedNodes.map((node) => {
+                    const isActive = activeNodeId === node.id;
+                    return (
+                      <div
+                        key={node.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                          isActive
+                            ? "border-[#B56840]/60 bg-[rgba(181,104,64,0.12)]"
+                            : "border-[#B8A898]/30 bg-white/40"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Server className="h-4 w-4 text-sky-600" />
+                          <div>
+                            <div className="text-xs font-semibold text-hub-text">
+                              Туннель: {node.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-hub-textMuted">
+                              {node.host}:{node.port}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {isActive ? (
+                            <span className="rounded-full bg-hub-okBg px-2.5 py-0.5 text-[10px] font-semibold text-hub-ok">
+                              Активен
+                            </span>
+                          ) : (
+                            onSwitchNode && (
+                              <button
+                                type="button"
+                                onClick={() => void onSwitchNode(node.id)}
+                                className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1 text-[11px] font-medium text-hub-text"
+                              >
+                                Переключиться
+                              </button>
+                            )
+                          )}
+                          {onRemoveSavedNode && (
+                            <button
+                              type="button"
+                              aria-label={`Удалить узел ${node.name}`}
+                              onClick={() => onRemoveSavedNode(node.id)}
+                              className="rounded-lg p-1 text-hub-textMuted hover:bg-hub-errBg hover:text-hub-err"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Pair Laptop TO This PC & Trusted Devices */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Подключить ноутбук к этому ПК (Хост)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Одноразовый 6-значный код (TTL 5 мин) выдаётся строго с
+                      localhost. В БД хранится только SHA-256 хэш токена.
+                    </p>
+                  </div>
+                  {onIssueDevicePairCode && (
+                    <button
+                      type="button"
+                      disabled={devicePairBusy}
+                      onClick={() => {
+                        setDevicePairBusy(true);
+                        setActionError(null);
+                        void onIssueDevicePairCode()
+                          .then((res) => setDevicePairInfo(res))
+                          .catch((err) =>
+                            setActionError(
+                              err instanceof Error
+                                ? err.message
+                                : "Ошибка выдачи кода сопряжения",
+                            ),
+                          )
+                          .finally(() => setDevicePairBusy(false));
+                      }}
+                      className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      {devicePairBusy
+                        ? "Генерация..."
+                        : "Выдать 6-значный код"}
+                    </button>
+                  )}
+                </div>
+
+                {devicePairInfo && (
+                  <div className="mt-3 rounded-2xl border border-[#B56840]/45 bg-[rgba(181,104,64,0.1)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] text-hub-textMuted">
+                          Код для ввода на ноутбуке:
+                        </div>
+                        <div className="mt-0.5 font-mono text-2xl font-bold tracking-[0.22em] text-hub-text">
+                          {devicePairInfo.pairing_code}
+                        </div>
+                      </div>
+                      <div className="text-right text-[11px] text-hub-textMuted">
+                        <div>
+                          Действует:{" "}
+                          <span className="font-mono font-semibold text-hub-text">
+                            {devicePairSecondsLeft}с
+                          </span>
+                        </div>
+                        <div className="mt-0.5">
+                          Порт:{" "}
+                          <span className="font-mono">
+                            {devicePairInfo.port}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    {(devicePairInfo.host_hints.length > 0 ||
+                      (userProfile?.tailscale_hints.length ?? 0) > 0) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-hub-textSecondary">
+                        <span>Адреса этого ПК:</span>
+                        {(devicePairInfo.host_hints.length > 0
+                          ? devicePairInfo.host_hints
+                          : userProfile?.tailscale_hints ?? []
+                        ).map((ip) => (
+                          <code
+                            key={ip}
+                            className="rounded-md bg-white/60 px-1.5 py-0.5 font-mono text-[10px] text-hub-text"
+                          >
+                            {ip}
+                          </code>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {pairedDevices.length > 0 && (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[#B8A898]/25 text-[11px] text-hub-textMuted">
+                        <tr>
+                          <th className="py-1.5 pr-2 font-medium">Устройство</th>
+                          <th className="px-2 py-1.5 font-medium">IP</th>
+                          <th className="px-2 py-1.5 font-medium">Статус</th>
+                          <th className="py-1.5 pl-2 text-right font-medium">
+                            Доступ
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#B8A898]/20">
+                        {pairedDevices.map((dev) => (
+                          <tr key={dev.id}>
+                            <td className="py-2 pr-2 font-medium text-hub-text">
+                              {dev.device_name}
+                            </td>
+                            <td className="px-2 py-2 font-mono text-[11px] text-hub-textMuted">
+                              {dev.last_ip || "—"}
+                            </td>
+                            <td className="px-2 py-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  dev.is_revoked
+                                    ? "bg-hub-errBg text-hub-err"
+                                    : "bg-hub-okBg text-hub-ok"
+                                }`}
+                              >
+                                {dev.is_revoked ? "Отозвано" : "Активно"}
+                              </span>
+                            </td>
+                            <td className="py-2 pl-2 text-right">
+                              {!dev.is_revoked && onRevokePairedDevice && (
+                                <button
+                                  type="button"
+                                  disabled={revokingDeviceId === dev.id}
+                                  onClick={() => {
+                                    setRevokingDeviceId(dev.id);
+                                    void onRevokePairedDevice(dev.id).finally(
+                                      () => setRevokingDeviceId(null),
+                                    );
+                                  }}
+                                  className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1 text-[11px] font-medium text-hub-err hover:opacity-90 disabled:opacity-45"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>Отозвать</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Connect FROM this Laptop TO Home PC */}
+              {onClaimRemoteNode && (
+                <div className="glass-inner-card rounded-[20px] p-4">
+                  <h3 className="text-xs font-semibold text-hub-text">
+                    Подключиться с этого устройства к домашнему ПК
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                    Введите Tailscale / LAN адрес домашнего ПК и полученный
+                    6-значный код сопряжения.
+                  </p>
+                  {remoteStatusOk && (
+                    <div className="mt-2 rounded-xl border border-hub-ok/35 bg-hub-okBg px-3 py-1.5 text-xs text-hub-ok">
+                      {remoteStatusOk}
+                    </div>
+                  )}
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
+                    <input
+                      type="text"
+                      value={remoteHostDraft}
+                      onChange={(e) => setRemoteHostDraft(e.target.value)}
+                      placeholder="100.x.y.z или 192.168.x.x"
+                      className="glass-input rounded-xl px-3 py-1.5 font-mono text-xs sm:col-span-2"
+                    />
+                    <input
+                      type="number"
+                      value={remotePortDraft}
+                      onChange={(e) => setRemotePortDraft(e.target.value)}
+                      placeholder="18470"
+                      className="glass-input tabular-nums rounded-xl px-3 py-1.5 font-mono text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={remoteDeviceNameDraft}
+                      onChange={(e) => setRemoteDeviceNameDraft(e.target.value)}
+                      placeholder="Имя (Ноутбук)"
+                      className="glass-input rounded-xl px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={remotePairCodeDraft}
+                      onChange={(e) =>
+                        setRemotePairCodeDraft(
+                          e.target.value.replace(/\D/g, "").slice(0, 6),
+                        )
+                      }
+                      placeholder="6-значный код"
+                      className="glass-input w-40 rounded-xl px-3 py-1.5 font-mono text-xs tracking-widest"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        claimingRemote ||
+                        !remoteHostDraft.trim() ||
+                        remotePairCodeDraft.trim().length !== 6
+                      }
+                      onClick={() => {
+                        setClaimingRemote(true);
+                        setActionError(null);
+                        setRemoteStatusOk(null);
+                        void onClaimRemoteNode({
+                          host: remoteHostDraft.trim(),
+                          port: Number.parseInt(remotePortDraft, 10) || 18470,
+                          pairingCode: remotePairCodeDraft.trim(),
+                          deviceName: remoteDeviceNameDraft.trim() || "Ноутбук",
+                        })
+                          .then(() => {
+                            setRemotePairCodeDraft("");
+                            setRemoteStatusOk(
+                              "Узел добавлен и переключён! Все модели и память теперь работают через домашний ПК.",
+                            );
+                          })
+                          .catch((err) =>
+                            setActionError(
+                              err instanceof Error
+                                ? err.message
+                                : "Ошибка подключения по туннелю",
+                            ),
+                          )
+                          .finally(() => setClaimingRemote(false));
+                      }}
+                      className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      {claimingRemote
+                        ? "Сопряжение..."
+                        : "Подключить и переключиться"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === "appearance" && (
             <div className="space-y-5">
-              {/* Light / Dark Mode Switch (Dark temporarily frozen while polishing Smoked Quartz Light) */}
+              {/* Light / Dark Mode Switch */}
               <div className="glass-inner-card flex flex-wrap items-center justify-between gap-3 rounded-[18px] p-4">
                 <div>
                   <h3 className="text-xs font-semibold text-hub-text">
                     Режим освещения
                   </h3>
                   <p className="mt-0.5 text-xs text-hub-textMuted">
-                    Активен эталонный светлый режим. Тёмный режим и остальные
-                    стили будут возвращены после полировки всех экранов.
+                    Переключайте светлый алебастровый (Light) и тёмный
+                    обсидиановый (Dark) режимы Smoked Quartz & Amber с живым
+                    преломлением Liquid Glass.
                   </p>
                 </div>
 
@@ -1452,20 +2119,35 @@ export function SettingsModal({
                     type="button"
                     onClick={() => onChangeThemeMode("light")}
                     aria-pressed={themeMode === "light"}
-                    className="glass-segmented-tab-active tactile-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      themeMode === "light"
+                        ? "glass-segmented-tab-active text-hub-text"
+                        : "text-hub-textSecondary hover:text-hub-text"
+                    }`}
                   >
-                    <Sun className="h-3.5 w-3.5 text-[#8C4A28]" />
+                    <Sun
+                      className={`h-3.5 w-3.5 ${
+                        themeMode === "light" ? "text-[#8C4A28]" : ""
+                      }`}
+                    />
                     <span>Светлая</span>
                   </button>
                   <button
                     type="button"
-                    disabled
-                    title="Временно заморожено до завершения полировки эталона Smoked Quartz & Amber (Light)"
                     onClick={() => onChangeThemeMode("dark")}
-                    className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-hub-textMuted opacity-55"
+                    aria-pressed={themeMode === "dark"}
+                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      themeMode === "dark"
+                        ? "glass-segmented-tab-active text-hub-text"
+                        : "text-hub-textSecondary hover:text-hub-text"
+                    }`}
                   >
-                    <Moon className="h-3.5 w-3.5" />
-                    <span>Тёмная (скоро)</span>
+                    <Moon
+                      className={`h-3.5 w-3.5 ${
+                        themeMode === "dark" ? "text-[#E69E70]" : ""
+                      }`}
+                    />
+                    <span>Тёмная</span>
                   </button>
                 </div>
               </div>
@@ -1589,7 +2271,7 @@ export function SettingsModal({
                             </span>
                           ) : (
                             <span className="rounded-full bg-[#EAE3DA]/85 px-2 py-0.5 text-[10px] font-medium text-hub-textMuted">
-                              Заморожено
+                              Скоро
                             </span>
                           )}
                         </div>

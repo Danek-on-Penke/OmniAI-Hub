@@ -1,8 +1,12 @@
 /** Minimalist recessed glass TopBar controls inside the main workspace window. */
 
-import { AudioLines, Code2, Image, ShieldAlert } from "lucide-react";
+import { AudioLines, Code2, Image, Moon, ShieldAlert, Sun } from "lucide-react";
 import type { WsConnectionStatus } from "../api/ws";
-import type { MemoryTab, WorkspaceMode } from "../store/useHubStore";
+import {
+  useHubStore,
+  type MemoryTab,
+  type WorkspaceMode,
+} from "../store/useHubStore";
 
 interface TopBarProps {
   wsStatus: WsConnectionStatus;
@@ -67,6 +71,11 @@ export function TopBar({
     isChatView && workspaceMode !== "chat" && workbenchCollapsed
       ? RESTORE_MODE_META[workspaceMode]
       : null;
+
+  const themeMode = useHubStore((s) => s.themeMode);
+  const toggleThemeMode = useHubStore((s) => s.toggleThemeMode);
+  const nextThemeTitle =
+    themeMode === "dark" ? "Светлая тема" : "Тёмная тема";
 
   return (
     <header className="flex min-h-[32px] flex-wrap items-center justify-between gap-2.5 bg-transparent">
@@ -135,6 +144,20 @@ export function TopBar({
                 : "Офлайн"}
           </span>
         </div>
+
+        <button
+          type="button"
+          onClick={toggleThemeMode}
+          title={nextThemeTitle}
+          aria-label={nextThemeTitle}
+          className={`tactile-btn inline-flex h-8 w-8 items-center justify-center rounded-xl text-hub-textSecondary transition-colors hover:text-hub-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/40 ${TOPBAR_GLASS_CAPSULE}`}
+        >
+          {themeMode === "dark" ? (
+            <Sun className="h-3.5 w-3.5 text-[#E69E70]" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 text-[#8C4A28]" />
+          )}
+        </button>
       </div>
     </header>
   );

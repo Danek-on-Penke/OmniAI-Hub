@@ -594,6 +594,7 @@ class Stage1Router:
         translation_tokens_saved: int = 0,
         translation_round_trip: bool = False,
         translation_skipped_reason: str | None = None,
+        dlp_redacted_count: int = 0,
     ) -> RoutingReceipt:
         receipt_id = uuid4().hex
         skills_list = (
@@ -621,8 +622,8 @@ class Stage1Router:
                     translation_applied, translation_engine, translation_provider,
                     translation_direction, translation_tokens_saved,
                     translation_round_trip, translation_skipped_reason,
-                    created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    dlp_redacted_count, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     receipt_id,
@@ -655,6 +656,7 @@ class Stage1Router:
                     translation_tokens_saved,
                     1 if translation_round_trip else 0,
                     translation_skipped_reason,
+                    max(0, dlp_redacted_count),
                     now,
                 ),
             )
@@ -694,7 +696,26 @@ class Stage1Router:
             translation_tokens_saved=translation_tokens_saved,
             translation_round_trip=translation_round_trip,
             translation_skipped_reason=translation_skipped_reason,
+            dlp_redacted_count=max(0, dlp_redacted_count),
         )
+
+    @staticmethod
+    def resolve_translation_plan(
+        *,
+        prompt: str,
+        selected: SelectedRoute,
+        translator_enabled: bool,
+        explicit_override: bool | None = None,
+    ) -> tuple[bool, str | None]:
+        """Decide under the hood whether RU<->EN translation applies based on model origin_country/native_language."""
+        from app.services.translator import has_cyrillic, is_native_russian_model
+
+        effective = translator_enabled if explicit_override is None else explicit_override
+        if not effective or not has_cyrillic(prompt):
+            return False, None
+        if is_native_russian_model(selected.provider.id, selected.model, selected.provider):
+            return False, "native_russian_model"
+        return True, None
 
     async def update_receipt_after_fallback(
         self,

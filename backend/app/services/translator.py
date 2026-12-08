@@ -15,7 +15,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel
 
-from app.core.models import ProviderModel
+from app.core.models import ProviderModel, ProviderStatus
 from app.core.security import SecretRedactor, SecretVault
 
 TranslatorDirection = Literal["ru->en", "en->ru"]
@@ -273,8 +273,16 @@ def estimate_multilingual_tokens(text: str) -> int:
     return max(1, approx)
 
 
-def is_native_russian_model(provider_id: str, model: ProviderModel) -> bool:
+def is_native_russian_model(
+    provider_id: str,
+    model: ProviderModel,
+    provider: ProviderStatus | None = None,
+) -> bool:
     """Return True if the target model handles Russian natively and does not need RU->EN translation."""
+    if model.origin_country and model.origin_country.strip().upper() == "RU":
+        return True
+    if provider is not None and provider.origin_country and provider.origin_country.strip().upper() == "RU":
+        return True
     if model.native_language and model.native_language.strip().lower() == "ru":
         return True
     if any(tag.strip().lower() == "russian_native" for tag in model.role_tags):

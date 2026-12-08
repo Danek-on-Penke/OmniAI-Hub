@@ -70,7 +70,7 @@ import type {
   ProviderStatus,
   RoutingReceipt,
   SkillHeader,
-  TranslatorStatusResponse,
+  SystemPreferencesResponse,
   TriagePreviewResponse,
 } from "../types/api";
 import type { SystemErrorPayload } from "../types/ws";
@@ -105,7 +105,7 @@ interface ChatViewProps {
   apiClient?: HubApiClient | null;
   providers?: ProviderStatus[];
   orchestratorRuns?: OrchestratorRun[];
-  translatorStatus?: TranslatorStatusResponse;
+  systemPreferences?: SystemPreferencesResponse;
   mockEnabled?: boolean;
   projects?: Project[];
   onSelectProject?: (projectId: string) => void;
@@ -297,11 +297,33 @@ function escapeAttr(val: string): string {
   return val.replace(/["<>]/g, "_");
 }
 
-interface MentionSuggestion {
-  type: "chip";
-  key: string;
-  chip: ChatContextChip;
-  description: string;
+type MentionSuggestion =
+  | {
+      type: "chip";
+      key: string;
+      chip: ChatContextChip;
+      description: string;
+    }
+  | {
+      type: "megaprompt";
+      key: string;
+      label: string;
+      sublabel: string;
+      description: string;
+    };
+
+const INLINE_MEGAPROMPT_RE = /(?:^|\s)@(?:megaprompt|мегапромпт)\b/gi;
+
+function hasMegapromptDirective(text: string): boolean {
+  INLINE_MEGAPROMPT_RE.lastIndex = 0;
+  return INLINE_MEGAPROMPT_RE.test(text);
+}
+
+function stripMegapromptDirective(text: string): string {
+  return text
+    .replace(/(?:^|\s)@(?:megaprompt|мегапромпт)\b/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 interface ActiveMentionToken {
@@ -1059,6 +1081,16 @@ function RoutingReceiptCard({
             </span>
           )}
 
+          {(receipt.dlp_redacted_count ?? 0) > 0 && (
+            <span
+              title="DLP Secret Scrubber автоматически замаскировал потенциальные ключи/пароли как [REDACTED_SECRET] перед отправкой во внешнюю модель"
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-600/35 bg-emerald-50/85 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>DLP · скрыто секретов: {receipt.dlp_redacted_count}</span>
+            </span>
+          )}
+
           {usage ? (
             <span
               title={`Вход: ${usage.prompt_tokens} · Выход: ${usage.completion_tokens}${
@@ -1265,7 +1297,7 @@ export function ChatView({
   apiClient = null,
   providers = EMPTY_PROVIDERS,
   orchestratorRuns = EMPTY_RUNS,
-  translatorStatus,
+  systemPreferences,
   mockEnabled = false,
   projects = EMPTY_PROJECTS,
   onSelectProject,
@@ -1451,18 +1483,12 @@ export function ChatView({
     ProjectFileEntry[]
   >([]);
   const [isDragOverFiles, setIsDragOverFiles] = useState(false);
-  const [translateOverride, setTranslateOverride] = useState<boolean | null>(
-    null,
-  );
   const [pendingDroppedMedia, setPendingDroppedMedia] = useState<{
     file: File;
     engine: MediaTranscribeEngine;
     isTranscribing: boolean;
     error: string | null;
   } | null>(null);
-
-  const effectiveTranslateEnabled =
-    translateOverride ?? Boolean(translatorStatus?.enabled);
 
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -1736,6 +1762,24 @@ export function ChatView({
     const q = activeMention.query.toLowerCase();
     const list: MentionSuggestion[] = [];
 
+    if (activeMention.mode === "any") {
+      const megaMatch =
+        !q ||
+        "megaprompt".includes(q) ||
+        "мегапромпт".includes(q) ||
+        "архитектор".includes(q);
+      if (megaMatch) {
+        list.push({
+          type: "megaprompt",
+          key: "cmd:megaprompt",
+          label: "@megaprompt",
+          sublabel: "@мегапромпт · 2-шаговый",
+          description:
+            "Деконструктор -> Промпт-архитектор: соберёт детальный мегапромпт",
+        });
+      }
+    }
+
     if (activeMention.mode === "any" || activeMention.mode === "skill") {
       const matchedSkills = skills.filter(
         (s) =>
@@ -1942,7 +1986,11 @@ export function ChatView({
       const before = input.slice(0, activeMention.start);
       const after = input.slice(activeMention.end);
 
-      addChip(item.chip);
+      if (item.type === "megaprompt") {
+        setMegapromptEnabled(true);
+      } else {
+        addChip(item.chip);
+      }
       const trimmedAfter = after.startsWith(" ") ? after.slice(1) : after;
       const separator = before.endsWith(" ") || before.length === 0 ? "" : " ";
       const nextValue = `${before}${separator}${trimmedAfter}`;
@@ -2130,10 +2178,9 @@ export function ChatView({
       const payload: SendChatPayload = {
         ...buildPayload(effectivePrompt),
         draftKeyToClear: dialogKey,
-        translation_enabled: effectiveTranslateEnabled,
       };
       onSendMessage(payload);
-      setTranslateOverride(null);
+      setMegapromptEnabled(false);
       setCursorPos(0);
       setDismissedAtPos(null);
       setTriagePreview(null);
@@ -2147,7 +2194,6 @@ export function ChatView({
       autoOpenWorkspaceMode,
       buildPayload,
       dialogKey,
-      effectiveTranslateEnabled,
       formatPromptForWorkspace,
       onSendMessage,
     ],
@@ -2158,7 +2204,22 @@ export function ChatView({
     if (!trimmed || isSending || isStreaming || megapromptStep !== "idle") {
       return;
     }
-    if (megapromptEnabled && apiClient) {
+    const inlineMega = hasMegapromptDirective(trimmed);
+    const cleanedPrompt = inlineMega
+      ? stripMegapromptDirective(trimmed)
+      : trimmed;
+    const explicitMega = megapromptEnabled || inlineMega;
+    const shouldCheckAutoMega =
+      !explicitMega &&
+      Boolean(systemPreferences?.auto_megaprompt_short_complex) &&
+      Boolean(apiClient) &&
+      Boolean(onPreviewTriage) &&
+      workspaceMode === "chat" &&
+      cleanedPrompt.length > 0 &&
+      cleanedPrompt.length <= 160;
+
+    if ((explicitMega && apiClient) || shouldCheckAutoMega) {
+      const targetPrompt = cleanedPrompt || trimmed;
       void (async () => {
         setMegapromptError(null);
         setMegapromptStep("deconstructing");
@@ -2168,9 +2229,20 @@ export function ChatView({
           );
         }, 550);
         try {
-          const basePayload = buildPayload(formatPromptForWorkspace(trimmed));
-          const res = await apiClient.prepareMegaprompt({
-            prompt: trimmed,
+          const basePayload = buildPayload(formatPromptForWorkspace(targetPrompt));
+          let proceedWithMega = explicitMega;
+          if (!proceedWithMega && onPreviewTriage) {
+            const preview = await onPreviewTriage(basePayload);
+            proceedWithMega = preview.triage.complexity >= 4;
+          }
+          if (!proceedWithMega) {
+            window.clearTimeout(phaseTimer);
+            setMegapromptStep("idle");
+            sendResolvedPrompt(targetPrompt);
+            return;
+          }
+          const res = await apiClient!.prepareMegaprompt({
+            prompt: targetPrompt,
             conversation_id:
               dialogKey === NEW_CHAT_DRAFT_KEY ? null : dialogKey,
             project_id: basePayload.project_id ?? null,
@@ -2197,7 +2269,7 @@ export function ChatView({
       })();
       return;
     }
-    sendResolvedPrompt(trimmed);
+    sendResolvedPrompt(cleanedPrompt || trimmed);
   }, [
     apiClient,
     buildPayload,
@@ -2209,7 +2281,10 @@ export function ChatView({
     megapromptAutoSend,
     megapromptEnabled,
     megapromptStep,
+    onPreviewTriage,
     sendResolvedPrompt,
+    systemPreferences?.auto_megaprompt_short_complex,
+    workspaceMode,
   ]);
 
   const handlePreviewTriage = useCallback(async () => {
@@ -2863,7 +2938,8 @@ export function ChatView({
                       }`}
                     >
                       <span className="mt-0.5 shrink-0">
-                        {item.chip.kind === "skill" ? (
+                        {item.type === "megaprompt" ||
+                        item.chip.kind === "skill" ? (
                           <Sparkles className="h-3.5 w-3.5 text-hub-accentText" />
                         ) : (
                           <FileCode className="h-3.5 w-3.5 text-hub-ok" />
@@ -2872,11 +2948,17 @@ export function ChatView({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate font-medium text-hub-text">
-                            {item.chip.label}
+                            {item.type === "megaprompt"
+                              ? item.label
+                              : item.chip.label}
                           </span>
-                          {item.chip.sublabel && (
+                          {(item.type === "megaprompt"
+                            ? item.sublabel
+                            : item.chip.sublabel) && (
                             <span className="rounded-full bg-white/75 px-2 py-0.5 text-[10px] text-hub-textMuted">
-                              {item.chip.sublabel}
+                              {item.type === "megaprompt"
+                                ? item.sublabel
+                                : item.chip.sublabel}
                             </span>
                           )}
                         </div>
@@ -3267,9 +3349,23 @@ export function ChatView({
             ref={composerDockRef}
             className="glass-smoked lg-glass relative z-20 mx-auto flex w-full max-w-2xl flex-col gap-1.5 rounded-[24px] px-3.5 pb-2 pt-2.5"
           >
-            {/* Attached files / skills pills (shown strictly when attached) */}
-            {attachedChips.length > 0 && (
+            {/* Attached files / skills / @megaprompt pills (shown strictly when active) */}
+            {(attachedChips.length > 0 || megapromptEnabled) && (
               <div className="flex flex-wrap items-center gap-1.5 border-b border-[#C4764E]/25 pb-2">
+                {megapromptEnabled && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E5A379]/65 bg-[rgba(196,118,78,0.28)] px-2.5 py-0.5 text-[11px] font-medium text-[#FFFAF4]">
+                    <Sparkles className="h-3 w-3 text-[#E5A379]" />
+                    <span>@megaprompt (2-шаговый)</span>
+                    <button
+                      type="button"
+                      onClick={() => setMegapromptEnabled(false)}
+                      aria-label="Отменить режим мегапромпта"
+                      className="rounded-full p-0.5 opacity-80 transition hover:bg-white/15 hover:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                )}
                 {attachedChips.map((chip) => (
                   <span
                     key={`${chip.kind}:${chip.id}`}
@@ -3317,7 +3413,7 @@ export function ChatView({
               className="max-h-44 min-h-[34px] w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-relaxed text-[#FFFAF4] placeholder:text-[#EFE4D8]/80 focus:outline-none"
             />
 
-            {/* Bottom Row: Model Selector & Megaprompt Toggle (left) & Triage Icon + Send CTA (right) */}
+            {/* Bottom Row: Model Selector (left) & Triage Icon + Send CTA (right) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <div className="flex items-center gap-1.5">
                 <ModelSelector
@@ -3333,51 +3429,6 @@ export function ChatView({
                   variant="dock"
                   anchorRef={composerDockRef}
                 />
-                {apiClient && (
-                  <button
-                    type="button"
-                    onClick={() => setMegapromptEnabled((prev) => !prev)}
-                    aria-pressed={megapromptEnabled}
-                    title="Пошаговые мегапромпты: Деконструктор -> Промпт-архитектор (выкл. по умолчанию)"
-                    className={`tactile-btn inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A379]/50 ${
-                      megapromptEnabled
-                        ? "border-[#E5A379]/80 bg-[rgba(196,118,78,0.28)] text-[#FFFAF4] shadow-sm"
-                        : "border-[#C4764E]/35 bg-white/[0.06] text-[#EFE4D8]/85 hover:border-[#E2A076]/60 hover:bg-white/[0.12] hover:text-[#FFFAF4]"
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3 text-[#E5A379]" />
-                    <span>Мегапромпт</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTranslateOverride(!effectiveTranslateEnabled)
-                  }
-                  aria-pressed={effectiveTranslateEnabled}
-                  title={`Code-Safe перевод RU⇄EN (${
-                    translatorStatus?.engine === "offline_cpu"
-                      ? "Офлайн CPU"
-                      : translatorStatus?.external_provider === "yandex"
-                        ? "Yandex Translate"
-                        : "Google Translate"
-                  }${
-                    translatorStatus?.round_trip ? " · Полный круг" : ""
-                  }) — клик переключает для текущего сообщения`}
-                  className={`tactile-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A379]/50 ${
-                    effectiveTranslateEnabled
-                      ? "border-[#E5A379]/85 bg-[rgba(196,118,78,0.32)] text-[#FFFAF4] shadow-sm"
-                      : "border-[#C4764E]/35 bg-white/[0.06] text-[#EFE4D8]/80 hover:border-[#E2A076]/60 hover:bg-white/[0.12] hover:text-[#FFFAF4]"
-                  }`}
-                >
-                  <Languages className="h-3 w-3 text-[#E5A379]" />
-                  <span>
-                    RU⇄EN
-                    {effectiveTranslateEnabled && translatorStatus?.round_trip
-                      ? " ↻"
-                      : ""}
-                  </span>
-                </button>
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">

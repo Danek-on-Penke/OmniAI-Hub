@@ -140,7 +140,8 @@
               "translation_direction": { "type": ["string", "null"] },
               "translation_tokens_saved": { "type": "integer", "minimum": 0 },
               "translation_round_trip": { "type": "boolean" },
-              "translation_skipped_reason": { "type": ["string", "null"] }
+              "translation_skipped_reason": { "type": ["string", "null"] },
+              "dlp_redacted_count": { "type": "integer", "minimum": 0 }
             }
           }
         }

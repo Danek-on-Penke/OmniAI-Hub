@@ -18,6 +18,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useHubStore } from "../store/useHubStore";
 import type {
   ObsidianGraphEdge,
   ObsidianGraphNode,
@@ -224,6 +225,9 @@ export function ObsidianGraphCanvas({
 }: ObsidianGraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const themeMode = useHubStore((s) => s.themeMode);
+  const themeModeRef = useRef(themeMode);
+  themeModeRef.current = themeMode;
 
   const [demoMode, setDemoMode] = useState(false);
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(
@@ -573,10 +577,13 @@ export function ObsidianGraphCanvas({
       const zoom = sim.zoom;
 
       // Subtle architectural coordinate dots
+      const isDark = themeModeRef.current === "dark";
       const gridStep = Math.max(18, 28 * zoom);
       const offsetX = ((cx % gridStep) + gridStep) % gridStep;
       const offsetY = ((cy % gridStep) + gridStep) % gridStep;
-      ctx.fillStyle = "rgba(96, 68, 48, 0.14)";
+      ctx.fillStyle = isDark
+        ? "rgba(226, 178, 144, 0.14)"
+        : "rgba(96, 68, 48, 0.14)";
       for (let gx = offsetX; gx < w; gx += gridStep) {
         for (let gy = offsetY; gy < h; gy += gridStep) {
           ctx.beginPath();
@@ -607,15 +614,23 @@ export function ObsidianGraphCanvas({
           ctx.setLineDash([4 / zoom, 3 / zoom]);
         }
         if (isIncident) {
-          ctx.strokeStyle = "rgba(181, 104, 64, 0.85)";
+          ctx.strokeStyle = isDark
+            ? "rgba(226, 142, 92, 0.92)"
+            : "rgba(181, 104, 64, 0.85)";
           ctx.lineWidth = Math.max(1.2, 1.8 / Math.sqrt(zoom));
-          ctx.shadowColor = "rgba(181, 104, 64, 0.42)";
+          ctx.shadowColor = isDark
+            ? "rgba(226, 142, 92, 0.48)"
+            : "rgba(181, 104, 64, 0.42)";
           ctx.shadowBlur = 7;
         } else if (isDimmed) {
-          ctx.strokeStyle = "rgba(104, 72, 50, 0.07)";
+          ctx.strokeStyle = isDark
+            ? "rgba(226, 178, 144, 0.08)"
+            : "rgba(104, 72, 50, 0.07)";
           ctx.lineWidth = Math.max(0.7, 0.95 / Math.sqrt(zoom));
         } else {
-          ctx.strokeStyle = "rgba(104, 72, 50, 0.22)";
+          ctx.strokeStyle = isDark
+            ? "rgba(226, 178, 144, 0.24)"
+            : "rgba(104, 72, 50, 0.22)";
           ctx.lineWidth = Math.max(0.85, 1.1 / Math.sqrt(zoom));
         }
         ctx.stroke();
@@ -638,7 +653,9 @@ export function ObsidianGraphCanvas({
         if (isFocus) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, node.radius + 5.5 / zoom, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(181, 104, 64, 0.22)";
+          ctx.fillStyle = isDark
+            ? "rgba(217, 138, 92, 0.28)"
+            : "rgba(181, 104, 64, 0.22)";
           ctx.fill();
         }
 
@@ -646,16 +663,32 @@ export function ObsidianGraphCanvas({
         ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
 
         if (node.unresolved) {
-          ctx.fillStyle = "rgba(250, 246, 241, 0.86)";
+          ctx.fillStyle = isDark
+            ? "rgba(28, 21, 18, 0.90)"
+            : "rgba(250, 246, 241, 0.86)";
           ctx.fill();
           ctx.setLineDash([3 / zoom, 2.5 / zoom]);
-          ctx.strokeStyle = isFocus ? "#7C3B1A" : "rgba(158, 82, 42, 0.72)";
+          ctx.strokeStyle = isFocus
+            ? isDark
+              ? "#F0B084"
+              : "#7C3B1A"
+            : isDark
+              ? "rgba(223, 142, 92, 0.78)"
+              : "rgba(158, 82, 42, 0.72)";
           ctx.lineWidth = Math.max(1, 1.4 / Math.sqrt(zoom));
           ctx.stroke();
         } else {
-          ctx.fillStyle = isCopperHub ? "#B56840" : "#4A3426";
+          ctx.fillStyle = isDark
+            ? isCopperHub
+              ? "#D98A5C"
+              : "#9A7D6A"
+            : isCopperHub
+              ? "#B56840"
+              : "#4A3426";
           if (isFocus || isNeighbor) {
-            ctx.shadowColor = "rgba(158, 82, 42, 0.35)";
+            ctx.shadowColor = isDark
+              ? "rgba(217, 138, 92, 0.45)"
+              : "rgba(158, 82, 42, 0.35)";
             ctx.shadowBlur = 8;
           }
           ctx.fill();
@@ -663,7 +696,9 @@ export function ObsidianGraphCanvas({
           ctx.shadowBlur = 0;
           ctx.strokeStyle = isFocus
             ? "#FFFAF4"
-            : "rgba(255, 250, 244, 0.72)";
+            : isDark
+              ? "rgba(255, 240, 224, 0.56)"
+              : "rgba(255, 250, 244, 0.72)";
           ctx.lineWidth = isFocus
             ? Math.max(1.5, 2 / Math.sqrt(zoom))
             : Math.max(0.85, 1.15 / Math.sqrt(zoom));
@@ -714,16 +749,26 @@ export function ObsidianGraphCanvas({
           const boxH = baseFontSize + padY * 2;
           const bx = node.x - boxW / 2;
           const by = labelY - padY;
-          ctx.fillStyle = "rgba(250, 246, 241, 0.92)";
-          ctx.strokeStyle = "rgba(158, 82, 42, 0.35)";
+          ctx.fillStyle = isDark
+            ? "rgba(24, 18, 15, 0.94)"
+            : "rgba(250, 246, 241, 0.92)";
+          ctx.strokeStyle = isDark
+            ? "rgba(218, 138, 86, 0.48)"
+            : "rgba(158, 82, 42, 0.35)";
           ctx.lineWidth = 0.9 / zoom;
           ctx.beginPath();
           ctx.roundRect(bx, by, boxW, boxH, 5 / zoom);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = "#1A120D";
+          ctx.fillStyle = isDark ? "#F5EFE8" : "#1A120D";
         } else {
-          ctx.fillStyle = node.unresolved ? "#6A5344" : "#2D1E15";
+          ctx.fillStyle = isDark
+            ? node.unresolved
+              ? "#B8A89A"
+              : "#F0E6DC"
+            : node.unresolved
+              ? "#6A5344"
+              : "#2D1E15";
         }
 
         ctx.fillText(labelText, node.x, labelY);
@@ -786,6 +831,10 @@ export function ObsidianGraphCanvas({
       requestDrawRef.current = () => {};
     };
   }, [activeSource, compact, reducedMotion]);
+
+  useEffect(() => {
+    requestDrawRef.current();
+  }, [themeMode]);
 
   // Attach non-passive wheel listener for smooth zoom toward pointer
   useEffect(() => {

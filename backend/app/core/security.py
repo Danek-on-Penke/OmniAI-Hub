@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import platform
 import re
 import stat
 import threading
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import keyring
+from cryptography.fernet import Fernet, InvalidToken
 
 logger = logging.getLogger("omniai.security")
 
@@ -134,20 +137,37 @@ class SecretRedactor:
 
 
 class SecretVault:
-    """Secure secret storage backed by Windows Credential Manager (keyring)."""
+    """Cross-platform secret vault (Win Credential Manager / macOS Keychain / Linux SecretService + encrypted file fallback)."""
 
     def __init__(
         self,
         redactor: SecretRedactor | None = None,
         backend: KeyringBackendProtocol | None = None,
         default_service: str = DEFAULT_KEYRING_SERVICE,
+        fallback_vault_path: Path | None = None,
     ) -> None:
         self._redactor = redactor
         self._backend: KeyringBackendProtocol = backend or keyring
         self._default_service = default_service
+        self._fallback_vault_path = fallback_vault_path
         self._presence_cache: dict[tuple[str, str], bool] = {}
         self._ephemeral_store: dict[tuple[str, str], str] = {}
         self._access_denied: bool = False
+        self._file_lock = threading.RLock()
+
+    @property
+    def backend_label(self) -> str:
+        """Return human-readable active secret storage backend."""
+        if self._access_denied:
+            return "Encrypted Local File Vault" if self._fallback_vault_path is not None else "Volatile Memory Vault"
+        sys_name = platform.system()
+        if sys_name == "Windows":
+            return "Windows Credential Manager"
+        if sys_name == "Darwin":
+            return "macOS Keychain"
+        if sys_name == "Linux":
+            return "Linux SecretService"
+        return f"{sys_name} Keyring"
 
     @staticmethod
     def _is_access_denied(exc: BaseException) -> bool:
@@ -155,7 +175,100 @@ class SecretVault:
             return True
         if getattr(exc, "winerror", None) == 5:
             return True
-        return bool(exc.args and exc.args[0] == 5)
+        if exc.args and exc.args[0] == 5:
+            return True
+        no_keyring_cls = getattr(keyring.errors, "NoKeyringError", None)
+        keyring_err_cls = getattr(keyring.errors, "KeyringError", None)
+        pw_del_cls = getattr(keyring.errors, "PasswordDeleteError", None)
+        if no_keyring_cls is not None and isinstance(exc, no_keyring_cls):
+            return True
+        if keyring_err_cls is not None and isinstance(exc, keyring_err_cls):
+            return not (pw_del_cls is not None and isinstance(exc, pw_del_cls))
+        return False
+
+    def _get_or_create_fernet(self) -> Fernet | None:
+        if self._fallback_vault_path is None:
+            return None
+        key_path = self._fallback_vault_path.with_suffix(".key")
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        if key_path.exists():
+            raw_key = key_path.read_bytes().strip()
+        else:
+            raw_key = Fernet.generate_key()
+            key_path.write_bytes(raw_key)
+            if os.name == "posix":
+                with os.fdopen(os.open(str(key_path), os.O_RDONLY), "r") as _:
+                    pass
+                os.chmod(key_path, 0o600)
+        return Fernet(raw_key)
+
+    def _load_fallback_map(self) -> dict[str, str]:
+        if self._fallback_vault_path is None:
+            return {f"{svc}/{acc}": val for (svc, acc), val in self._ephemeral_store.items()}
+        with self._file_lock:
+            if not self._fallback_vault_path.exists():
+                return {}
+            fernet = self._get_or_create_fernet()
+            if fernet is None:
+                return {}
+            try:
+                ciphertext = self._fallback_vault_path.read_bytes()
+                if not ciphertext:
+                    return {}
+                plaintext = fernet.decrypt(ciphertext)
+                loaded = json.loads(plaintext.decode("utf-8"))
+                return {str(k): str(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+            except (InvalidToken, ValueError, OSError):
+                logger.warning(
+                    "Encrypted fallback vault unreadable; treating as empty.",
+                    extra={"event": "vault_fallback_unreadable"},
+                )
+                return {}
+
+    def _save_fallback_map(self, mapping: dict[str, str]) -> None:
+        if self._fallback_vault_path is None:
+            return
+        with self._file_lock:
+            fernet = self._get_or_create_fernet()
+            if fernet is None:
+                return
+            self._fallback_vault_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(mapping, ensure_ascii=False).encode("utf-8")
+            encrypted = fernet.encrypt(payload)
+            tmp_path = self._fallback_vault_path.with_suffix(".enc.tmp")
+            tmp_path.write_bytes(encrypted)
+            tmp_path.replace(self._fallback_vault_path)
+            if os.name == "posix":
+                os.chmod(self._fallback_vault_path, 0o600)
+
+    def _set_fallback_secret(self, service: str, account: str, secret_value: str) -> None:
+        self._ephemeral_store[(service, account)] = secret_value
+        if self._fallback_vault_path is not None:
+            with self._file_lock:
+                data = self._load_fallback_map()
+                data[f"{service}/{account}"] = secret_value
+                self._save_fallback_map(data)
+
+    def _get_fallback_secret(self, service: str, account: str) -> str | None:
+        if (service, account) in self._ephemeral_store:
+            return self._ephemeral_store[(service, account)]
+        if self._fallback_vault_path is not None:
+            val = self._load_fallback_map().get(f"{service}/{account}")
+            if val is not None:
+                self._ephemeral_store[(service, account)] = val
+            return val
+        return None
+
+    def _delete_fallback_secret(self, service: str, account: str) -> str | None:
+        ephemeral = self._ephemeral_store.pop((service, account), None)
+        if self._fallback_vault_path is not None:
+            with self._file_lock:
+                data = self._load_fallback_map()
+                file_existing = data.pop(f"{service}/{account}", None)
+                if file_existing is not None:
+                    self._save_fallback_map(data)
+                return ephemeral or file_existing
+        return ephemeral
 
     def parse_ref(self, ref_or_account: str) -> tuple[str, str]:
         """Parse 'keyring://<service>/<account>' or return (default_service, account)."""
@@ -181,19 +294,19 @@ class SecretVault:
             raise ValueError("Secret value cannot be empty.")
         service, account = self.parse_ref(ref_or_account)
         if self._access_denied:
-            self._ephemeral_store[(service, account)] = secret_value
+            self._set_fallback_secret(service, account, secret_value)
         else:
             try:
                 self._backend.set_password(service, account, secret_value)
                 self._access_denied = False
-                self._ephemeral_store.pop((service, account), None)
+                self._delete_fallback_secret(service, account)
             except Exception as exc:
                 if self._is_access_denied(exc):
                     self._access_denied = True
-                    self._ephemeral_store[(service, account)] = secret_value
+                    self._set_fallback_secret(service, account, secret_value)
                     logger.warning(
-                        "Credential Manager access denied (WinError 5); using volatile in-memory secret store for this session.",
-                        extra={"event": "keyring_access_denied"},
+                        "OS keyring unavailable or denied; falling back to local encrypted/session secret store.",
+                        extra={"event": "keyring_fallback_active", "os": platform.system()},
                     )
                 else:
                     raise
@@ -204,12 +317,12 @@ class SecretVault:
 
     def get_secret(self, ref_or_account: str) -> str | None:
         service, account = self.parse_ref(ref_or_account)
-        if (service, account) in self._ephemeral_store:
-            ephemeral_val = self._ephemeral_store[(service, account)]
+        fb_val = self._get_fallback_secret(service, account)
+        if fb_val is not None:
             self._presence_cache[(service, account)] = True
             if self._redactor is not None:
-                self._redactor.register_secret(ephemeral_val, hint=account)
-            return ephemeral_val
+                self._redactor.register_secret(fb_val, hint=account)
+            return fb_val
         if self._access_denied:
             return None
         try:
@@ -218,10 +331,10 @@ class SecretVault:
             if self._is_access_denied(exc):
                 self._access_denied = True
                 logger.warning(
-                    "Credential Manager access denied (WinError 5); falling back to volatile session secret store.",
-                    extra={"event": "keyring_access_denied"},
+                    "OS keyring unavailable or denied; falling back to local encrypted/session secret store.",
+                    extra={"event": "keyring_fallback_active", "os": platform.system()},
                 )
-                return self._ephemeral_store.get((service, account))
+                return self._get_fallback_secret(service, account)
             raise
         self._presence_cache[(service, account)] = bool(secret_value)
         if secret_value and self._redactor is not None:
@@ -230,7 +343,7 @@ class SecretVault:
 
     def has_secret(self, ref_or_account: str) -> bool:
         service, account = self.parse_ref(ref_or_account)
-        if (service, account) in self._ephemeral_store:
+        if self._get_fallback_secret(service, account) is not None:
             return True
         if self._access_denied:
             return False
@@ -241,8 +354,8 @@ class SecretVault:
 
     def delete_secret(self, ref_or_account: str) -> bool:
         service, account = self.parse_ref(ref_or_account)
-        ephemeral_existing = self._ephemeral_store.pop((service, account), None)
-        existing = ephemeral_existing or self.get_secret(ref_or_account)
+        fb_existing = self._delete_fallback_secret(service, account)
+        existing = fb_existing or self.get_secret(ref_or_account)
         if existing is None:
             self._presence_cache[(service, account)] = False
             return False
@@ -261,7 +374,7 @@ class SecretVault:
         self._presence_cache[(service, account)] = False
         if self._redactor is not None:
             self._redactor.unregister_secret(existing)
-        return bool(ephemeral_existing is not None or deleted_backend)
+        return bool(fb_existing is not None or deleted_backend)
 
 
 def _is_reparse_point_or_symlink(path: Path) -> bool:

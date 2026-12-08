@@ -3,10 +3,13 @@ import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  buildSessionCredentials,
+  claimDevicePairing,
   clearManualSession,
   fetchViteDevSession,
   HubApiClient,
   loadManualSession,
+  saveManualSession,
   type SessionCredentials,
 } from "./api/client";
 import { HubWebSocketClient } from "./api/ws";
@@ -31,10 +34,18 @@ import {
 import smokedQuartzBg from "./assets/smoked-quartz-bg.jpg";
 import type {
   ChatPromptRequest,
+  SystemPreferencesUpdateRequest,
   TranslatorUpdateRequest,
+  UserProfileUpdateRequest,
 } from "./types/api";
 import type { WsEventEnvelope } from "./types/ws";
 import { initLiquidGlass } from "./utils/liquidGlass";
+
+const DARK_WALLPAPER_MODULES = import.meta.glob<string>(
+  "./assets/smoked-quartz-dark-bg.{jpg,jpeg,png,webp}",
+  { eager: true, import: "default" },
+);
+const smokedQuartzDarkBg = Object.values(DARK_WALLPAPER_MODULES)[0] ?? null;
 
 export function App() {
   const queryClient = useQueryClient();
@@ -62,7 +73,12 @@ export function App() {
     settingsTab,
     themeVariant,
     themeMode,
+    savedNodes,
+    activeNodeId,
     setSession,
+    addSavedNode,
+    removeSavedNode,
+    setActiveNodeId,
     setWsStatus,
     setLastWsSeq,
     setActiveView,
@@ -129,14 +145,16 @@ export function App() {
   }, [nowClock]);
   const wsClientRef = useRef<HubWebSocketClient | null>(null);
   const wallRef = useRef<HTMLDivElement | null>(null);
-  const isSmokedLight = themeVariant === "smoked" && themeMode === "light";
+  const isSmoked = themeVariant === "smoked";
+  const isSmokedLight = isSmoked && themeMode === "light";
+  const isSmokedDark = isSmoked && themeMode === "dark";
 
   useEffect(() => {
-    if (authStatus !== "ready" || !isSmokedLight) return;
+    if (authStatus !== "ready" || !isSmoked) return;
     const wallEl = wallRef.current;
     if (!wallEl) return;
     return initLiquidGlass(wallEl, ".lg-glass");
-  }, [authStatus, isSmokedLight]);
+  }, [authStatus, isSmoked, themeMode]);
 
   const handleSendPtyInput = useCallback(
     (runId: string, dagTaskId: string, data: string) =>
@@ -146,6 +164,31 @@ export function App() {
 
   const bootstrapAuth = useCallback(async () => {
     setSession(null, "bootstrapping", null);
+    const { activeNodeId: currentNodeId, savedNodes: currentNodes } =
+      useHubStore.getState();
+    const savedRemote =
+      currentNodeId !== "local"
+        ? currentNodes.find((n) => n.id === currentNodeId)
+        : undefined;
+
+    if (savedRemote) {
+      const remoteCreds = buildSessionCredentials(
+        savedRemote.host,
+        savedRemote.port,
+        savedRemote.token,
+        "manual",
+      );
+      try {
+        const probe = new HubApiClient(remoteCreds);
+        await probe.listProviders();
+        setSession(remoteCreds, "ready", null);
+        return;
+      } catch {
+        // Remote node unreachable -> fall back cleanly to local gateway
+        setActiveNodeId("local");
+      }
+    }
+
     const devCreds = await fetchViteDevSession();
     const candidate = devCreds ?? loadManualSession();
     if (!candidate) {
@@ -166,7 +209,7 @@ export function App() {
           : "Сервер недоступен или токен устарел.";
       setSession(null, "auth_error", msg);
     }
-  }, [setSession]);
+  }, [setActiveNodeId, setSession]);
 
   useEffect(() => {
     void bootstrapAuth();
@@ -455,6 +498,118 @@ export function App() {
       queryClient.setQueryData(["translator-config"], updated);
     },
   });
+
+  const preferencesQuery = useQuery({
+    queryKey: ["system-preferences"],
+    queryFn: () => apiClient!.getPreferences(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const updatePreferencesMutation = useMutation({
+    mutationFn: (body: SystemPreferencesUpdateRequest) =>
+      apiClient!.updatePreferences(body),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["system-preferences"], updated);
+    },
+  });
+
+  const profileQuery = useQuery({
+    queryKey: ["user-profile"],
+    queryFn: () => apiClient!.getProfile(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const updateProfileMutation = useMutation({
+    mutationFn: (body: UserProfileUpdateRequest) =>
+      apiClient!.updateProfile(body),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["user-profile"], updated);
+    },
+  });
+
+  const devicesQuery = useQuery({
+    queryKey: ["paired-devices"],
+    queryFn: () => apiClient!.listPairedDevices(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const switchNode = useCallback(
+    async (nodeId: string) => {
+      let nextCreds: SessionCredentials | null = null;
+      if (nodeId === "local") {
+        nextCreds = (await fetchViteDevSession()) ?? loadManualSession();
+      } else {
+        const node = useHubStore
+          .getState()
+          .savedNodes.find((n) => n.id === nodeId);
+        if (!node) {
+          throw new Error("Узел не найден.");
+        }
+        nextCreds = buildSessionCredentials(
+          node.host,
+          node.port,
+          node.token,
+          "manual",
+        );
+      }
+      if (!nextCreds) {
+        setActiveNodeId("local");
+        setSession(null, "needs_token", null);
+        return;
+      }
+      const probe = new HubApiClient(nextCreds);
+      await probe.listProviders();
+      setActiveNodeId(nodeId);
+      setActiveConversationId(null);
+      if (nodeId !== "local") {
+        saveManualSession(nextCreds);
+      }
+      setSession(nextCreds, "ready", null);
+      await queryClient.invalidateQueries();
+    },
+    [queryClient, setActiveConversationId, setActiveNodeId, setSession],
+  );
+
+  const handleClaimRemoteNode = useCallback(
+    async (params: {
+      host: string;
+      port: number;
+      pairingCode: string;
+      deviceName: string;
+    }) => {
+      const claimed = await claimDevicePairing(params);
+      const nodeId = `remote:${claimed.device_id}`;
+      const creds = buildSessionCredentials(
+        params.host,
+        params.port,
+        claimed.device_token,
+        "manual",
+      );
+      const probe = new HubApiClient(creds);
+      await probe.listProviders();
+      addSavedNode({
+        id: nodeId,
+        name: claimed.node_name || params.host.trim(),
+        host: creds.host,
+        port: params.port,
+        token: claimed.device_token,
+        isLocal: false,
+        addedAt: claimed.created_at,
+      });
+      setActiveNodeId(nodeId);
+      setActiveConversationId(null);
+      saveManualSession(creds);
+      setSession(creds, "ready", null);
+      await queryClient.invalidateQueries();
+    },
+    [
+      addSavedNode,
+      queryClient,
+      setActiveConversationId,
+      setActiveNodeId,
+      setSession,
+    ],
+  );
 
   useEffect(() => {
     setPendingApprovalsCount(pendingApprovalsQuery.data?.length ?? 0);
@@ -818,7 +973,24 @@ export function App() {
                 backgroundRepeat: "no-repeat",
                 filter: "brightness(0.91) contrast(1.04)",
               }
-            : undefined
+            : isSmokedDark
+              ? smokedQuartzDarkBg
+                ? {
+                    backgroundColor: "#0e0a08",
+                    backgroundImage: `url("${smokedQuartzDarkBg}")`,
+                    backgroundPosition: "0 0",
+                    backgroundSize: "100% 100%",
+                    backgroundRepeat: "no-repeat",
+                  }
+                : {
+                    backgroundColor: "#0d0907",
+                    backgroundImage:
+                      "radial-gradient(46% 52% at 14% 28%, rgba(196, 113, 66, 0.24), transparent 64%), radial-gradient(50% 40% at 86% 12%, rgba(230, 158, 112, 0.16), transparent 60%), radial-gradient(54% 44% at 54% 92%, rgba(142, 68, 32, 0.22), transparent 64%), linear-gradient(135deg, #16100d 0%, #0b0806 54%, #18110d 100%)",
+                    backgroundPosition: "0 0",
+                    backgroundSize: "100% 100%",
+                    backgroundRepeat: "no-repeat",
+                  }
+              : undefined
         }
       />
 
@@ -841,7 +1013,19 @@ export function App() {
         onCreateConversation={() => createConvMutation.mutate()}
         onDeleteConversation={(id) => deleteConvMutation.mutate(id)}
         onResetCircuit={(providerId) => resetCircuitMutation.mutate(providerId)}
-        onOpenSettings={() => openSettings("providers")}
+        onOpenSettings={(tab) => openSettings(tab ?? "providers")}
+        userInitials={profileQuery.data?.avatar_initials ?? "OH"}
+        userDisplayName={profileQuery.data?.display_name ?? "Профиль"}
+        activeNodeLabel={
+          activeNodeId === "local"
+            ? "Локально"
+            : `Туннель: ${
+                savedNodes.find((n) => n.id === activeNodeId)?.name ??
+                profileQuery.data?.node_name ??
+                "ПК"
+              }`
+        }
+        isTunnelNode={activeNodeId !== "local"}
       />
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
@@ -855,7 +1039,7 @@ export function App() {
               apiClient={apiClient}
               providers={providers}
               orchestratorRuns={orchestratorRuns}
-              translatorStatus={translatorQuery.data}
+              systemPreferences={preferencesQuery.data}
               mockEnabled={healthQuery.data?.mode === "dev"}
               conversationId={activeConversationId}
               messages={messages}
@@ -1002,6 +1186,23 @@ export function App() {
         onUpdateTranslator={(body) =>
           updateTranslatorMutation.mutateAsync(body)
         }
+        systemPreferences={preferencesQuery.data}
+        onUpdatePreferences={(body) =>
+          updatePreferencesMutation.mutateAsync(body)
+        }
+        userProfile={profileQuery.data}
+        onUpdateProfile={(body) => updateProfileMutation.mutateAsync(body)}
+        pairedDevices={devicesQuery.data ?? []}
+        onIssueDevicePairCode={() => apiClient.issueDevicePairCode()}
+        onRevokePairedDevice={async (deviceId) => {
+          await apiClient.revokePairedDevice(deviceId);
+          await queryClient.invalidateQueries({ queryKey: ["paired-devices"] });
+        }}
+        onClaimRemoteNode={handleClaimRemoteNode}
+        savedNodes={savedNodes}
+        activeNodeId={activeNodeId}
+        onSwitchNode={switchNode}
+        onRemoveSavedNode={(nodeId) => removeSavedNode(nodeId)}
         themeVariant={themeVariant}
         themeMode={themeMode}
         onChangeThemeVariant={setThemeVariant}

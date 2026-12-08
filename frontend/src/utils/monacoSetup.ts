@@ -4,7 +4,13 @@ import { loader, type Monaco } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import workerUrls from "virtual:monaco-workers";
 
-export const SMOKED_QUARTZ_THEME_NAME = "smoked-quartz-light";
+export const SMOKED_QUARTZ_LIGHT_THEME = "smoked-quartz-light";
+export const SMOKED_QUARTZ_DARK_THEME = "smoked-quartz-dark";
+export const SMOKED_QUARTZ_THEME_NAME = SMOKED_QUARTZ_LIGHT_THEME;
+
+export function getSmokedQuartzMonacoTheme(mode: "light" | "dark"): string {
+  return mode === "dark" ? SMOKED_QUARTZ_DARK_THEME : SMOKED_QUARTZ_LIGHT_THEME;
+}
 
 let initialized = false;
 let themeRegistered = false;
@@ -96,6 +102,60 @@ export function ensureSmokedQuartzMonacoTheme(monacoInstance: Monaco): void {
       "scrollbarSlider.background": "#60443028",
       "scrollbarSlider.hoverBackground": "#9E522A55",
       "scrollbarSlider.activeBackground": "#9E522A88",
+    },
+  });
+
+  monacoInstance.editor.defineTheme(SMOKED_QUARTZ_DARK_THEME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "", foreground: "F2EAE2", background: "17120F" },
+      { token: "comment", foreground: "96887D", fontStyle: "italic" },
+      { token: "keyword", foreground: "DF8E5C", fontStyle: "bold" },
+      { token: "keyword.control", foreground: "DF8E5C", fontStyle: "bold" },
+      { token: "storage", foreground: "DF8E5C", fontStyle: "bold" },
+      { token: "type", foreground: "D8B4FE" },
+      { token: "type.identifier", foreground: "D8B4FE" },
+      { token: "class.name", foreground: "E2B2F5", fontStyle: "bold" },
+      { token: "string", foreground: "86EFAC" },
+      { token: "number", foreground: "FDBA74" },
+      { token: "constant", foreground: "F0B084" },
+      { token: "variable", foreground: "F2EAE2" },
+      { token: "delimiter", foreground: "C8BBB0" },
+      { token: "operator", foreground: "DF8E5C" },
+      { token: "attribute.name", foreground: "93C5FD" },
+      { token: "attribute.value", foreground: "86EFAC" },
+      { token: "tag", foreground: "DF8E5C" },
+    ],
+    colors: {
+      "editor.background": "#17120F",
+      "editor.foreground": "#F2EAE2",
+      "editorCursor.foreground": "#DF8E5C",
+      "editor.lineHighlightBackground": "#261D18",
+      "editor.lineHighlightBorder": "#D69A7026",
+      "editor.selectionBackground": "#DF8E5C38",
+      "editor.inactiveSelectionBackground": "#DF8E5C1E",
+      "editor.findMatchBackground": "#DF8E5C55",
+      "editor.findMatchHighlightBackground": "#DF8E5C28",
+      "editorLineNumber.foreground": "#7D6F65",
+      "editorLineNumber.activeForeground": "#DF8E5C",
+      "editorGutter.background": "#130F0C",
+      "editorIndentGuide.background1": "#D69A7020",
+      "editorIndentGuide.activeBackground1": "#DF8E5C66",
+      "editorWidget.background": "#1E1713",
+      "editorWidget.border": "#D69A7038",
+      "editorHoverWidget.background": "#211914",
+      "editorHoverWidget.border": "#D69A7038",
+      "editorSuggestWidget.background": "#211914",
+      "editorSuggestWidget.border": "#D69A7038",
+      "editorSuggestWidget.selectedBackground": "#DF8E5C2E",
+      "diffEditor.insertedTextBackground": "#22C55E24",
+      "diffEditor.removedTextBackground": "#EF444424",
+      "diffEditor.insertedLineBackground": "#22C55E16",
+      "diffEditor.removedLineBackground": "#EF444416",
+      "scrollbarSlider.background": "#E2B29028",
+      "scrollbarSlider.hoverBackground": "#DF8E5C55",
+      "scrollbarSlider.activeBackground": "#DF8E5C88",
     },
   });
 }

@@ -369,6 +369,7 @@ class ModelConfig(BaseModel):
     unit_price: float = Field(default=0.0, ge=0)
     role_tags: list[str] = Field(default_factory=list)
     native_language: str | None = None
+    origin_country: str | None = None
     supported_categories: list[int] = Field(min_length=1)
     latency_class: Literal[
         "ultra_fast",
@@ -389,6 +390,7 @@ class ProviderConfig(BaseModel):
     proxy_policy: ProxyPolicy
     proxy_profile_id: str | None = None
     geo_pin_country: str | None = None
+    origin_country: str | None = None
     secret_ref: str | None = None
     base_url: str | None = None
     runtime_endpoint: str | None = None
@@ -562,6 +564,7 @@ class RoutingReceipt(BaseModel):
     translation_tokens_saved: int = 0
     translation_round_trip: bool = False
     translation_skipped_reason: str | None = None
+    dlp_redacted_count: int = 0
 
 
 class ProviderModel(BaseModel):
@@ -586,6 +589,7 @@ class ProviderModel(BaseModel):
     unit_price: float
     role_tags: list[str] = Field(default_factory=list)
     native_language: str | None = None
+    origin_country: str | None = None
     supported_categories: list[int] = Field(default_factory=list)
     latency_class: Literal[
         "ultra_fast",
@@ -619,6 +623,7 @@ class ProviderStatus(BaseModel):
     proxy_policy: ProxyPolicy
     proxy_profile_id: str | None = None
     geo_pin_country: str | None = None
+    origin_country: str | None = None
     base_url: str | None = None
     runtime_endpoint: str | None = None
     has_secret: bool = False
@@ -1649,3 +1654,64 @@ class HandoffClipResponse(BaseModel):
     conversation_id: str | None = None
     message_id: str | None = None
     pipeline_run_id: str | None = None
+
+
+class UserProfileResponse(BaseModel):
+    display_name: str
+    avatar_initials: str
+    node_name: str
+    remote_access_enabled: bool
+    allow_tunnel: bool = False
+    tailscale_hints: list[str] = Field(default_factory=list)
+    updated_at: str
+
+
+class UserProfileUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    avatar_initials: str | None = Field(default=None, min_length=1, max_length=4)
+    node_name: str | None = Field(default=None, min_length=1, max_length=80)
+    remote_access_enabled: bool | None = None
+
+
+class DevicePairCodeResponse(BaseModel):
+    pairing_code: str
+    expires_at: str
+    ttl_seconds: int
+    node_name: str
+    host_hints: list[str] = Field(default_factory=list)
+    port: int
+
+
+class DeviceClaimRequest(BaseModel):
+    pairing_code: str = Field(min_length=6, max_length=12)
+    device_name: str = Field(min_length=1, max_length=80)
+
+
+class DeviceClaimResponse(BaseModel):
+    device_id: str
+    device_name: str
+    device_token: str
+    node_name: str
+    created_at: str
+
+
+class PairedDeviceInfo(BaseModel):
+    id: str
+    device_name: str
+    created_at: str
+    last_seen_at: str | None = None
+    last_ip: str | None = None
+    revoked_at: str | None = None
+    is_revoked: bool = False
+
+
+class SystemPreferencesResponse(BaseModel):
+    auto_megaprompt_short_complex: bool = False
+    dlp_enabled: bool = True
+    dlp_allow_paid_zero_retention: bool = False
+
+
+class SystemPreferencesUpdateRequest(BaseModel):
+    auto_megaprompt_short_complex: bool | None = None
+    dlp_enabled: bool | None = None
+    dlp_allow_paid_zero_retention: bool | None = None

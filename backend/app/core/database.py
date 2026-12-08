@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import re
+import socket
 import sqlite3
 import sys
 from pathlib import Path
@@ -51,6 +52,7 @@ def build_builtin_mock_provider() -> ProviderConfig:
         enabled=True,
         proxy_policy=ProxyPolicy.DIRECT,
         proxy_profile_id="direct",
+        origin_country="US",
         timeout_sec=30.0,
         quota=ProviderQuotaConfig(
             quota_mode=QuotaMode.EXACT_API,
@@ -228,6 +230,7 @@ class DatabaseManager:
             await self._migrate_usage_ledger_snapshots(conn, backfill=True)
             await self._migrate_orchestrator_three_tier(conn)
             await self._migrate_stage4b_translation_columns(conn)
+            await self._migrate_stage5b_columns_and_tables(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -474,6 +477,73 @@ class DatabaseManager:
         await conn.commit()
 
     @staticmethod
+    async def _migrate_stage5b_columns_and_tables(conn: aiosqlite.Connection) -> None:
+        """Idempotently add origin_country, dlp_redacted_count, user_profile, and paired_devices."""
+        p_cur = await conn.execute("PRAGMA table_info(providers);")
+        prov_cols = {str(r[1]) for r in await p_cur.fetchall()}
+        await p_cur.close()
+        if prov_cols and "origin_country" not in prov_cols:
+            await conn.execute("ALTER TABLE providers ADD COLUMN origin_country TEXT;")
+
+        m_cur = await conn.execute("PRAGMA table_info(models);")
+        model_cols = {str(r[1]) for r in await m_cur.fetchall()}
+        await m_cur.close()
+        if model_cols and "origin_country" not in model_cols:
+            await conn.execute("ALTER TABLE models ADD COLUMN origin_country TEXT;")
+
+        r_cur = await conn.execute("PRAGMA table_info(routing_receipts);")
+        receipt_cols = {str(r[1]) for r in await r_cur.fetchall()}
+        await r_cur.close()
+        if receipt_cols and "dlp_redacted_count" not in receipt_cols:
+            await conn.execute(
+                "ALTER TABLE routing_receipts ADD COLUMN dlp_redacted_count INTEGER NOT NULL DEFAULT 0;"
+            )
+
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_profile (
+                id                    TEXT PRIMARY KEY CHECK (id = 'owner'),
+                display_name          TEXT NOT NULL DEFAULT 'Пользователь',
+                avatar_initials       TEXT NOT NULL DEFAULT 'OH',
+                node_name             TEXT NOT NULL DEFAULT 'Домашний ПК',
+                remote_access_enabled INTEGER NOT NULL DEFAULT 0 CHECK (remote_access_enabled IN (0, 1)),
+                updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS paired_devices (
+                id           TEXT PRIMARY KEY,
+                device_name  TEXT NOT NULL,
+                token_hash   TEXT NOT NULL UNIQUE,
+                created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                last_seen_at TEXT,
+                last_ip      TEXT,
+                revoked_at   TEXT
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_paired_devices_hash ON paired_devices(token_hash, revoked_at);"
+        )
+
+        # Ensure owner profile singleton exists
+        prof_cur = await conn.execute("SELECT id FROM user_profile WHERE id = 'owner';")
+        has_owner = await prof_cur.fetchone()
+        await prof_cur.close()
+        if has_owner is None:
+            default_node = socket.gethostname().strip() or "Домашний ПК"
+            await conn.execute(
+                """
+                INSERT INTO user_profile (id, display_name, avatar_initials, node_name, remote_access_enabled, updated_at)
+                VALUES ('owner', 'Пользователь', 'OH', ?, 0, ?);
+                """,
+                (default_node, utc_now_iso()),
+            )
+        await conn.commit()
+
+    @staticmethod
     async def _migrate_pipeline_artifacts_html_check(conn: aiosqlite.Connection) -> None:
         """Safely migrate legacy Stages 0-4 pipeline_artifacts CHECK constraint to include 'html'."""
         cur = await conn.execute(
@@ -620,15 +690,16 @@ class DatabaseManager:
                     """
                     INSERT INTO providers (
                         id, display_name, contour, enabled, proxy_policy, proxy_profile_id,
-                        geo_pin_country, secret_ref, base_url, runtime_endpoint, health,
+                        geo_pin_country, origin_country, secret_ref, base_url, runtime_endpoint, health,
                         cli_config_json, handoff_config_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         display_name = excluded.display_name,
                         contour = excluded.contour,
                         proxy_policy = excluded.proxy_policy,
                         proxy_profile_id = excluded.proxy_profile_id,
                         geo_pin_country = excluded.geo_pin_country,
+                        origin_country = excluded.origin_country,
                         secret_ref = excluded.secret_ref,
                         base_url = excluded.base_url,
                         runtime_endpoint = excluded.runtime_endpoint,
@@ -644,6 +715,7 @@ class DatabaseManager:
                         provider.proxy_policy.value,
                         provider.proxy_profile_id,
                         provider.geo_pin_country,
+                        provider.origin_country,
                         provider.secret_ref,
                         provider.base_url,
                         provider.runtime_endpoint,
@@ -656,14 +728,16 @@ class DatabaseManager:
 
                 for model in provider.models:
                     model_id = f"{provider.id}/{model.slug}"
+                    effective_model_origin = model.origin_country or provider.origin_country
                     await conn.execute(
                         """
                         INSERT INTO models (
                             id, provider_id, model_slug, display_name, cost_tier,
                             modalities_json, context_window, max_output_tokens, currency,
                             billing_unit, input_price, output_price, unit_price,
-                            role_tags_json, native_language, supported_categories_json, latency_class, enabled
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            role_tags_json, native_language, origin_country,
+                            supported_categories_json, latency_class, enabled
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             display_name = excluded.display_name,
                             cost_tier = excluded.cost_tier,
@@ -677,6 +751,7 @@ class DatabaseManager:
                             unit_price = excluded.unit_price,
                             role_tags_json = excluded.role_tags_json,
                             native_language = excluded.native_language,
+                            origin_country = excluded.origin_country,
                             supported_categories_json = excluded.supported_categories_json,
                             latency_class = excluded.latency_class
                         """,
@@ -696,6 +771,7 @@ class DatabaseManager:
                             model.unit_price,
                             json.dumps(model.role_tags, ensure_ascii=False),
                             model.native_language,
+                            effective_model_origin,
                             json.dumps(model.supported_categories),
                             model.latency_class,
                             1 if model.enabled else 0,

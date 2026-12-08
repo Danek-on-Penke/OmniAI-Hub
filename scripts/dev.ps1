@@ -11,8 +11,13 @@ param(
     [int]$Port = 18470,
     [string]$DataDir = "",
     [switch]$DisableMock,
+    [switch]$AllowTunnel,
     [int]$TimeoutSec = 30
 )
+
+if ($AllowTunnel -and $BindHost -eq "127.0.0.1") {
+    $BindHost = "0.0.0.0"
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -123,13 +128,17 @@ try {
         "--mode", "dev",
         "--data-dir", $EffectiveDataDir
     )
+    if ($AllowTunnel) {
+        $backendArgs += "--allow-tunnel"
+    }
     if ($DisableMock) {
         $backendArgs += "--disable-mock"
     } else {
         $backendArgs += "--enable-mock"
     }
 
-    $healthUrl = "http://$BindHost`:$Port/api/v1/health"
+    $ProbeHost = if ($BindHost -in @("0.0.0.0", "::", "[::]")) { "127.0.0.1" } else { $BindHost }
+    $healthUrl = "http://$ProbeHost`:$Port/api/v1/health"
     $alreadyRunning = $false
     try {
         $existing = Invoke-WebRequest -Uri $healthUrl -Method Get -TimeoutSec 1 -UseBasicParsing
@@ -192,9 +201,11 @@ try {
     Write-Host "[dev.ps1] Starting Frontend Vite dev server on http://localhost:5173..." -ForegroundColor Cyan
 
     if (Test-Path $ViteEntryJs) {
-        $frontendProc = Start-Process -FilePath "node.exe" -ArgumentList @($ViteEntryJs) -WorkingDirectory $FrontendDir -NoNewWindow -PassThru
+        $viteArgs = if ($AllowTunnel) { @($ViteEntryJs, "--host", "0.0.0.0") } else { @($ViteEntryJs) }
+        $frontendProc = Start-Process -FilePath "node.exe" -ArgumentList $viteArgs -WorkingDirectory $FrontendDir -NoNewWindow -PassThru
     } else {
-        $frontendProc = Start-Process -FilePath "cmd.exe" -ArgumentList @("/c", "npm.cmd", "--prefix", $FrontendDir, "run", "dev") -WorkingDirectory $RepoRoot -NoNewWindow -PassThru
+        $feCmdArgs = if ($AllowTunnel) { @("/c", "npm.cmd", "--prefix", $FrontendDir, "run", "dev", "--", "--host", "0.0.0.0") } else { @("/c", "npm.cmd", "--prefix", $FrontendDir, "run", "dev") }
+        $frontendProc = Start-Process -FilePath "cmd.exe" -ArgumentList $feCmdArgs -WorkingDirectory $RepoRoot -NoNewWindow -PassThru
     }
 
     $feDeadline = (Get-Date).AddSeconds($TimeoutSec)

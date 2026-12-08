@@ -106,6 +106,7 @@ export interface ProviderModel {
   unit_price: number;
   role_tags: string[];
   native_language?: string | null;
+  origin_country?: string | null;
   supported_categories: number[];
   latency_class:
     | "ultra_fast"
@@ -138,6 +139,7 @@ export interface ProviderStatus {
   proxy_policy: ProxyPolicy;
   proxy_profile_id: string | null;
   geo_pin_country: string | null;
+  origin_country?: string | null;
   base_url: string | null;
   runtime_endpoint: string | null;
   has_secret: boolean;
@@ -229,6 +231,7 @@ export interface RoutingReceipt {
   translation_tokens_saved?: number;
   translation_round_trip?: boolean;
   translation_skipped_reason?: string | null;
+  dlp_redacted_count?: number;
 }
 
 export interface TriageOutput {
@@ -1319,5 +1322,61 @@ export interface MediaStatusResponse {
   groq_key_configured: boolean;
   gemini_key_configured: boolean;
   mock_enabled: boolean;
+}
+
+export interface SystemPreferencesResponse {
+  auto_megaprompt_short_complex: boolean;
+  dlp_enabled: boolean;
+  dlp_allow_paid_zero_retention: boolean;
+}
+
+export interface SystemPreferencesUpdateRequest {
+  auto_megaprompt_short_complex?: boolean | null;
+  dlp_enabled?: boolean | null;
+  dlp_allow_paid_zero_retention?: boolean | null;
+}
+
+export interface UserProfileResponse {
+  display_name: string;
+  avatar_initials: string;
+  node_name: string;
+  remote_access_enabled: boolean;
+  allow_tunnel: boolean;
+  tailscale_hints: string[];
+  updated_at: string;
+}
+
+export interface UserProfileUpdateRequest {
+  display_name?: string | null;
+  avatar_initials?: string | null;
+  node_name?: string | null;
+  remote_access_enabled?: boolean | null;
+}
+
+export interface DevicePairCodeResponse {
+  pairing_code: string;
+  expires_at: string;
+  ttl_seconds: number;
+  node_name: string;
+  host_hints: string[];
+  port: number;
+}
+
+export interface DeviceClaimResponse {
+  device_id: string;
+  device_name: string;
+  device_token: string;
+  node_name: string;
+  created_at: string;
+}
+
+export interface PairedDeviceInfo {
+  id: string;
+  device_name: string;
+  created_at: string;
+  last_seen_at?: string | null;
+  last_ip?: string | null;
+  revoked_at?: string | null;
+  is_revoked: boolean;
 }
 

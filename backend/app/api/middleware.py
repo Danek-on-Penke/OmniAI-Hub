@@ -6,23 +6,38 @@ import json
 import re
 import secrets
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from app.api.deps import AppContainer
+from app.core.device_auth import is_loopback_client, is_tunnel_allowed_ip
 from app.core.models import AuditSeverity, ErrorResponse
 
 ALLOWED_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 _CHROME_EXT_ORIGIN_RE = re.compile(
     r"^chrome-extension://([a-p]{32}|[a-z0-9][a-z0-9_-]{7,63})$"
 )
+_SAFE_TUNNEL_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})+$")
 
 BEARER_EXEMPT_HTTP_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/v1/health"),
         ("POST", "/api/v1/auth/pairing/exchange"),
         ("POST", "/api/v1/auth/handoff-token"),
+        ("POST", "/api/v1/auth/devices/claim"),
     }
 )
+
+
+def _is_host_header_allowed(hostname: str, container: AppContainer) -> bool:
+    if not hostname or any(ch.isspace() for ch in hostname):
+        return False
+    if hostname in ALLOWED_HOSTNAMES:
+        return True
+    if not container.settings.allow_tunnel:
+        return False
+    if is_tunnel_allowed_ip(hostname):
+        return True
+    return bool(_SAFE_TUNNEL_HOST_RE.match(hostname) and hostname.endswith((".ts.net", ".local")))
 
 
 def extract_chrome_extension_id(origin: str | None) -> str | None:
@@ -47,6 +62,26 @@ def _is_origin_allowed(
 ) -> bool:
     if origin in container.settings.allowed_origins:
         return True
+    if container.settings.allow_tunnel:
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            parsed = None
+        if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
+            host_low = parsed.hostname.strip().lower()
+            allowed_ports = {container.settings.port}
+            if container.settings.mode == "dev":
+                allowed_ports.add(5173)
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if (
+                port in allowed_ports
+                and (
+                    is_loopback_client(host_low)
+                    or is_tunnel_allowed_ip(host_low)
+                    or (_SAFE_TUNNEL_HOST_RE.match(host_low) and host_low.endswith((".ts.net", ".local")))
+                )
+            ):
+                return True
     ext_id = extract_chrome_extension_id(origin)
     if ext_id is None:
         return False
@@ -187,11 +222,51 @@ class GatewaySecurityMiddleware:
                     await _reject_ws(send, scope, 429, 4429, "Recursion limit exceeded")
                 return
 
+        # 0.5. Client IP Guard: strict loopback by default; Tailscale/RFC1918 only in tunnel mode
+        client = scope.get("client")
+        client_ip = str(client[0]) if isinstance(client, (list, tuple)) and client else "127.0.0.1"
+        if not is_loopback_client(client_ip):
+            if not is_tunnel_allowed_ip(client_ip):
+                await container.audit.log_event(
+                    event_type="TUNNEL_IP_BLOCKED",
+                    actor="gateway_middleware",
+                    severity=AuditSeverity.SECURITY_BLOCK,
+                    payload={"reason": "public_ip_forbidden", "client_ip": client_ip, "path": path},
+                )
+                if scope_type == "http":
+                    await _send_http_error(
+                        send,
+                        403,
+                        "TUNNEL_PUBLIC_IP_BLOCKED",
+                        f"Public IP {client_ip!r} is strictly forbidden; only localhost, Tailscale, or private LAN allowed.",
+                    )
+                else:
+                    await _reject_ws(send, scope, 403, 4403, "Public IP forbidden")
+                return
+            remote_ok = await container.device_auth.is_remote_access_allowed()
+            if not remote_ok:
+                await container.audit.log_event(
+                    event_type="TUNNEL_IP_BLOCKED",
+                    actor="gateway_middleware",
+                    severity=AuditSeverity.SECURITY_BLOCK,
+                    payload={"reason": "tunnel_disabled", "client_ip": client_ip, "path": path},
+                )
+                if scope_type == "http":
+                    await _send_http_error(
+                        send,
+                        403,
+                        "TUNNEL_DISABLED",
+                        "Remote tunnel access is disabled on this gateway.",
+                    )
+                else:
+                    await _reject_ws(send, scope, 403, 4403, "Tunnel disabled")
+                return
+
         # 1. Host Header Check (anti-DNS-rebinding)
         host_header = _get_header(headers, "host")
-        if host_header:
+        if host_header is not None:
             hostname = _extract_hostname(host_header)
-            if hostname not in ALLOWED_HOSTNAMES:
+            if not _is_host_header_allowed(hostname, container):
                 await container.audit.log_event(
                     event_type="ORIGIN_BLOCKED",
                     actor="gateway_middleware",
@@ -261,7 +336,16 @@ class GatewaySecurityMiddleware:
             is_admin = bool(
                 presented_token and secrets.compare_digest(presented_token, expected_token)
             )
-            if not is_admin:
+            device_rec = None
+            if not is_admin and presented_token:
+                device_rec = await container.device_auth.authenticate_device_token(
+                    presented_token,
+                    client_ip=client_ip,
+                )
+                if device_rec is not None:
+                    scope["omniai_device"] = device_rec
+
+            if not is_admin and device_rec is None:
                 handoff_rec = (
                     container.handoff_service.validate_handoff_token(presented_token)
                     if presented_token

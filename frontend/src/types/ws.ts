@@ -87,6 +87,7 @@ export interface ChatReceiptPayload {
   translation_tokens_saved?: number;
   translation_round_trip?: boolean;
   translation_skipped_reason?: string | null;
+  dlp_redacted_count?: number;
 }
 
 export interface ChatCompletedPayload {

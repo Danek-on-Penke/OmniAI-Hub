@@ -1858,6 +1858,116 @@ paths:
         "422":
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/v1/system/preferences:
+    get:
+      tags: [System]
+      summary: Получить настройки авто-мегапромпта и DLP-защиты
+      responses:
+        "200":
+          description: Настройки поведения шлюза
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemPreferencesResponse" }
+    put:
+      tags: [System]
+      summary: Обновить настройки авто-мегапромпта и DLP-защиты
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SystemPreferencesUpdateRequest" }
+      responses:
+        "200":
+          description: Обновлённые настройки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemPreferencesResponse" }
+
+  /api/v1/profile:
+    get:
+      tags: [Auth]
+      summary: Прочитать локальный профиль владельца и статус туннеля
+      responses:
+        "200":
+          description: Профиль владельца
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserProfileResponse" }
+    put:
+      tags: [Auth]
+      summary: Обновить профиль владельца или переключатель удалённого доступа
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserProfileUpdateRequest" }
+      responses:
+        "200":
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserProfileResponse" }
+
+  /api/v1/auth/devices/pair-code:
+    post:
+      tags: [Auth]
+      summary: Выдать одноразовый 6-значный код сопряжения (строго с localhost)
+      responses:
+        "200":
+          description: Код сопряжения выдан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DevicePairCodeResponse" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auth/devices/claim:
+    post:
+      tags: [Auth]
+      summary: Обменять 6-значный код сопряжения на постоянный device_token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceClaimRequest" }
+      responses:
+        "200":
+          description: Токен доверенного устройства
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceClaimResponse" }
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auth/devices:
+    get:
+      tags: [Auth]
+      summary: Список сопряжённых доверенных устройств (без секретов)
+      responses:
+        "200":
+          description: Устройства туннеля
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PairedDeviceInfo" }
+
+  /api/v1/auth/devices/{device_id}:
+    delete:
+      tags: [Auth]
+      summary: Мгновенно отозвать доступ сопряжённого устройства
+      parameters:
+        - in: path
+          name: device_id
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Доступ устройства отозван
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
 components:
   securitySchemes:
     BootBearerAuth:
@@ -3178,3 +3288,82 @@ components:
         groq_key_configured: { type: boolean }
         gemini_key_configured: { type: boolean }
         mock_enabled: { type: boolean }
+
+    SystemPreferencesResponse:
+      type: object
+      required: [auto_megaprompt_short_complex, dlp_enabled, dlp_allow_paid_zero_retention]
+      properties:
+        auto_megaprompt_short_complex: { type: boolean }
+        dlp_enabled: { type: boolean }
+        dlp_allow_paid_zero_retention: { type: boolean }
+
+    SystemPreferencesUpdateRequest:
+      type: object
+      properties:
+        auto_megaprompt_short_complex: { type: [boolean, "null"] }
+        dlp_enabled: { type: [boolean, "null"] }
+        dlp_allow_paid_zero_retention: { type: [boolean, "null"] }
+
+    UserProfileResponse:
+      type: object
+      required: [display_name, avatar_initials, node_name, remote_access_enabled, allow_tunnel, tailscale_hints, updated_at]
+      properties:
+        display_name: { type: string }
+        avatar_initials: { type: string }
+        node_name: { type: string }
+        remote_access_enabled: { type: boolean }
+        allow_tunnel: { type: boolean }
+        tailscale_hints:
+          type: array
+          items: { type: string }
+        updated_at: { type: string }
+
+    UserProfileUpdateRequest:
+      type: object
+      properties:
+        display_name: { type: [string, "null"] }
+        avatar_initials: { type: [string, "null"] }
+        node_name: { type: [string, "null"] }
+        remote_access_enabled: { type: [boolean, "null"] }
+
+    DevicePairCodeResponse:
+      type: object
+      required: [pairing_code, expires_at, ttl_seconds, node_name, host_hints, port]
+      properties:
+        pairing_code: { type: string }
+        expires_at: { type: string }
+        ttl_seconds: { type: integer }
+        node_name: { type: string }
+        host_hints:
+          type: array
+          items: { type: string }
+        port: { type: integer }
+
+    DeviceClaimRequest:
+      type: object
+      required: [pairing_code, device_name]
+      properties:
+        pairing_code: { type: string }
+        device_name: { type: string }
+
+    DeviceClaimResponse:
+      type: object
+      required: [device_id, device_name, device_token, node_name, created_at]
+      properties:
+        device_id: { type: string }
+        device_name: { type: string }
+        device_token: { type: string }
+        node_name: { type: string }
+        created_at: { type: string }
+
+    PairedDeviceInfo:
+      type: object
+      required: [id, device_name, created_at, is_revoked]
+      properties:
+        id: { type: string }
+        device_name: { type: string }
+        created_at: { type: string }
+        last_seen_at: { type: [string, "null"] }
+        last_ip: { type: [string, "null"] }
+        revoked_at: { type: [string, "null"] }
+        is_revoked: { type: boolean }

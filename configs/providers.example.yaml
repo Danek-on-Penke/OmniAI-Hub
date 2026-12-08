@@ -51,6 +51,7 @@ providers:
   - id: "openai"
     display_name: "OpenAI API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -93,6 +94,7 @@ providers:
   - id: "moonshot_kimi"
     display_name: "Moonshot Kimi API"
     contour: "direct_api"
+    origin_country: "CN"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -121,6 +123,7 @@ providers:
   - id: "deepseek"
     display_name: "DeepSeek API"
     contour: "direct_api"
+    origin_country: "CN"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -162,6 +165,7 @@ providers:
   - id: "qwen"
     display_name: "Alibaba Qwen DashScope API"
     contour: "direct_api"
+    origin_country: "CN"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -203,6 +207,7 @@ providers:
   - id: "gemini"
     display_name: "Google Gemini API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "STATIC_PINNED_PROXY"
     proxy_profile_id: "pin_de_google"
@@ -245,6 +250,7 @@ providers:
   - id: "gigachat"
     display_name: "Сбер GigaChat API (РФ Direct)"
     contour: "direct_api"
+    origin_country: "RU"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -273,6 +279,7 @@ providers:
   - id: "perplexity"
     display_name: "Perplexity Sonar API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -301,6 +308,7 @@ providers:
   - id: "exa"
     display_name: "Exa Neural Search API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -328,6 +336,7 @@ providers:
   - id: "tavily"
     display_name: "Tavily Search API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -355,6 +364,7 @@ providers:
   - id: "openrouter"
     display_name: "OpenRouter Aggregator API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -422,6 +432,7 @@ providers:
   - id: "fal_ai"
     display_name: "Fal.ai Media API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -477,6 +488,7 @@ providers:
   - id: "replicate"
     display_name: "Replicate Media Cloud"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -502,6 +514,7 @@ providers:
   - id: "fish_audio"
     display_name: "Fish Audio Voice Clone API"
     contour: "direct_api"
+    origin_country: "CN"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -527,6 +540,7 @@ providers:
   - id: "elevenlabs"
     display_name: "ElevenLabs Voice & Dubbing API"
     contour: "direct_api"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -552,6 +566,7 @@ providers:
   - id: "salute_speech"
     display_name: "SaluteSpeech API (РФ Direct)"
     contour: "direct_api"
+    origin_country: "RU"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -580,6 +595,7 @@ providers:
   - id: "ollama_local"
     display_name: "Ollama Local Runtime"
     contour: "local_runtime"
+    origin_country: "LOCAL"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -648,6 +664,7 @@ providers:
   - id: "comfyui_local"
     display_name: "ComfyUI Node Studio (Local GPU)"
     contour: "local_runtime"
+    origin_country: "LOCAL"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -670,6 +687,7 @@ providers:
   - id: "f5_tts_local"
     display_name: "F5-TTS / XTTS-v2 Local Voice Server"
     contour: "local_runtime"
+    origin_country: "LOCAL"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -680,6 +698,8 @@ providers:
       budget_currency: "NONE"
     models:
       - slug: "f5-tts-ru"
+        origin_country: "RU"
+        native_language: "ru"
         display_name: "F5-TTS Local Voice Clone"
         cost_tier: "local_free"
         modalities: ["audio_out"]
@@ -692,6 +712,7 @@ providers:
   - id: "gigaam_whisper_local"
     display_name: "GigaAM + Faster-Whisper Local ASR"
     contour: "local_runtime"
+    origin_country: "LOCAL"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -702,6 +723,8 @@ providers:
       budget_currency: "NONE"
     models:
       - slug: "gigaam-v2-rnnt"
+        origin_country: "RU"
+        native_language: "ru"
         display_name: "GigaAM v2 + Faster-Whisper (RU/EN ASR)"
         cost_tier: "local_free"
         modalities: ["audio_in"]
@@ -714,6 +737,7 @@ providers:
   - id: "slidev_marp_local"
     display_name: "Slidev / Marp Local Renderer CLI"
     contour: "local_runtime"
+    origin_country: "LOCAL"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -739,6 +763,7 @@ providers:
   - id: "codex_cli"
     display_name: "OpenAI Codex CLI (ConPTY)"
     contour: "cli_agent_bridge"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -768,6 +793,7 @@ providers:
   - id: "kimi_code_cli"
     display_name: "Kimi Code CLI (ConPTY)"
     contour: "cli_agent_bridge"
+    origin_country: "CN"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -797,6 +823,7 @@ providers:
   - id: "gemini_cli"
     display_name: "Google Gemini CLI (ConPTY + Pinned Proxy)"
     contour: "cli_agent_bridge"
+    origin_country: "US"
     enabled: true
     proxy_policy: "STATIC_PINNED_PROXY"
     proxy_profile_id: "pin_de_google"
@@ -826,6 +853,7 @@ providers:
   - id: "freebuff_cli"
     display_name: "Freebuff CLI (ConPTY)"
     contour: "cli_agent_bridge"
+    origin_country: "US"
     enabled: true
     proxy_policy: "PROXY_POOL"
     proxy_profile_id: "pool_global"
@@ -854,6 +882,7 @@ providers:
   - id: "aider_cli"
     display_name: "Aider / OpenCode CLI (ConPTY)"
     contour: "cli_agent_bridge"
+    origin_country: "US"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -878,6 +907,7 @@ providers:
   - id: "antigravity_bridge"
     display_name: "Antigravity Workspace Bridge (MCP + Pinned Proxy)"
     contour: "cli_agent_bridge"
+    origin_country: "US"
     enabled: true
     proxy_policy: "STATIC_PINNED_PROXY"
     proxy_profile_id: "pin_de_google"
@@ -908,6 +938,7 @@ providers:
   - id: "claude_free_web"
     display_name: "Claude Free (Browser Smart-Handoff)"
     contour: "web_handoff"
+    origin_country: "US"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -931,6 +962,7 @@ providers:
   - id: "gamma_web"
     display_name: "Gamma Presentations (Browser Smart-Handoff)"
     contour: "web_handoff"
+    origin_country: "US"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -954,6 +986,7 @@ providers:
   - id: "alice_ai_web"
     display_name: "Алиса AI (Browser Smart-Handoff)"
     contour: "web_handoff"
+    origin_country: "RU"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"
@@ -977,6 +1010,7 @@ providers:
   - id: "suno_web"
     display_name: "Suno Music Studio (Browser Smart-Handoff)"
     contour: "web_handoff"
+    origin_country: "US"
     enabled: true
     proxy_policy: "DIRECT"
     proxy_profile_id: "direct"

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useHubStore } from "../store/useHubStore";
 
 export interface ThinkingSphereProps {
   state: "thinking" | "ready" | "idle";
@@ -213,7 +214,21 @@ export function ThinkingSphere({
   const readyTextRef = useRef(readyText);
   readyTextRef.current = readyText;
 
-  const colorRgb = useMemo(() => parseCssColorToRgb01(color, null), [color]);
+  const themeMode = useHubStore((s) => s.themeMode);
+  const resolvedColor = useMemo(() => {
+    if (themeMode !== "dark") return color;
+    const upper = color.trim().toUpperCase();
+    if (upper === "#3B2418") return "#EFE2D4";
+    if (upper === "#7C3B1A" || upper === "#8C4A28" || upper === "#9E522A") {
+      return "#E29B6C";
+    }
+    return color;
+  }, [color, themeMode]);
+
+  const colorRgb = useMemo(
+    () => parseCssColorToRgb01(resolvedColor, null),
+    [resolvedColor],
+  );
   const colorRef = useRef(colorRgb);
   colorRef.current = colorRgb;
 
@@ -688,13 +703,13 @@ export function ThinkingSphere({
         className={`relative flex items-center justify-center ${className}`}
       >
         {state === "ready" ? (
-          <span className="text-base font-semibold tracking-tight text-[#3B2418]">
+          <span className="text-base font-semibold tracking-tight text-hub-text">
             {readyText}
           </span>
         ) : (
           <div className="relative flex h-12 w-12 items-center justify-center">
-            <span className="absolute inset-0 rounded-full border border-[#9E522A]/45 bg-[rgba(158,82,42,0.12)]" />
-            <span className="h-5 w-5 rounded-full bg-gradient-to-br from-[#B56840] to-[#3B2418] opacity-85" />
+            <span className="absolute inset-0 rounded-full border border-[#9E522A]/45 bg-[rgba(158,82,42,0.12)] dark:border-[#DF8E5C]/55 dark:bg-[rgba(226,155,108,0.18)]" />
+            <span className="h-5 w-5 rounded-full bg-gradient-to-br from-[#B56840] to-[#3B2418] opacity-85 dark:from-[#EFE2D4] dark:to-[#E29B6C]" />
           </div>
         )}
       </div>
