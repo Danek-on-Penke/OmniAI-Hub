@@ -194,6 +194,8 @@ CREATE TABLE IF NOT EXISTS routing_receipts (
     translation_round_trip    INTEGER NOT NULL DEFAULT 0 CHECK (translation_round_trip IN (0, 1)),
     translation_skipped_reason TEXT,
     dlp_redacted_count        INTEGER NOT NULL DEFAULT 0 CHECK (dlp_redacted_count >= 0),
+    transport_used            TEXT NOT NULL DEFAULT 'api' CHECK (transport_used IN ('api', 'web_extension', 'web_playwright')),
+    arbiter_reason            TEXT,
     created_at                TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -580,8 +582,37 @@ CREATE TABLE IF NOT EXISTS provider_key_pool (
 );
 
 -- -----------------------------------------------------------------------------
--- 17. Производительные индексы
+-- 17. Гибридный Web-Chat Bridge: Site Adapters & Arbiter (Этап 6B)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS web_bridge_settings (
+    id                             TEXT PRIMARY KEY CHECK (id = 'default'),
+    arbiter_policy                 TEXT NOT NULL DEFAULT 'auto' CHECK (arbiter_policy IN ('auto', 'prefer_extension', 'prefer_playwright', 'api_only')),
+    playwright_enabled             INTEGER NOT NULL DEFAULT 0 CHECK (playwright_enabled IN (0, 1)),
+    playwright_headless            INTEGER NOT NULL DEFAULT 0 CHECK (playwright_headless IN (0, 1)),
+    playwright_user_data_dir       TEXT NOT NULL DEFAULT '',
+    playwright_cdp_url             TEXT,
+    playwright_max_concurrent_tabs INTEGER NOT NULL DEFAULT 2 CHECK (playwright_max_concurrent_tabs BETWEEN 1 AND 8),
+    updated_at                     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS web_bridge_adapters (
+    id                   TEXT PRIMARY KEY,
+    is_builtin           INTEGER NOT NULL DEFAULT 1 CHECK (is_builtin IN (0, 1)),
+    enabled              INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    recipe_json          TEXT NOT NULL,
+    cooldown_until       TEXT,
+    last_error_code      TEXT,
+    last_error_message   TEXT,
+    requests_window_json TEXT NOT NULL DEFAULT '[]',
+    last_request_at      TEXT,
+    last_transport       TEXT,
+    updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- -----------------------------------------------------------------------------
+-- 18. Производительные индексы
+-- -----------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_web_bridge_adapters_enabled ON web_bridge_adapters(enabled, is_builtin);
 CREATE INDEX IF NOT EXISTS idx_discovered_models_filter ON discovered_models(provider_id, is_free, tier, enabled);
 CREATE INDEX IF NOT EXISTS idx_provider_key_pool_prov ON provider_key_pool(provider_id, slot_index);
 CREATE INDEX IF NOT EXISTS idx_usage_ledger_prov_key ON usage_ledger(provider_id, key_slot, created_at);

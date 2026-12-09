@@ -17,7 +17,9 @@ import type {
   PipelineRunStatus,
   ProxyPolicy,
   QuotaMode,
+  RoutingTransportKind,
   TriageSource,
+  WebBridgeChallengeType,
 } from "./api";
 
 export type WsDirection =
@@ -43,6 +45,7 @@ export type WsEventType =
   | "handoff.dispatch"
   | "handoff.capture"
   | "handoff.status"
+  | "web_bridge.challenge"
   | "obsidian.index_progress"
   | "system.error";
 
@@ -88,6 +91,8 @@ export interface ChatReceiptPayload {
   translation_round_trip?: boolean;
   translation_skipped_reason?: string | null;
   dlp_redacted_count?: number;
+  transport_used?: RoutingTransportKind;
+  arbiter_reason?: string | null;
 }
 
 export interface ChatCompletedPayload {
@@ -236,6 +241,18 @@ export interface HandoffStatusPayload {
   detail?: string;
 }
 
+export interface WebBridgeChallengePayload {
+  challenge_id: string;
+  conversation_id?: string | null;
+  message_id?: string | null;
+  adapter_id: string;
+  display_name: string;
+  target_url: string;
+  challenge_type: WebBridgeChallengeType;
+  transport: "web_extension" | "web_playwright";
+  detail?: string;
+}
+
 interface WsEnvelopeBase<TType extends WsEventType, TPayload> {
   event_id: string;
   seq: number;
@@ -264,4 +281,5 @@ export type WsEventEnvelope =
   | WsEnvelopeBase<"handoff.dispatch", HandoffDispatchPayload>
   | WsEnvelopeBase<"handoff.capture", HandoffCapturePayload>
   | WsEnvelopeBase<"handoff.status", HandoffStatusPayload>
+  | WsEnvelopeBase<"web_bridge.challenge", WebBridgeChallengePayload>
   | WsEnvelopeBase<"system.error", SystemErrorPayload>;

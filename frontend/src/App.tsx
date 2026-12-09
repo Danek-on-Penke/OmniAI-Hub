@@ -80,6 +80,7 @@ export function App() {
     activeStreams,
     streamingByConversation,
     lastSystemError,
+    webBridgeChallenge,
     settingsOpen,
     settingsTab,
     themeVariant,
@@ -114,6 +115,7 @@ export function App() {
     applyHandoffCapture,
     pipelineStageUpdates,
     setSystemError,
+    setWebBridgeChallenge,
     openSettings,
     closeSettings,
     setThemeVariant,
@@ -496,6 +498,15 @@ export function App() {
               queryClient.invalidateQueries({ queryKey: ["audit"] }),
             ]);
             break;
+          case "web_bridge.challenge":
+            setWebBridgeChallenge(event.payload);
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["web-bridge-adapters"] }),
+              queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+              queryClient.invalidateQueries({ queryKey: ["providers"] }),
+              queryClient.invalidateQueries({ queryKey: ["audit"] }),
+            ]);
+            break;
           case "system.error":
             setSystemError(event.payload);
             void queryClient.invalidateQueries({ queryKey: ["audit"] });
@@ -533,6 +544,7 @@ export function App() {
     applyHandoffStatus,
     applyHandoffCapture,
     setSystemError,
+    setWebBridgeChallenge,
   ]);
 
   const providersQuery = useQuery({
@@ -680,6 +692,18 @@ export function App() {
   const devicesQuery = useQuery({
     queryKey: ["paired-devices"],
     queryFn: () => apiClient!.listPairedDevices(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const webBridgeStatusQuery = useQuery({
+    queryKey: ["web-bridge-status"],
+    queryFn: () => apiClient!.getWebBridgeStatus(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const webAdaptersQuery = useQuery({
+    queryKey: ["web-bridge-adapters"],
+    queryFn: () => apiClient!.listWebAdapters(),
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
@@ -1090,6 +1114,14 @@ export function App() {
     <div className="relative z-30 shrink-0 rounded-t-[26px] border-b border-[#604430]/20 px-4 py-2">
       <TopBar
         pendingApprovalsCount={pendingApprovalsCount}
+        webBridgeChallenge={webBridgeChallenge}
+        onOpenWebBridgeAlert={() => {
+          if (activeView !== "chat") {
+            setActiveView("chat");
+          } else {
+            openSettings("extension");
+          }
+        }}
         isChatView={activeView === "chat"}
         isHomeView={activeView === "home"}
         workspaceMode={currentWorkspaceMode}
@@ -1459,8 +1491,58 @@ export function App() {
           await queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
         }}
         onRefreshHandoffClients={async () => {
-          await queryClient.invalidateQueries({ queryKey: ["handoff-clients"] });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["handoff-clients"] }),
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+          ]);
         }}
+        webBridgeStatus={webBridgeStatusQuery.data}
+        webAdapters={webAdaptersQuery.data ?? []}
+        onUpdateWebBridgeSettings={async (body) => {
+          const res = await apiClient.updateWebBridgeSettings(body);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-adapters"] }),
+          ]);
+          return res;
+        }}
+        onCheckPlaywrightReadiness={() => apiClient.checkPlaywrightReadiness()}
+        onUpsertWebAdapter={async (body) => {
+          const res = await apiClient.upsertWebAdapter(body);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-adapters"] }),
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onPatchWebAdapter={async (adapterId, body) => {
+          const res = await apiClient.patchWebAdapter(adapterId, body);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-adapters"] }),
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+          return res;
+        }}
+        onDeleteWebAdapter={async (adapterId) => {
+          await apiClient.deleteWebAdapter(adapterId);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-adapters"] }),
+            queryClient.invalidateQueries({ queryKey: ["web-bridge-status"] }),
+            queryClient.invalidateQueries({ queryKey: ["providers"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["providers-catalog-summary"],
+            }),
+          ]);
+        }}
+        onTestWebAdapter={(adapterId) => apiClient.testWebAdapter(adapterId)}
       />
       </div>
     </div>

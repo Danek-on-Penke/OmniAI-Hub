@@ -30,6 +30,8 @@ import type {
   PageContextSnapshot,
   PairingRecord,
   RuntimeRequestMessage,
+  WebBridgeExecutePayload,
+  WebBridgeOpenTabPayload,
 } from "./types";
 
 const KEEPALIVE_ALARM = "omniai-keepalive";
@@ -318,6 +320,227 @@ async function routeDispatchToTab(dispatch: HandoffDispatchPayload): Promise<voi
   }
 }
 
+function extractUrlOrigin(rawUrl: string): string | null {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return null;
+  }
+}
+
+async function openOrFocusUrlTab(targetUrl: string): Promise<chrome.tabs.Tab | undefined> {
+  const origin = extractUrlOrigin(targetUrl);
+  const allTabs = await chrome.tabs.query({});
+  let tab = origin
+    ? allTabs.find((t) => typeof t.url === "string" && extractUrlOrigin(t.url) === origin)
+    : undefined;
+  if (tab && tab.id !== undefined) {
+    await chrome.tabs.update(tab.id, { active: true });
+    return tab;
+  }
+  tab = await chrome.tabs.create({ url: targetUrl, active: true });
+  if (tab.id !== undefined) {
+    await waitForTabComplete(tab.id, 12_000);
+  }
+  return tab;
+}
+
+async function installMainWorldSseInterceptor(
+  tabId: number,
+  task: WebBridgeExecutePayload,
+): Promise<void> {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: (
+        requestId: string,
+        ssePatterns: string[],
+        jsonPaths: string[],
+      ) => {
+        const w = window as unknown as {
+          __omniaiWbPatched?: boolean;
+          __omniaiWbActiveTask?: {
+            requestId: string;
+            ssePatterns: string[];
+            jsonPaths: string[];
+          };
+        };
+        w.__omniaiWbActiveTask = { requestId, ssePatterns, jsonPaths };
+        if (w.__omniaiWbPatched) {
+          return;
+        }
+        w.__omniaiWbPatched = true;
+
+        const pickDotPath = (obj: unknown, dotPath: string): string | null => {
+          let curr: unknown = obj;
+          for (const part of dotPath.split(".")) {
+            if (curr && typeof curr === "object" && !Array.isArray(curr)) {
+              curr = (curr as Record<string, unknown>)[part];
+            } else if (Array.isArray(curr) && /^\d+$/.test(part)) {
+              curr = curr[Number(part)];
+            } else {
+              return null;
+            }
+          }
+          return typeof curr === "string" && curr.length > 0 ? curr : null;
+        };
+
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
+          const resp = await origFetch(...args);
+          const cfg = w.__omniaiWbActiveTask;
+          if (!cfg) {
+            return resp;
+          }
+          const reqUrl =
+            typeof args[0] === "string"
+              ? args[0]
+              : args[0] instanceof URL
+                ? args[0].href
+                : args[0]?.url || resp.url || "";
+          if (!cfg.ssePatterns.some((pat) => reqUrl.includes(pat))) {
+            return resp;
+          }
+          if (resp.status === 429) {
+            window.postMessage(
+              { __omniai_wb_sse: true, requestId: cfg.requestId, status: 429 },
+              window.location.origin,
+            );
+            return resp;
+          }
+          const ctype = (resp.headers.get("content-type") || "").toLowerCase();
+          if (ctype.includes("event-stream") && resp.body) {
+            const clone = resp.clone();
+            void (async () => {
+              try {
+                const reader = clone.body?.getReader();
+                if (!reader) return;
+                const decoder = new TextDecoder();
+                let buf = "";
+                while (true) {
+                  const { value, done } = await reader.read();
+                  if (done) break;
+                  buf += decoder.decode(value, { stream: true });
+                  const lines = buf.split(/\r?\n/);
+                  buf = lines.pop() ?? "";
+                  for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed.startsWith("data:")) continue;
+                    const raw = trimmed.slice(5).trim();
+                    if (!raw || raw === "[DONE]") continue;
+                    try {
+                      const parsed = JSON.parse(raw) as unknown;
+                      for (const jp of cfg.jsonPaths) {
+                        const txt = pickDotPath(parsed, jp);
+                        if (txt) {
+                          window.postMessage(
+                            {
+                              __omniai_wb_sse: true,
+                              requestId: cfg.requestId,
+                              delta: txt,
+                            },
+                            window.location.origin,
+                          );
+                          break;
+                        }
+                      }
+                    } catch {
+                      // ignore non-JSON SSE lines
+                    }
+                  }
+                }
+              } catch {
+                // DOM MutationObserver fallback handles stream seamlessly
+              }
+            })();
+          }
+          return resp;
+        };
+      },
+      args: [
+        task.request_id,
+        task.network_intercept.sse_url_patterns,
+        task.network_intercept.json_content_paths ?? [
+          "choices.0.delta.content",
+          "v",
+          "completion",
+          "delta.text",
+          "text",
+        ],
+      ],
+    });
+  } catch {
+    // Fallback to content-script MutationObserver when MAIN world injection is restricted
+  }
+}
+
+async function routeWebBridgeExecuteToTab(task: WebBridgeExecutePayload): Promise<void> {
+  const origin = extractUrlOrigin(task.target_url);
+  const allTabs = await chrome.tabs.query({});
+  let targetTab = origin
+    ? allTabs.find((t) => typeof t.url === "string" && extractUrlOrigin(t.url) === origin)
+    : undefined;
+
+  let createdNew = false;
+  if (targetTab && targetTab.id !== undefined) {
+    await chrome.tabs.update(targetTab.id, { active: true });
+  } else {
+    targetTab = await chrome.tabs.create({ url: task.target_url, active: true });
+    createdNew = true;
+  }
+
+  if (!targetTab || targetTab.id === undefined) {
+    sendWsMessage({
+      event_type: "web_bridge.status",
+      payload: {
+        request_id: task.request_id,
+        adapter_id: task.adapter_id,
+        status: "FAILED",
+        detail: `Не удалось открыть вкладку для ${task.display_name}`,
+      },
+    });
+    return;
+  }
+
+  const tabId = targetTab.id;
+  if (createdNew) {
+    await waitForTabComplete(tabId, 14_000);
+    await new Promise((r) => setTimeout(r, 900));
+  }
+
+  await installMainWorldSseInterceptor(tabId, task);
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["dist/content.js"],
+    });
+  } catch {
+    // Already injected
+  }
+
+  try {
+    await chrome.tabs.sendMessage(tabId, {
+      type: "EXECUTE_WEB_BRIDGE",
+      task,
+    });
+  } catch (err) {
+    sendWsMessage({
+      event_type: "web_bridge.status",
+      payload: {
+        request_id: task.request_id,
+        adapter_id: task.adapter_id,
+        status: "FAILED",
+        detail:
+          err instanceof Error
+            ? `Ошибка связи с вкладкой ${task.display_name}: ${err.message}`
+            : `Вкладка ${task.display_name} не отвечает`,
+      },
+    });
+  }
+}
+
 async function handleWsEnvelope(rawText: string): Promise<void> {
   let msg: Record<string, unknown>;
   try {
@@ -330,6 +553,20 @@ async function handleWsEnvelope(rawText: string): Promise<void> {
     if (typeof payload.session_id === "string" && typeof payload.target_url === "string") {
       await routeDispatchToTab(payload);
       await refreshSessions();
+    }
+    return;
+  }
+  if (msg.event_type === "web_bridge.execute" && msg.payload && typeof msg.payload === "object") {
+    const task = msg.payload as WebBridgeExecutePayload;
+    if (typeof task.request_id === "string" && typeof task.target_url === "string") {
+      await routeWebBridgeExecuteToTab(task);
+    }
+    return;
+  }
+  if (msg.event_type === "web_bridge.open_tab" && msg.payload && typeof msg.payload === "object") {
+    const pl = msg.payload as WebBridgeOpenTabPayload;
+    if (typeof pl.target_url === "string" && pl.target_url.length > 0) {
+      await openOrFocusUrlTab(pl.target_url);
     }
   }
 }
@@ -790,6 +1027,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           );
           await refreshSessions();
           sendResponse({ ok: true, session: updated });
+          return;
+        }
+        case "WEB_BRIDGE_REPORT_STATUS": {
+          sendWsMessage({
+            event_type: "web_bridge.status",
+            payload: {
+              request_id: req.requestId,
+              adapter_id: req.adapterId,
+              status: req.status,
+              detail: req.detail,
+              tab_url: req.tabUrl ?? sender.tab?.url ?? "",
+            },
+          });
+          sendResponse({ ok: true });
+          return;
+        }
+        case "WEB_BRIDGE_STREAM_CHUNK": {
+          sendWsMessage({
+            event_type: "web_bridge.chunk",
+            payload: {
+              request_id: req.requestId,
+              adapter_id: req.adapterId,
+              delta_text: req.deltaText,
+              source: req.source,
+            },
+          });
+          sendResponse({ ok: true });
+          return;
+        }
+        case "WEB_BRIDGE_STREAM_COMPLETED": {
+          sendWsMessage({
+            event_type: "web_bridge.completed",
+            payload: {
+              request_id: req.requestId,
+              adapter_id: req.adapterId,
+              final_text: req.finalText,
+              source: req.source,
+            },
+          });
+          sendResponse({ ok: true });
           return;
         }
         default: {

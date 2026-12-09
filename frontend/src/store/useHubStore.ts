@@ -23,6 +23,7 @@ import type {
   PtyExitPayload,
   PtyOutputPayload,
   SystemErrorPayload,
+  WebBridgeChallengePayload,
 } from "../types/ws";
 
 export type AuthStatus =
@@ -472,6 +473,7 @@ interface HubStoreState {
   activeStreams: Record<string, ActiveStreamState>;
   streamingByConversation: Record<string, string>;
   lastSystemError: SystemErrorPayload | null;
+  webBridgeChallenge: WebBridgeChallengePayload | null;
 
   settingsOpen: boolean;
   settingsTab: SettingsTab;
@@ -548,6 +550,7 @@ interface HubStoreState {
   clearStream: (messageId: string) => void;
 
   setSystemError: (err: SystemErrorPayload | null) => void;
+  setWebBridgeChallenge: (challenge: WebBridgeChallengePayload | null) => void;
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   setThemeVariant: (variant: ThemeVariant) => void;
@@ -612,6 +615,8 @@ function receiptFromWsPayload(payload: ChatReceiptPayload): RoutingReceipt {
     translation_round_trip: payload.translation_round_trip ?? false,
     translation_skipped_reason: payload.translation_skipped_reason ?? null,
     dlp_redacted_count: payload.dlp_redacted_count ?? 0,
+    transport_used: payload.transport_used ?? "api",
+    arbiter_reason: payload.arbiter_reason ?? null,
   };
 }
 
@@ -641,6 +646,7 @@ export const useHubStore = create<HubStoreState>((set) => ({
   activeStreams: {},
   streamingByConversation: {},
   lastSystemError: null,
+  webBridgeChallenge: null,
 
   settingsOpen: false,
   settingsTab: "providers",
@@ -1131,6 +1137,7 @@ export const useHubStore = create<HubStoreState>((set) => ({
     }),
 
   setSystemError: (lastSystemError) => set({ lastSystemError }),
+  setWebBridgeChallenge: (webBridgeChallenge) => set({ webBridgeChallenge }),
 
   openSettings: (tab = "providers") =>
     set({ settingsOpen: true, settingsTab: tab }),

@@ -40,6 +40,10 @@ if TYPE_CHECKING:
     from app.services.media_transcriber import MediaTranscriberService
     from app.services.translator import PromptTranslatorService
     from app.skills.skill_loader import SkillLoaderService
+    from app.web_bridge.adapter_loader import WebAdapterLoader
+    from app.web_bridge.arbiter import ChannelArbiter, WebBridgeProviderAdapter
+    from app.web_bridge.extension_transport import ExtensionWebBridgeTransport
+    from app.web_bridge.playwright_worker import PlaywrightWebBridgeWorker
 
 
 @dataclass
@@ -75,6 +79,11 @@ class AppContainer:
     artifact_store: ArtifactStoreService
     pipeline_runner: PipelineRunnerService
     handoff_service: HandoffService
+    web_adapter_loader: WebAdapterLoader
+    extension_transport: ExtensionWebBridgeTransport
+    playwright_worker: PlaywrightWebBridgeWorker
+    channel_arbiter: ChannelArbiter
+    web_bridge_adapter: WebBridgeProviderAdapter
     device_auth: DeviceAuthService
     translator_service: PromptTranslatorService
     media_transcriber: MediaTranscriberService

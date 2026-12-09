@@ -1,0 +1,57 @@
+schema_version: "1.0"
+id: "gemini_web"
+display_name: "Google Gemini Web"
+base_url: "https://gemini.google.com/app"
+origin_country: "US"
+tier: "balanced"
+enabled: true
+antibot_strictness: "medium"
+models:
+  - slug: "gemini-2.5-pro-web"
+    display_name: "Gemini 2.5 Pro (Web)"
+    context_length: 1000000
+    quality_rank: 91
+    supports_vision: true
+  - slug: "gemini-2.5-flash-web"
+    display_name: "Gemini 2.5 Flash (Web)"
+    context_length: 1000000
+    quality_rank: 78
+    supports_vision: true
+selectors:
+  input:
+    - "rich-textarea div.ql-editor[contenteditable='true']"
+    - "div[role='textbox'][contenteditable='true']"
+    - "textarea"
+  submit_button:
+    - "button.send-button"
+    - "button[aria-label*='Send']"
+    - "button[aria-label*='Отправить']"
+  stop_button:
+    - "button[aria-label*='Stop']"
+    - "button[aria-label*='Остановить']"
+  response_container:
+    - "message-content .markdown"
+    - "model-response .response-container-content"
+    - "main .markdown"
+  new_chat_button:
+    - "a[href='/app']"
+    - "button[aria-label*='New chat']"
+  captcha_indicators:
+    - "iframe[src*='recaptcha']"
+    - "#recaptcha"
+    - "form[action*='Sorry']"
+  login_indicators:
+    - "a[href*='accounts.google.com/ServiceLogin']"
+network_intercept:
+  sse_url_patterns:
+    - "StreamGenerate"
+    - "BardChatUi"
+  json_content_paths:
+    - "text"
+    - "delta.text"
+human_behavior:
+  typing_mode: "paste_with_jitter"
+  min_delay_ms: 150
+  max_delay_ms: 450
+  cooldown_between_requests_sec: 5
+  max_requests_per_hour: 30

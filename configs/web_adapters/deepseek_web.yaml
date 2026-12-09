@@ -1,0 +1,55 @@
+schema_version: "1.0"
+id: "deepseek_web"
+display_name: "DeepSeek Web Chat"
+base_url: "https://chat.deepseek.com/"
+origin_country: "CN"
+tier: "local_free"
+enabled: true
+antibot_strictness: "medium"
+models:
+  - slug: "deepseek-v3-web"
+    display_name: "DeepSeek V3 (Web)"
+    context_length: 128000
+    quality_rank: 82
+  - slug: "deepseek-r1-web"
+    display_name: "DeepSeek R1 DeepThink (Web)"
+    context_length: 128000
+    quality_rank: 92
+selectors:
+  input:
+    - "textarea#chat-input"
+    - "textarea[placeholder*='DeepSeek']"
+    - "textarea"
+  submit_button:
+    - "div[role='button'][aria-disabled='false']"
+    - "button[type='submit']"
+  stop_button:
+    - "div[role='button'][aria-label*='Stop']"
+    - "button[aria-label*='Stop']"
+  response_container:
+    - ".ds-markdown"
+    - "[class*='ds-markdown']"
+    - "main .markdown-body"
+  new_chat_button:
+    - "div[data-testid='new-chat-button']"
+    - "a[href='/']"
+  captcha_indicators:
+    - "iframe[src*='challenges.cloudflare.com']"
+    - "#cf-turnstile"
+    - "[class*='captcha']"
+  login_indicators:
+    - "input[type='password']"
+    - "a[href*='/sign_in']"
+network_intercept:
+  sse_url_patterns:
+    - "/api/v0/chat/completion"
+    - "/chat/completion"
+  json_content_paths:
+    - "v"
+    - "choices.0.delta.content"
+human_behavior:
+  typing_mode: "paste_with_jitter"
+  min_delay_ms: 140
+  max_delay_ms: 420
+  cooldown_between_requests_sec: 4
+  max_requests_per_hour: 35

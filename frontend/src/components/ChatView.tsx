@@ -28,12 +28,15 @@ import {
   Compass,
   Copy,
   Cpu,
+  ExternalLink,
   FileAudio,
   FileCode,
+  Globe,
   Image as ImageIcon,
   Languages,
   Layers,
   Loader2,
+  RefreshCw,
   Save,
   Send,
   ShieldCheck,
@@ -975,6 +978,29 @@ function formatReceiptTierBadge(receipt: RoutingReceipt): {
   };
 }
 
+function formatReceiptTransportBadge(receipt: RoutingReceipt): {
+  label: string;
+  className: string;
+} {
+  if (receipt.transport_used === "web_extension") {
+    return {
+      label: "Web: Extension",
+      className:
+        "border-[#8C4A28]/35 bg-[rgba(181,104,64,0.14)] text-[#7C3B1A]",
+    };
+  }
+  if (receipt.transport_used === "web_playwright") {
+    return {
+      label: "Web: Playwright",
+      className: "border-sky-700/30 bg-sky-50/85 text-sky-900",
+    };
+  }
+  return {
+    label: "API",
+    className: "border-hub-borderStrong/65 bg-hub-elevated/75 text-hub-textSecondary",
+  };
+}
+
 function RoutingReceiptCard({
   receipt,
   usage,
@@ -1015,6 +1041,7 @@ function RoutingReceiptCard({
     : receipt.escalation_targets[0];
 
   const tierBadge = formatReceiptTierBadge(receipt);
+  const transportBadge = formatReceiptTransportBadge(receipt);
   const exactTotalTokens = usage
     ? usage.prompt_tokens +
       usage.completion_tokens +
@@ -1035,6 +1062,18 @@ function RoutingReceiptCard({
             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${tierBadge.className}`}
           >
             {tierBadge.label}
+          </span>
+
+          <span
+            title={
+              receipt.arbiter_reason
+                ? `Фактический транспорт: ${transportBadge.label} · ${receipt.arbiter_reason}`
+                : `Фактический транспорт: ${transportBadge.label}`
+            }
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${transportBadge.className}`}
+          >
+            <Globe className="h-3 w-3" />
+            <span>{transportBadge.label}</span>
           </span>
 
           <span className="text-hub-borderStrong">·</span>
@@ -1262,6 +1301,14 @@ function RoutingReceiptCard({
                 {receipt.fallback_reason}
               </div>
             )}
+            {receipt.arbiter_reason && (
+              <div>
+                <span className="font-medium text-hub-textSecondary">
+                  Причина выбора Арбитра ({transportBadge.label}):
+                </span>{" "}
+                {receipt.arbiter_reason}
+              </div>
+            )}
             <div>
               <span className="font-medium text-hub-textSecondary">
                 Обоснование маршрута:
@@ -1335,6 +1382,9 @@ export function ChatView({
   const setAutoRoute = useHubStore((s) => s.setAutoRoute);
   const setExplicitTarget = useHubStore((s) => s.setExplicitTarget);
   const setCostPreference = useHubStore((s) => s.setCostPreference);
+  const webBridgeChallenge = useHubStore((s) => s.webBridgeChallenge);
+  const setWebBridgeChallenge = useHubStore((s) => s.setWebBridgeChallenge);
+  const [challengeActionBusy, setChallengeActionBusy] = useState(false);
   const workspaceModeByDialogId = useHubStore(
     (s) => s.workspaceModeByDialogId,
   );
@@ -2480,6 +2530,122 @@ export function ChatView({
                   >
                     Верстак
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* Stage 6B: Web-Chat Bridge CAPTCHA / Login Interception Glass Banner */}
+            {webBridgeChallenge && (
+              <div className="mx-auto mt-3 w-full max-w-4xl px-5">
+                <div className="glass-inner-card lg-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-700/35 px-4 py-3 text-xs text-hub-text shadow-sm backdrop-blur-md">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-700/35 bg-amber-500/16 text-amber-900">
+                      <AlertTriangle className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 font-semibold text-hub-text">
+                        <span>
+                          Сайт {webBridgeChallenge.display_name} запросил{" "}
+                          {webBridgeChallenge.challenge_type === "CAPTCHA_REQUIRED"
+                            ? "проверку"
+                            : "вход"}
+                        </span>
+                        <span className="rounded-full border border-amber-700/30 bg-amber-50/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                          {webBridgeChallenge.challenge_type} ·{" "}
+                          {webBridgeChallenge.transport === "web_extension"
+                            ? "Web: Extension"
+                            : "Web: Playwright"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-hub-textSecondary">
+                        {webBridgeChallenge.detail ||
+                          "Адаптер временно переведён в cooldown. Завершите проверку/авторизацию в браузере или переключитесь на другой канал."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={challengeActionBusy}
+                      onClick={() => {
+                        const targetAdapterId = webBridgeChallenge.adapter_id;
+                        const fallbackUrl = webBridgeChallenge.target_url;
+                        setChallengeActionBusy(true);
+                        void (async () => {
+                          try {
+                            const res = apiClient
+                              ? await apiClient.openWebAdapterTab(targetAdapterId)
+                              : null;
+                            if (!res?.dispatched_to_extension && fallbackUrl) {
+                              window.open(
+                                res?.target_url || fallbackUrl,
+                                "_blank",
+                                "noopener,noreferrer",
+                              );
+                            }
+                            setWebBridgeChallenge(null);
+                            onDismissErrors();
+                          } finally {
+                            setChallengeActionBusy(false);
+                          }
+                        })();
+                      }}
+                      className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Открыть вкладку и продолжить</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSending || isStreaming}
+                      onClick={() => {
+                        let promptToRetry: string | null = null;
+                        for (let i = displayedMessages.length - 1; i >= 0; i -= 1) {
+                          const m = displayedMessages[i];
+                          if (m.role === "user" && m.content.trim()) {
+                            const nextAssistant = displayedMessages[i + 1];
+                            if (
+                              !nextAssistant ||
+                              nextAssistant.content.startsWith("[Ошибка") ||
+                              !nextAssistant.content.trim()
+                            ) {
+                              promptToRetry = m.content.trim();
+                            }
+                            break;
+                          }
+                        }
+                        setAutoRoute();
+                        setWebBridgeChallenge(null);
+                        onDismissErrors();
+                        if (promptToRetry) {
+                          window.setTimeout(() => {
+                            onSendMessage({
+                              prompt: promptToRetry!,
+                              mentioned_skills: [],
+                              mentioned_obsidian_notes: [],
+                              mentioned_files: [],
+                              project_id: activeProject?.id,
+                            });
+                          }, 20);
+                        }
+                      }}
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-[#8C4A28]" />
+                      <span>Переключить на другой канал</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setWebBridgeChallenge(null)}
+                      aria-label="Скрыть уведомление веб-моста"
+                      className="rounded-full p-1 text-hub-textMuted hover:bg-black/5 hover:text-hub-text"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

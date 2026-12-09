@@ -1,0 +1,56 @@
+schema_version: "1.0"
+id: "qwen_web"
+display_name: "Qwen Chat Web"
+base_url: "https://chat.qwen.ai/"
+origin_country: "CN"
+tier: "local_free"
+enabled: true
+antibot_strictness: "low"
+models:
+  - slug: "qwen-2.5-max-web"
+    display_name: "Qwen 2.5 Max (Web)"
+    context_length: 131072
+    quality_rank: 85
+    supports_vision: true
+  - slug: "qwen-qwq-32b-web"
+    display_name: "Qwen QwQ 32B Reasoning (Web)"
+    context_length: 131072
+    quality_rank: 88
+selectors:
+  input:
+    - "textarea#chat-input"
+    - "textarea[placeholder*='Qwen']"
+    - "textarea"
+  submit_button:
+    - "button#send-message-button"
+    - "button[type='submit']"
+  stop_button:
+    - "button[aria-label*='Stop']"
+    - "button#stop-response-button"
+  response_container:
+    - ".response-content-container"
+    - ".markdown-prose"
+    - "main .prose"
+  new_chat_button:
+    - "button#sidebar-new-chat-button"
+    - "a[href='/']"
+  captcha_indicators:
+    - "#nc_1_wrapper"
+    - "iframe[src*='captcha']"
+    - "[class*='aliyun-captcha']"
+  login_indicators:
+    - "button[data-testid='signin-btn']"
+    - "a[href*='/auth']"
+network_intercept:
+  sse_url_patterns:
+    - "/api/chat/completions"
+    - "/api/v2/chat/completions"
+  json_content_paths:
+    - "choices.0.delta.content"
+    - "delta.content"
+human_behavior:
+  typing_mode: "paste_with_jitter"
+  min_delay_ms: 110
+  max_delay_ms: 350
+  cooldown_between_requests_sec: 3
+  max_requests_per_hour: 45

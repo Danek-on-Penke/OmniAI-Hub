@@ -103,6 +103,10 @@ def should_apply_dlp(
     dlp_allow_paid_zero_retention: bool,
 ) -> tuple[bool, str]:
     """Return (should_scrub, policy_reason) for routing to the target provider/model."""
+    # Stage 6B invariant: Web-Chat Bridge (Contour D) is an external web surface and MUST ALWAYS run DLP
+    if provider.contour == Contour.WEB_HANDOFF:
+        return True, "web_chat_bridge_mandatory"
+
     if not dlp_enabled:
         return False, "dlp_disabled"
 
@@ -111,13 +115,12 @@ def should_apply_dlp(
     if provider.contour == Contour.LOCAL_RUNTIME or origin == "LOCAL":
         return False, "local_contour_b"
 
-    # External free models / web handoff / :free tiers are ALWAYS scrubbed when DLP is enabled
+    # External free models / :free tiers are ALWAYS scrubbed when DLP is enabled
     role_tags_lower = {tag.strip().lower() for tag in model.role_tags}
     is_free_external = (
         model.cost_tier == CostTier.LOCAL_FREE
         or ":free" in model.model_slug.lower()
         or "free" in role_tags_lower
-        or provider.contour == Contour.WEB_HANDOFF
     )
     if is_free_external:
         return True, "external_free_tier"

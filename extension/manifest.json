@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "OmniAI Hub Companion (Contour D)",
+  "name": "OmniAI Hub Companion (Contour D & Web-Bridge)",
   "short_name": "OmniAI Hub",
-  "version": "0.5.0",
-  "description": "Smart-Handoff для площадок Контура D и быстрый клиппинг в локальный OmniAI Hub / Obsidian Vault.",
+  "version": "0.6.0",
+  "description": "Гибридный Web-Chat Bridge Контура D (декларативные рецепты веб-чатов, Smart-Handoff и клиппинг в Obsidian Vault).",
   "permissions": [
     "activeTab",
     "storage",
@@ -16,14 +16,19 @@
     "http://127.0.0.1/*",
     "http://localhost/*",
     "https://claude.ai/*",
-    "https://*.claude.ai/*",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://gemini.google.com/*",
+    "https://chat.deepseek.com/*",
+    "https://chat.qwen.ai/*",
+    "https://kimi.moonshot.cn/*",
+    "https://kimi.com/*",
+    "https://www.kimi.com/*",
+    "https://www.perplexity.ai/*",
+    "https://grok.com/*",
     "https://gamma.app/*",
-    "https://*.gamma.app/*",
     "https://alice.yandex.ru/*",
-    "https://ya.ru/*",
-    "https://suno.com/*",
-    "https://*.suno.com/*",
-    "https://app.suno.ai/*"
+    "https://suno.com/*"
   ],
   "background": {
     "service_worker": "dist/background.js"
@@ -38,8 +43,16 @@
   "content_scripts": [
     {
       "matches": [
+        "https://chat.deepseek.com/*",
+        "https://chat.qwen.ai/*",
+        "https://*.qwen.ai/*",
+        "https://kimi.moonshot.cn/*",
+        "https://*.kimi.com/*",
+        "https://chatgpt.com/*",
+        "https://*.chatgpt.com/*",
         "https://claude.ai/*",
         "https://*.claude.ai/*",
+        "https://gemini.google.com/*",
         "https://gamma.app/*",
         "https://*.gamma.app/*",
         "https://alice.yandex.ru/*",
@@ -56,5 +69,8 @@
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self';"
-  }
+  },
+  "optional_host_permissions": [
+    "https://*/*"
+  ]
 }

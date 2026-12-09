@@ -67,6 +67,14 @@ import type {
   TranslatorUpdateRequest,
   UserProfileResponse,
   UserProfileUpdateRequest,
+  WebAdapterPatchRequest,
+  WebAdapterStatus,
+  WebAdapterTestResponse,
+  WebAdapterUpsertRequest,
+  WebBridgeArbiterPolicy,
+  WebBridgePlaywrightTransportStatus,
+  WebBridgeSettingsUpdateRequest,
+  WebBridgeStatusResponse,
 } from "../types/api";
 
 interface SettingsModalProps {
@@ -138,7 +146,88 @@ interface SettingsModalProps {
     providerId: string,
     keySlot: string,
   ) => Promise<ProviderKeysStatusResponse>;
+  webBridgeStatus?: WebBridgeStatusResponse;
+  webAdapters?: WebAdapterStatus[];
+  onUpdateWebBridgeSettings?: (
+    body: WebBridgeSettingsUpdateRequest,
+  ) => Promise<WebBridgeStatusResponse>;
+  onCheckPlaywrightReadiness?: () => Promise<WebBridgePlaywrightTransportStatus>;
+  onUpsertWebAdapter?: (
+    body: WebAdapterUpsertRequest,
+  ) => Promise<WebAdapterStatus>;
+  onPatchWebAdapter?: (
+    adapterId: string,
+    body: WebAdapterPatchRequest,
+  ) => Promise<WebAdapterStatus>;
+  onDeleteWebAdapter?: (adapterId: string) => Promise<void>;
+  onTestWebAdapter?: (adapterId: string) => Promise<WebAdapterTestResponse>;
 }
+
+const DEFAULT_CUSTOM_WEB_RECIPE_YAML = `schema_version: "1.0"
+id: "custom_chat_web"
+display_name: "Custom Web Chat"
+base_url: "https://example.com/chat"
+origin_country: "US"
+tier: "local_free"
+enabled: true
+antibot_strictness: "medium"
+models:
+  - slug: "custom-llm-web"
+    display_name: "Custom LLM (Web)"
+    context_length: 128000
+    quality_rank: 82
+selectors:
+  input:
+    - "textarea"
+    - "div[contenteditable='true']"
+  submit_button:
+    - "button[type='submit']"
+  stop_button:
+    - "button[aria-label*='Stop']"
+  response_container:
+    - ".markdown-body"
+    - "main article"
+  new_chat_button:
+    - "a[href='/']"
+  captcha_indicators:
+    - "iframe[src*='challenges.cloudflare.com']"
+    - "#cf-turnstile"
+network_intercept:
+  sse_url_patterns:
+    - "/api/chat/completions"
+human_behavior:
+  typing_mode: "paste_with_jitter"
+  min_delay_ms: 140
+  max_delay_ms: 420
+  cooldown_between_requests_sec: 4
+  max_requests_per_hour: 30`;
+
+const ARBITER_POLICY_OPTIONS: {
+  id: WebBridgeArbiterPolicy;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    id: "auto",
+    label: "Авто (выгоднее и безопаснее)",
+    hint: "Бесплатный API → живое Расширение для строгого антибота → фоновый Playwright при оффлайн-браузере.",
+  },
+  {
+    id: "prefer_extension",
+    label: "Приоритет Расширения",
+    hint: "Предпочитать живой браузер (MV3) с резервированием на Playwright/CDP.",
+  },
+  {
+    id: "prefer_playwright",
+    label: "Приоритет Playwright",
+    hint: "Предпочитать фоновый Playwright/CDP воркер с резервированием на Расширение.",
+  },
+  {
+    id: "api_only",
+    label: "Только API",
+    hint: "Отключить автоматический выбор веб-чатов (использовать только прямые и локальные API).",
+  },
+];
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000_000) {
@@ -321,6 +410,14 @@ export function SettingsModal({
   onIngestCustomProvider,
   onSaveProviderKeys,
   onDeleteProviderKeySlot,
+  webBridgeStatus,
+  webAdapters = [],
+  onUpdateWebBridgeSettings,
+  onCheckPlaywrightReadiness,
+  onUpsertWebAdapter,
+  onPatchWebAdapter,
+  onDeleteWebAdapter,
+  onTestWebAdapter,
 }: SettingsModalProps) {
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
@@ -380,6 +477,25 @@ export function SettingsModal({
     Record<string, string>
   >({});
   const [togglingModelId, setTogglingModelId] = useState<string | null>(null);
+  const [wbSettingsBusy, setWbSettingsBusy] = useState(false);
+  const [pwCheckResult, setPwCheckResult] =
+    useState<WebBridgePlaywrightTransportStatus | null>(null);
+  const [pwProfileOverride, setPwProfileOverride] = useState<string | null>(
+    null,
+  );
+  const [pwCdpOverride, setPwCdpOverride] = useState<string | null>(null);
+  const [pwMaxTabsOverride, setPwMaxTabsOverride] = useState<string | null>(
+    null,
+  );
+  const [addRecipeOpen, setAddRecipeOpen] = useState(false);
+  const [rawRecipeDraft, setRawRecipeDraft] = useState(
+    DEFAULT_CUSTOM_WEB_RECIPE_YAML,
+  );
+  const [addingRecipeBusy, setAddingRecipeBusy] = useState(false);
+  const [adapterBusyId, setAdapterBusyId] = useState<string | null>(null);
+  const [adapterTestResults, setAdapterTestResults] = useState<
+    Record<string, WebAdapterTestResponse>
+  >({});
 
   const liveCatalogCounters = useMemo(() => {
     let provTotal = 0;
@@ -696,9 +812,12 @@ export function SettingsModal({
     },
     {
       id: "extension",
-      label: "Расширение (Контур D)",
+      label: "Веб-мост (Контур D)",
       icon: Puzzle,
-      count: handoffClients.length,
+      count:
+        webAdapters.length > 0
+          ? webAdapters.filter((a) => a.enabled).length
+          : handoffClients.length,
     },
     {
       id: "profile",
@@ -2136,6 +2255,649 @@ export function SettingsModal({
 
           {activeTab === "extension" && (
             <div className="space-y-4">
+              {/* 1. Dual Transport Status Panel: MV3 Extension + Playwright/CDP Worker */}
+              <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                {/* Transport A: Browser Extension */}
+                <div className="glass-inner-card rounded-[18px] p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Puzzle className="h-4 w-4 text-[#8C4A28]" />
+                        <h3 className="text-xs font-semibold text-hub-text">
+                          Браузерное расширение (MV3)
+                        </h3>
+                      </div>
+                      <p className="mt-1 text-[11px] text-hub-textMuted">
+                        Живой браузер пользователя с минимальным риском антибота,
+                        перехватом SSE и DOM fallback.
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        webBridgeStatus?.extension.online
+                          ? "bg-hub-okBg text-hub-ok"
+                          : "bg-[#EAE3DA]/80 text-hub-textMuted"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          webBridgeStatus?.extension.online
+                            ? "bg-hub-ok"
+                            : "bg-hub-textMuted"
+                        }`}
+                      />
+                      <span>
+                        {webBridgeStatus?.extension.online
+                          ? "Онлайн"
+                          : "Оффлайн"}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-hub-textSecondary">
+                    <span className="rounded-lg border border-[#B8A898]/35 bg-white/40 px-2.5 py-1 font-mono">
+                      Активных WS:{" "}
+                      {webBridgeStatus?.extension.connected_clients ?? 0}
+                    </span>
+                    <span className="rounded-lg border border-[#B8A898]/35 bg-white/40 px-2.5 py-1 font-mono">
+                      Сопряжено:{" "}
+                      {webBridgeStatus?.extension.paired_clients ??
+                        handoffClients.filter((c) => !c.is_revoked).length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Transport B: Background Playwright/CDP Worker */}
+                <div className="glass-inner-card rounded-[18px] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Laptop className="h-4 w-4 text-[#8C4A28]" />
+                        <h3 className="text-xs font-semibold text-hub-text">
+                          Фоновый Playwright/CDP воркер
+                        </h3>
+                      </div>
+                      <p className="mt-1 text-[11px] text-hub-textMuted">
+                        Автономный воркер с локальным профилем Chromium или
+                        внешним CDP-портом (работает даже по Tailscale).
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          (pwCheckResult ?? webBridgeStatus?.playwright)?.ready
+                            ? "bg-hub-okBg text-hub-ok"
+                            : (pwCheckResult ?? webBridgeStatus?.playwright)
+                                  ?.installed
+                              ? "bg-hub-warnBg text-hub-warn"
+                              : "bg-[#EAE3DA]/80 text-hub-textMuted"
+                        }`}
+                      >
+                        {(pwCheckResult ?? webBridgeStatus?.playwright)?.ready
+                          ? "Готов"
+                          : (pwCheckResult ?? webBridgeStatus?.playwright)
+                                ?.installed
+                            ? "Выключен"
+                            : "Не установлен"}
+                      </span>
+
+                      {onUpdateWebBridgeSettings && (
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-hub-text">
+                          <GlassCheckbox
+                            checked={Boolean(
+                              webBridgeStatus?.settings.playwright_enabled,
+                            )}
+                            disabled={wbSettingsBusy}
+                            onChange={(checked) => {
+                              setWbSettingsBusy(true);
+                              setActionError(null);
+                              void onUpdateWebBridgeSettings({
+                                playwright_enabled: checked,
+                              })
+                                .catch((err) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  ),
+                                )
+                                .finally(() => setWbSettingsBusy(false));
+                            }}
+                            ariaLabel="Включить фоновый Playwright/CDP воркер"
+                          />
+                          <span>Вкл</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 space-y-2 text-xs">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="sm:col-span-2">
+                        <label className="mb-0.5 block text-[10px] font-medium text-hub-textMuted">
+                          Путь профиля Chromium (user_data_dir)
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            pwProfileOverride ??
+                            webBridgeStatus?.settings
+                              .playwright_user_data_dir ??
+                            ""
+                          }
+                          onChange={(e) => setPwProfileOverride(e.target.value)}
+                          placeholder="%LOCALAPPDATA%\OmniAIHub\browser_profile"
+                          className="glass-input w-full rounded-xl px-2.5 py-1 font-mono text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10px] font-medium text-hub-textMuted">
+                          Внешний CDP URL (опц.)
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            pwCdpOverride ??
+                            webBridgeStatus?.settings.playwright_cdp_url ??
+                            ""
+                          }
+                          onChange={(e) => setPwCdpOverride(e.target.value)}
+                          placeholder="http://127.0.0.1:9222"
+                          className="glass-input w-full rounded-xl px-2.5 py-1 font-mono text-[11px]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div
+                          role="group"
+                          aria-label="Режим окна Playwright"
+                          className="glass-segmented inline-flex rounded-xl p-0.5 text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            disabled={
+                              wbSettingsBusy || !onUpdateWebBridgeSettings
+                            }
+                            onClick={() => {
+                              if (!onUpdateWebBridgeSettings) return;
+                              setWbSettingsBusy(true);
+                              void onUpdateWebBridgeSettings({
+                                playwright_headless: false,
+                              }).finally(() => setWbSettingsBusy(false));
+                            }}
+                            className={`rounded-lg px-2.5 py-1 font-medium ${
+                              !webBridgeStatus?.settings.playwright_headless
+                                ? "glass-segmented-tab-active text-hub-text"
+                                : "text-hub-textMuted"
+                            }`}
+                          >
+                            Headed
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              wbSettingsBusy || !onUpdateWebBridgeSettings
+                            }
+                            onClick={() => {
+                              if (!onUpdateWebBridgeSettings) return;
+                              setWbSettingsBusy(true);
+                              void onUpdateWebBridgeSettings({
+                                playwright_headless: true,
+                              }).finally(() => setWbSettingsBusy(false));
+                            }}
+                            className={`rounded-lg px-2.5 py-1 font-medium ${
+                              webBridgeStatus?.settings.playwright_headless
+                                ? "glass-segmented-tab-active text-hub-text"
+                                : "text-hub-textMuted"
+                            }`}
+                          >
+                            Headless
+                          </button>
+                        </div>
+
+                        <label className="inline-flex items-center gap-1 text-[11px] text-hub-textSecondary">
+                          <span>Вкладок:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={8}
+                            value={
+                              pwMaxTabsOverride ??
+                              String(
+                                webBridgeStatus?.settings
+                                  .playwright_max_concurrent_tabs ?? 2,
+                              )
+                            }
+                            onChange={(e) =>
+                              setPwMaxTabsOverride(e.target.value)
+                            }
+                            className="glass-input w-12 rounded-lg px-1.5 py-0.5 text-center font-mono text-[11px]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {onUpdateWebBridgeSettings &&
+                          (pwProfileOverride !== null ||
+                            pwCdpOverride !== null ||
+                            pwMaxTabsOverride !== null) && (
+                            <button
+                              type="button"
+                              disabled={wbSettingsBusy}
+                              onClick={() => {
+                                setWbSettingsBusy(true);
+                                setActionError(null);
+                                void onUpdateWebBridgeSettings({
+                                  playwright_user_data_dir:
+                                    pwProfileOverride ?? undefined,
+                                  playwright_cdp_url:
+                                    pwCdpOverride ?? undefined,
+                                  playwright_max_concurrent_tabs:
+                                    pwMaxTabsOverride !== null
+                                      ? Math.max(
+                                          1,
+                                          Math.min(
+                                            8,
+                                            Number.parseInt(
+                                              pwMaxTabsOverride,
+                                              10,
+                                            ) || 2,
+                                          ),
+                                        )
+                                      : undefined,
+                                })
+                                  .then(() => {
+                                    setPwProfileOverride(null);
+                                    setPwCdpOverride(null);
+                                    setPwMaxTabsOverride(null);
+                                  })
+                                  .catch((err) =>
+                                    setActionError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err),
+                                    ),
+                                  )
+                                  .finally(() => setWbSettingsBusy(false));
+                              }}
+                              className="btn-amber-glass tactile-btn rounded-xl px-2.5 py-1 text-[11px]"
+                            >
+                              Сохранить
+                            </button>
+                          )}
+
+                        {onCheckPlaywrightReadiness && (
+                          <button
+                            type="button"
+                            disabled={wbSettingsBusy}
+                            onClick={() => {
+                              setWbSettingsBusy(true);
+                              setActionError(null);
+                              void onCheckPlaywrightReadiness()
+                                .then((res) => setPwCheckResult(res))
+                                .catch((err) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  ),
+                                )
+                                .finally(() => setWbSettingsBusy(false));
+                            }}
+                            className="topbar-glass-pill tactile-btn rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                          >
+                            Проверить готовность
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {(pwCheckResult ?? webBridgeStatus?.playwright) && (
+                      <div className="rounded-xl border border-[#B8A898]/30 bg-white/40 px-2.5 py-1.5 font-mono text-[10px] text-hub-textSecondary">
+                        {(pwCheckResult ?? webBridgeStatus?.playwright)?.detail}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. ChannelArbiter Policy Selector */}
+              <div className="glass-inner-card rounded-[18px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Политика Арбитра выбора канала (ChannelArbiter)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Все промпты перед отправкой в веб-мост обязательно проходят
+                      через DLP Secret Scrubber и Code-Safe автоперевод RU ⇄ EN.
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  role="radiogroup"
+                  aria-label="Политика Арбитра выбора канала"
+                  className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+                >
+                  {ARBITER_POLICY_OPTIONS.map((opt) => {
+                    const currentPolicy =
+                      webBridgeStatus?.settings.arbiter_policy ?? "auto";
+                    const selected = currentPolicy === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={wbSettingsBusy || !onUpdateWebBridgeSettings}
+                        onClick={() => {
+                          if (!onUpdateWebBridgeSettings) return;
+                          setWbSettingsBusy(true);
+                          setActionError(null);
+                          void onUpdateWebBridgeSettings({
+                            arbiter_policy: opt.id,
+                          })
+                            .catch((err) =>
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : String(err),
+                              ),
+                            )
+                            .finally(() => setWbSettingsBusy(false));
+                        }}
+                        className={`tactile-btn flex flex-col justify-between rounded-2xl border p-3 text-left transition ${
+                          selected
+                            ? "border-[#8C4A28]/55 bg-[rgba(181,104,64,0.14)] shadow-sm"
+                            : "border-[#B8A898]/35 bg-white/35 hover:bg-white/55"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-hub-text">
+                          {opt.label}
+                        </div>
+                        <div className="mt-1 text-[10px] leading-snug text-hub-textMuted">
+                          {opt.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Declarative Site Adapters List + Add YAML/JSON Recipe */}
+              <div className="glass-inner-card rounded-[18px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Подключённые Site Adapters ({webAdapters.length})
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Декларативные рецепты веб-чатов (
+                      <code className="font-mono">configs/web_adapters/*.yaml</code>{" "}
+                      и пользовательские рецепты) со строгой валидацией по{" "}
+                      <code className="font-mono">web-adapter.schema.json</code>.
+                    </p>
+                  </div>
+
+                  {onUpsertWebAdapter && (
+                    <button
+                      type="button"
+                      onClick={() => setAddRecipeOpen((prev) => !prev)}
+                      className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>+ Добавить рецепт YAML/JSON</span>
+                    </button>
+                  )}
+                </div>
+
+                {addRecipeOpen && onUpsertWebAdapter && (
+                  <div className="mt-3 rounded-2xl border border-[#B56840]/35 bg-white/55 p-3.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-hub-text">
+                        Новый декларативный рецепт веб-чата (YAML или JSON)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAddRecipeOpen(false)}
+                        className="rounded-full p-1 text-hub-textMuted hover:bg-black/5"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={11}
+                      value={rawRecipeDraft}
+                      onChange={(e) => setRawRecipeDraft(e.target.value)}
+                      className="glass-input w-full rounded-xl p-3 font-mono text-[11px] leading-relaxed text-hub-text"
+                    />
+                    <div className="mt-2.5 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAddRecipeOpen(false)}
+                        className="topbar-glass-pill tactile-btn rounded-xl px-3 py-1.5 text-xs text-hub-textSecondary"
+                      >
+                        Отмена
+                      </button>
+                      <button
+                        type="button"
+                        disabled={addingRecipeBusy || !rawRecipeDraft.trim()}
+                        onClick={() => {
+                          setAddingRecipeBusy(true);
+                          setActionError(null);
+                          void onUpsertWebAdapter({
+                            raw_recipe: rawRecipeDraft,
+                          })
+                            .then(() => {
+                              setAddRecipeOpen(false);
+                            })
+                            .catch((err) =>
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : String(err),
+                              ),
+                            )
+                            .finally(() => setAddingRecipeBusy(false));
+                        }}
+                        className="btn-amber-glass tactile-btn rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50"
+                      >
+                        {addingRecipeBusy
+                          ? "Проверка схемы..."
+                          : "Валидировать и добавить"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {webAdapters.map((adapter) => {
+                    const testRes = adapterTestResults[adapter.id];
+                    const busy = adapterBusyId === adapter.id;
+                    const strictnessBadge =
+                      adapter.antibot_strictness === "high"
+                        ? "border-amber-700/35 bg-amber-50/85 text-amber-900"
+                        : adapter.antibot_strictness === "medium"
+                          ? "border-[#8C4A28]/30 bg-[rgba(181,104,64,0.12)] text-[#7C3B1A]"
+                          : "border-emerald-700/25 bg-emerald-50/85 text-emerald-800";
+
+                    return (
+                      <div
+                        key={adapter.id}
+                        className="rounded-2xl border border-[#B8A898]/35 bg-white/40 p-3.5 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-hub-text">
+                                {adapter.display_name}
+                              </span>
+                              <span className="rounded-full border border-[#B8A898]/35 px-1.5 py-0.5 font-mono text-[10px] text-hub-textMuted">
+                                {adapter.origin_country}
+                              </span>
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${strictnessBadge}`}
+                              >
+                                Антибот: {adapter.antibot_strictness}
+                              </span>
+                              {!adapter.is_builtin && (
+                                <span className="rounded-full border border-sky-700/30 bg-sky-50/85 px-2 py-0.5 text-[10px] font-semibold text-sky-900">
+                                  Custom
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-hub-textMuted">
+                              {adapter.id} · {adapter.base_url}
+                            </div>
+                          </div>
+
+                          {onPatchWebAdapter && (
+                            <GlassCheckbox
+                              checked={adapter.enabled}
+                              disabled={busy}
+                              onChange={(checked) => {
+                                setAdapterBusyId(adapter.id);
+                                setActionError(null);
+                                void onPatchWebAdapter(adapter.id, {
+                                  enabled: checked,
+                                })
+                                  .catch((err) =>
+                                    setActionError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err),
+                                    ),
+                                  )
+                                  .finally(() => setAdapterBusyId(null));
+                              }}
+                              ariaLabel={`Включить веб-адаптер ${adapter.display_name}`}
+                            />
+                          )}
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="tabular-nums rounded-lg border border-[#B8A898]/30 bg-white/55 px-2 py-0.5 font-mono text-hub-textSecondary">
+                            Лимит: {adapter.requests_last_hour}/
+                            {adapter.human_behavior.max_requests_per_hour}{" "}
+                            запр./ч
+                          </span>
+                          <span className="rounded-lg border border-[#B8A898]/30 bg-white/55 px-2 py-0.5 font-mono text-hub-textSecondary">
+                            Моделей: {adapter.models.length}
+                          </span>
+                          {adapter.preferred_transport && (
+                            <span className="rounded-lg border border-hub-ok/30 bg-hub-okBg px-2 py-0.5 font-mono text-hub-ok">
+                              Канал: {adapter.preferred_transport}
+                            </span>
+                          )}
+                          {adapter.in_cooldown && (
+                            <span className="rounded-lg border border-hub-warn/35 bg-hub-warnBg px-2 py-0.5 font-mono text-hub-warn">
+                              Cooldown ({adapter.last_error_code ?? "ACTIVE"})
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {onTestWebAdapter && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setAdapterBusyId(adapter.id);
+                                  setActionError(null);
+                                  void onTestWebAdapter(adapter.id)
+                                    .then((res) =>
+                                      setAdapterTestResults((prev) => ({
+                                        ...prev,
+                                        [adapter.id]: res,
+                                      })),
+                                    )
+                                    .catch((err) =>
+                                      setActionError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : String(err),
+                                      ),
+                                    )
+                                    .finally(() => setAdapterBusyId(null));
+                                }}
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                              >
+                                <Activity className="h-3 w-3 text-[#8C4A28]" />
+                                <span>Тест</span>
+                              </button>
+                            )}
+
+                            {adapter.in_cooldown && onPatchWebAdapter && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setAdapterBusyId(adapter.id);
+                                  void onPatchWebAdapter(adapter.id, {
+                                    reset_cooldown: true,
+                                  }).finally(() => setAdapterBusyId(null));
+                                }}
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] text-hub-warn"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Сбросить cooldown</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {!adapter.is_builtin && onDeleteWebAdapter && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setAdapterBusyId(adapter.id);
+                                setActionError(null);
+                                void onDeleteWebAdapter(adapter.id)
+                                  .catch((err) =>
+                                    setActionError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : String(err),
+                                    ),
+                                  )
+                                  .finally(() => setAdapterBusyId(null));
+                              }}
+                              className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1 text-[11px] font-medium text-hub-err"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Удалить</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {testRes && (
+                          <div
+                            className={`mt-2 rounded-xl border px-2.5 py-1.5 text-[10px] ${
+                              testRes.ok
+                                ? "border-hub-ok/30 bg-hub-okBg/90 text-hub-ok"
+                                : "border-hub-warn/30 bg-hub-warnBg/90 text-hub-warn"
+                            }`}
+                          >
+                            <div className="font-semibold">
+                              {testRes.arbiter_reason}
+                            </div>
+                            <div className="mt-0.5 opacity-90">
+                              {testRes.detail}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. MV3 Extension Pairing Ceremony */}
               <div className="glass-inner-card rounded-[18px] p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>

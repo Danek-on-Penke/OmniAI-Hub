@@ -232,6 +232,7 @@ class DatabaseManager:
             await self._migrate_stage4b_translation_columns(conn)
             await self._migrate_stage5b_columns_and_tables(conn)
             await self._migrate_stage6a_catalog_and_multikey(conn)
+            await self._migrate_stage6b_web_bridge(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -632,6 +633,77 @@ class DatabaseManager:
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_usage_ledger_prov_key ON usage_ledger(provider_id, key_slot, created_at);"
         )
+        await conn.commit()
+
+    async def _migrate_stage6b_web_bridge(self, conn: aiosqlite.Connection) -> None:
+        """Idempotently add Stage 6B web_bridge_settings, web_bridge_adapters, and receipt transport columns."""
+        rr_cur = await conn.execute("PRAGMA table_info(routing_receipts);")
+        rr_cols = {str(r[1]) for r in await rr_cur.fetchall()}
+        await rr_cur.close()
+        if rr_cols:
+            if "transport_used" not in rr_cols:
+                await conn.execute(
+                    "ALTER TABLE routing_receipts ADD COLUMN transport_used TEXT NOT NULL DEFAULT 'api';"
+                )
+            if "arbiter_reason" not in rr_cols:
+                await conn.execute(
+                    "ALTER TABLE routing_receipts ADD COLUMN arbiter_reason TEXT;"
+                )
+
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_bridge_settings (
+                id                             TEXT PRIMARY KEY CHECK (id = 'default'),
+                arbiter_policy                 TEXT NOT NULL DEFAULT 'auto' CHECK (arbiter_policy IN ('auto', 'prefer_extension', 'prefer_playwright', 'api_only')),
+                playwright_enabled             INTEGER NOT NULL DEFAULT 0 CHECK (playwright_enabled IN (0, 1)),
+                playwright_headless            INTEGER NOT NULL DEFAULT 0 CHECK (playwright_headless IN (0, 1)),
+                playwright_user_data_dir       TEXT NOT NULL DEFAULT '',
+                playwright_cdp_url             TEXT,
+                playwright_max_concurrent_tabs INTEGER NOT NULL DEFAULT 2 CHECK (playwright_max_concurrent_tabs BETWEEN 1 AND 8),
+                updated_at                     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            """
+        )
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_bridge_adapters (
+                id                   TEXT PRIMARY KEY,
+                is_builtin           INTEGER NOT NULL DEFAULT 1 CHECK (is_builtin IN (0, 1)),
+                enabled              INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                recipe_json          TEXT NOT NULL,
+                cooldown_until       TEXT,
+                last_error_code      TEXT,
+                last_error_message   TEXT,
+                requests_window_json TEXT NOT NULL DEFAULT '[]',
+                last_request_at      TEXT,
+                last_transport       TEXT,
+                updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_web_bridge_adapters_enabled ON web_bridge_adapters(enabled, is_builtin);"
+        )
+
+        default_profile_dir = str((self.db_path.parent.parent / "browser_profile").resolve())
+        wb_cur = await conn.execute("SELECT id, playwright_user_data_dir FROM web_bridge_settings WHERE id = 'default';")
+        wb_row = await wb_cur.fetchone()
+        await wb_cur.close()
+        if wb_row is None:
+            await conn.execute(
+                """
+                INSERT INTO web_bridge_settings (
+                    id, arbiter_policy, playwright_enabled, playwright_headless,
+                    playwright_user_data_dir, playwright_cdp_url, playwright_max_concurrent_tabs, updated_at
+                ) VALUES ('default', 'auto', 0, 0, ?, NULL, 2, ?);
+                """,
+                (default_profile_dir, utc_now_iso()),
+            )
+        elif not str(wb_row[1] or "").strip():
+            await conn.execute(
+                "UPDATE web_bridge_settings SET playwright_user_data_dir = ? WHERE id = 'default';",
+                (default_profile_dir,),
+            )
         await conn.commit()
 
     @staticmethod

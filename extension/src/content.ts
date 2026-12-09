@@ -6,6 +6,8 @@ import type {
   HandoffTargetSite,
   PageContextSnapshot,
   TabCommandMessage,
+  WebBridgeExecStatus,
+  WebBridgeExecutePayload,
 } from "./types";
 
 interface SiteAdapter {
@@ -643,6 +645,259 @@ function handleDispatch(dispatch: HandoffDispatchPayload): void {
   renderOverlay();
 }
 
+function sleepJitter(minMs: number, maxMs: number): Promise<void> {
+  const lo = Math.max(15, minMs);
+  const hi = Math.max(lo, maxMs);
+  const wait = Math.round(lo + Math.random() * (hi - lo));
+  return new Promise((resolve) => setTimeout(resolve, wait));
+}
+
+function reportWebBridgeStatus(
+  task: WebBridgeExecutePayload,
+  status: WebBridgeExecStatus,
+  detail: string,
+): void {
+  void chrome.runtime.sendMessage({
+    type: "WEB_BRIDGE_REPORT_STATUS",
+    requestId: task.request_id,
+    adapterId: task.adapter_id,
+    status,
+    detail,
+    tabUrl: window.location.href,
+  });
+}
+
+async function humanTypeIntoElement(
+  target: HTMLElement,
+  text: string,
+  mode: "paste_with_jitter" | "chunked_type",
+  minMs: number,
+  maxMs: number,
+): Promise<boolean> {
+  target.focus();
+  await sleepJitter(Math.floor(minMs / 2), Math.floor(maxMs / 2));
+
+  if (mode === "paste_with_jitter") {
+    const ok = insertIntoEditable(target, text);
+    await sleepJitter(minMs, maxMs);
+    return ok;
+  }
+
+  let current = "";
+  const chunkSize = 20;
+  for (let idx = 0; idx < text.length; idx += chunkSize) {
+    current += text.slice(idx, idx + chunkSize);
+    insertIntoEditable(target, current);
+    await sleepJitter(Math.max(18, Math.floor(minMs / 4)), Math.max(45, Math.floor(maxMs / 4)));
+  }
+  await sleepJitter(minMs, maxMs);
+  return true;
+}
+
+function countResponseNodes(selectors: string[]): number {
+  for (const sel of selectors) {
+    try {
+      const nodes = document.querySelectorAll(sel);
+      if (nodes.length > 0) {
+        return nodes.length;
+      }
+    } catch {
+      // ignore invalid selector
+    }
+  }
+  return 0;
+}
+
+async function executeWebBridgeTask(task: WebBridgeExecutePayload): Promise<void> {
+  const { selectors, human_behavior: hb } = task;
+
+  // 1. Passive CAPTCHA & Login detection (strictly passive — NEVER click or attempt to solve challenges)
+  const captchaHit = queryFirstVisible(selectors.captcha_indicators);
+  if (captchaHit !== null) {
+    reportWebBridgeStatus(
+      task,
+      "CAPTCHA_REQUIRED",
+      `Сайт ${task.display_name} запросил проверку безопасности.`,
+    );
+    return;
+  }
+
+  const loginIndicators = selectors.login_indicators ?? [];
+  const loginPathHit = /\/(login|signin|sign-in|sign_in|auth|oauth)\b/i.test(
+    window.location.pathname,
+  );
+  const inputEl = queryFirstVisible(selectors.input);
+  if (loginPathHit || (queryFirstVisible(loginIndicators) !== null && inputEl === null)) {
+    reportWebBridgeStatus(
+      task,
+      "LOGIN_REQUIRED",
+      `Сайт ${task.display_name} требует входа в аккаунт.`,
+    );
+    return;
+  }
+
+  if (!inputEl) {
+    reportWebBridgeStatus(
+      task,
+      "LOGIN_REQUIRED",
+      `Поле ввода ${task.display_name} недоступно (проверьте авторизацию во вкладке).`,
+    );
+    return;
+  }
+
+  const baselineCount = countResponseNodes(selectors.response_container);
+  const baselineText = queryLatestText(selectors.response_container);
+
+  reportWebBridgeStatus(task, "TYPING", `Ввод запроса в ${task.display_name}...`);
+  await sleepJitter(hb.min_delay_ms, hb.max_delay_ms);
+
+  const typed = await humanTypeIntoElement(
+    inputEl,
+    task.prompt,
+    hb.typing_mode,
+    hb.min_delay_ms,
+    hb.max_delay_ms,
+  );
+  if (!typed) {
+    reportWebBridgeStatus(task, "FAILED", `Не удалось ввести текст в поле ${task.display_name}.`);
+    return;
+  }
+
+  const submitBtn = queryFirstVisible(selectors.submit_button);
+  if (submitBtn) {
+    submitBtn.click();
+  } else {
+    inputEl.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }),
+    );
+  }
+
+  reportWebBridgeStatus(task, "STREAMING", `Ожидание потока ответа от ${task.display_name}...`);
+
+  let finished = false;
+  let sseReceived = false;
+  let domEmittedLen = 0;
+  let fullCollected = "";
+  let lastGrowthAt = Date.now();
+
+  const onWindowSseMessage = (ev: MessageEvent): void => {
+    if (finished || ev.origin !== window.location.origin) {
+      return;
+    }
+    const data = ev.data as
+      | { __omniai_wb_sse?: boolean; requestId?: string; delta?: string; status?: number }
+      | undefined;
+    if (!data || !data.__omniai_wb_sse || data.requestId !== task.request_id) {
+      return;
+    }
+    if (data.status === 429) {
+      cleanup();
+      reportWebBridgeStatus(task, "RATE_LIMITED", `${task.display_name} вернул 429 Rate Limit.`);
+      return;
+    }
+    if (typeof data.delta === "string" && data.delta.length > 0) {
+      sseReceived = true;
+      fullCollected += data.delta;
+      lastGrowthAt = Date.now();
+      void chrome.runtime.sendMessage({
+        type: "WEB_BRIDGE_STREAM_CHUNK",
+        requestId: task.request_id,
+        adapterId: task.adapter_id,
+        deltaText: data.delta,
+        source: "network_sse",
+      });
+    }
+  };
+
+  const syncDomProgress = (): void => {
+    if (finished) return;
+    if (queryFirstVisible(selectors.captcha_indicators) !== null) {
+      cleanup();
+      reportWebBridgeStatus(
+        task,
+        "CAPTCHA_REQUIRED",
+        `Сайт ${task.display_name} запросил проверку безопасности во время ответа.`,
+      );
+      return;
+    }
+    if (sseReceived) {
+      return;
+    }
+    const currCount = countResponseNodes(selectors.response_container);
+    const latestText = queryLatestText(selectors.response_container);
+    const isNewAssistantTurn =
+      currCount > baselineCount || (latestText.length > 0 && latestText !== baselineText);
+    if (!isNewAssistantTurn) {
+      return;
+    }
+    if (latestText.length > domEmittedLen) {
+      const delta = latestText.slice(domEmittedLen);
+      domEmittedLen = latestText.length;
+      fullCollected = latestText;
+      lastGrowthAt = Date.now();
+      void chrome.runtime.sendMessage({
+        type: "WEB_BRIDGE_STREAM_CHUNK",
+        requestId: task.request_id,
+        adapterId: task.adapter_id,
+        deltaText: delta,
+        source: "dom_observer",
+      });
+    }
+  };
+
+  const observer = new MutationObserver(() => {
+    syncDomProgress();
+  });
+  if (document.body) {
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+  window.addEventListener("message", onWindowSseMessage);
+
+  const startedAt = Date.now();
+  const settleTimer = window.setInterval(() => {
+    if (finished) return;
+    syncDomProgress();
+    const stopVisible = queryFirstVisible(selectors.stop_button) !== null;
+    const idleMs = Date.now() - lastGrowthAt;
+    const totalElapsedMs = Date.now() - startedAt;
+
+    if (fullCollected.length > 0 && !stopVisible && idleMs >= 1100) {
+      const source = sseReceived ? "network_sse" : "dom_observer";
+      const finalText = fullCollected;
+      cleanup();
+      void chrome.runtime.sendMessage({
+        type: "WEB_BRIDGE_STREAM_COMPLETED",
+        requestId: task.request_id,
+        adapterId: task.adapter_id,
+        finalText,
+        source,
+      });
+      return;
+    }
+
+    if (totalElapsedMs > 95_000) {
+      cleanup();
+      reportWebBridgeStatus(
+        task,
+        "FAILED",
+        `Таймаут ожидания ответа от ${task.display_name}.`,
+      );
+    }
+  }, 350);
+
+  function cleanup(): void {
+    if (finished) return;
+    finished = true;
+    observer.disconnect();
+    window.removeEventListener("message", onWindowSseMessage);
+    window.clearInterval(settleTimer);
+  }
+}
+
 const winMarker = window as unknown as { __omniaiHubContentLoaded?: boolean };
 if (!winMarker.__omniaiHubContentLoaded) {
   winMarker.__omniaiHubContentLoaded = true;
@@ -660,6 +915,12 @@ if (!winMarker.__omniaiHubContentLoaded) {
 
     if (cmd.type === "DISPATCH_HANDOFF") {
       handleDispatch(cmd.dispatch);
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (cmd.type === "EXECUTE_WEB_BRIDGE") {
+      void executeWebBridgeTask(cmd.task);
       sendResponse({ ok: true });
       return false;
     }

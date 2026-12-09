@@ -1,7 +1,8 @@
 /** Minimalist recessed glass TopBar controls inside the main workspace window. */
 
-import { AudioLines, Code2, Image, Moon, ShieldAlert, Sun } from "lucide-react";
+import { AudioLines, Code2, Globe, Image, Moon, ShieldAlert, Sun } from "lucide-react";
 import type { WsConnectionStatus } from "../api/ws";
+import type { WebBridgeChallengePayload } from "../types/ws";
 import {
   useHubStore,
   type MemoryTab,
@@ -12,6 +13,8 @@ interface TopBarProps {
   wsStatus: WsConnectionStatus;
   lastWsSeq: number;
   pendingApprovalsCount: number;
+  webBridgeChallenge?: WebBridgeChallengePayload | null;
+  onOpenWebBridgeAlert?: () => void;
   isChatView?: boolean;
   isHomeView?: boolean;
   homeGreetingLabel?: string;
@@ -49,6 +52,8 @@ export function TopBar({
   wsStatus,
   lastWsSeq,
   pendingApprovalsCount,
+  webBridgeChallenge = null,
+  onOpenWebBridgeAlert,
   isChatView = false,
   isHomeView = false,
   workspaceMode = "chat",
@@ -107,6 +112,27 @@ export function TopBar({
           >
             <restoreMeta.icon className="h-3.5 w-3.5 shrink-0" />
             <span>{restoreMeta.label} ◂</span>
+          </button>
+        )}
+
+        {webBridgeChallenge && onOpenWebBridgeAlert && (
+          <button
+            type="button"
+            onClick={onOpenWebBridgeAlert}
+            title={`Сайт ${webBridgeChallenge.display_name} запросил ${
+              webBridgeChallenge.challenge_type === "CAPTCHA_REQUIRED"
+                ? "проверку безопасности"
+                : "вход"
+            }`}
+            className="tactile-btn inline-flex items-center gap-1.5 rounded-xl border border-amber-700/45 bg-amber-500/18 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 backdrop-blur-md hover:bg-amber-500/28 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hub-accent/40"
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {webBridgeChallenge.display_name}:{" "}
+              {webBridgeChallenge.challenge_type === "CAPTCHA_REQUIRED"
+                ? "проверка"
+                : "вход"}
+            </span>
           </button>
         )}
 

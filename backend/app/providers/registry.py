@@ -50,6 +50,9 @@ class ProviderRegistryService:
         self._circuit_breaker = circuit_breaker
         self._adapters = adapters
 
+    def register_adapter(self, key: str, adapter: ProviderAdapter) -> None:
+        self._adapters[key] = adapter
+
     async def preload_secrets_into_redactor(self) -> None:
         """Register any existing provider/proxy keyring secrets into SecretRedactor on boot."""
         conn = await self._db.open_connection()

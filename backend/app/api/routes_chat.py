@@ -38,6 +38,7 @@ from app.memory.embeddings import estimate_tokens
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
 from app.services.translator import is_native_russian_model
+from app.web_bridge.arbiter import WebBridgeProviderAdapter
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat & Router"])
 
@@ -161,6 +162,8 @@ def _receipt_ws_payload(
         "translation_round_trip": receipt.translation_round_trip,
         "translation_skipped_reason": receipt.translation_skipped_reason,
         "dlp_redacted_count": receipt.dlp_redacted_count,
+        "transport_used": receipt.transport_used,
+        "arbiter_reason": receipt.arbiter_reason,
     }
 
 
@@ -176,9 +179,14 @@ async def _pick_next_fallback_route(
         cb_ok, _, _ = await container.circuit_breaker.can_execute(cand.provider.id)
         if not cb_ok:
             continue
-        quota_ok, _ = await container.quota_ledger.has_available_quota(cand.provider.id)
-        if not quota_ok:
-            continue
+        if cand.provider.contour == Contour.WEB_HANDOFF:
+            plan = await container.channel_arbiter.choose_web_transport_by_id(cand.provider.id)
+            if plan.routing_transport is None:
+                continue
+        else:
+            quota_ok, _ = await container.quota_ledger.has_available_quota(cand.provider.id)
+            if not quota_ok:
+                continue
         return offset, cand
     return None
 
@@ -272,11 +280,22 @@ async def _stream_chat_task(
                 attempt_t0 = time.perf_counter()
                 first_token_ms = None
                 used_key_slot = None
-                async for chunk in adapter.stream_chat(
-                    provider=current_route.provider,
-                    model_slug=current_route.model.model_slug,
-                    messages=dispatch_history,
-                ):
+                if isinstance(adapter, WebBridgeProviderAdapter):
+                    stream_iter = adapter.stream_chat(
+                        provider=current_route.provider,
+                        model_slug=current_route.model.model_slug,
+                        messages=dispatch_history,
+                        conversation_id=conversation_id,
+                        message_id=assistant_message_id,
+                    )
+                else:
+                    stream_iter = adapter.stream_chat(
+                        provider=current_route.provider,
+                        model_slug=current_route.model.model_slug,
+                        messages=dispatch_history,
+                    )
+
+                async for chunk in stream_iter:
                     if chunk.delta_text:
                         if first_token_ms is None:
                             first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
@@ -301,6 +320,40 @@ async def _stream_chat_task(
                         completion_tokens = chunk.completion_tokens
                     if chunk.reasoning_tokens is not None:
                         reasoning_tokens = chunk.reasoning_tokens
+
+                if isinstance(adapter, WebBridgeProviderAdapter):
+                    wb_meta = adapter.last_execution_meta.pop(assistant_message_id, None)
+                    if isinstance(wb_meta, dict):
+                        actual_tr = wb_meta.get("transport_used")
+                        actual_arb = wb_meta.get("arbiter_reason")
+                        if actual_tr in {"web_extension", "web_playwright"} and (
+                            actual_tr != active_receipt.transport_used
+                            or actual_arb != active_receipt.arbiter_reason
+                        ):
+                            conn_tr = await container.db.open_connection()
+                            try:
+                                await conn_tr.execute(
+                                    "UPDATE routing_receipts SET transport_used = ?, arbiter_reason = ? WHERE id = ?;",
+                                    (actual_tr, actual_arb, active_receipt.id),
+                                )
+                                await conn_tr.commit()
+                            finally:
+                                await conn_tr.close()
+                            active_receipt = active_receipt.model_copy(
+                                update={
+                                    "transport_used": actual_tr,
+                                    "arbiter_reason": actual_arb,
+                                }
+                            )
+                            await container.ws_hub.broadcast(
+                                WsDirection.SERVER_TO_CLIENT,
+                                WsEventType.CHAT_RECEIPT,
+                                _receipt_ws_payload(
+                                    receipt=active_receipt,
+                                    conversation_id=conversation_id,
+                                    message_id=assistant_message_id,
+                                ),
+                            )
                 break
             except ProviderCallError as exc:
                 safe_msg = container.redactor.redact(exc.message)
@@ -311,7 +364,12 @@ async def _stream_chat_task(
                         success=False,
                     )
                 failed_providers.add(current_route.provider.id)
-                if exc.error_code not in {"CIRCUIT_OPEN", "QUOTA_EXHAUSTED"}:
+                if exc.error_code not in {
+                    "CIRCUIT_OPEN",
+                    "QUOTA_EXHAUSTED",
+                    "CAPTCHA_REQUIRED",
+                    "LOGIN_REQUIRED",
+                }:
                     await container.circuit_breaker.record_failure(
                         current_route.provider.id,
                         status_code=exc.status_code,
@@ -881,6 +939,8 @@ async def preview_triage(
         estimated_cost_rub=est_rub,
         decision_reason=selected.decision_reason,
         escalation_targets=selected.escalation_targets,
+        transport_used=selected.transport_used,
+        arbiter_reason=selected.arbiter_reason,
     )
     return TriagePreviewResponse(
         triage=triage.model_dump(mode="json"),

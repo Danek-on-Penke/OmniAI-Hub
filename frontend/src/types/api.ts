@@ -263,6 +263,8 @@ export interface RoutingReceipt {
   translation_round_trip?: boolean;
   translation_skipped_reason?: string | null;
   dlp_redacted_count?: number;
+  transport_used?: RoutingTransportKind;
+  arbiter_reason?: string | null;
 }
 
 export interface TriageOutput {
@@ -1483,5 +1485,148 @@ export interface CustomProviderIngestResponse {
   free_models_count: number;
   active_keys_count: number;
   discovered_models: DiscoveredModelItem[];
+}
+
+export type RoutingTransportKind = "api" | "web_extension" | "web_playwright";
+export type WebBridgeArbiterPolicy =
+  | "auto"
+  | "prefer_extension"
+  | "prefer_playwright"
+  | "api_only";
+export type WebBridgeTransportName = "extension" | "playwright";
+export type WebBridgeChallengeType = "CAPTCHA_REQUIRED" | "LOGIN_REQUIRED";
+export type WebAdapterTier = "local_free" | "balanced" | "flagship_api";
+export type AntibotStrictness = "low" | "medium" | "high";
+
+export interface WebAdapterModelDescriptor {
+  slug: string;
+  display_name: string;
+  context_length: number;
+  quality_rank: number;
+  supports_tools: boolean;
+  supports_vision: boolean;
+}
+
+export interface WebAdapterSelectors {
+  input: string[];
+  submit_button: string[];
+  stop_button: string[];
+  response_container: string[];
+  new_chat_button: string[];
+  captcha_indicators: string[];
+  login_indicators?: string[];
+}
+
+export interface WebAdapterNetworkIntercept {
+  sse_url_patterns: string[];
+  json_content_paths?: string[];
+}
+
+export interface WebAdapterHumanBehavior {
+  typing_mode: "paste_with_jitter" | "chunked_type";
+  min_delay_ms: number;
+  max_delay_ms: number;
+  cooldown_between_requests_sec: number;
+  max_requests_per_hour: number;
+}
+
+export interface WebAdapterStatus {
+  id: string;
+  display_name: string;
+  base_url: string;
+  origin_country: OriginCountryCode;
+  tier: WebAdapterTier;
+  enabled: boolean;
+  is_builtin: boolean;
+  antibot_strictness: AntibotStrictness;
+  models: WebAdapterModelDescriptor[];
+  selectors: WebAdapterSelectors;
+  network_intercept: WebAdapterNetworkIntercept;
+  human_behavior: WebAdapterHumanBehavior;
+  available_transports: WebBridgeTransportName[];
+  preferred_transport?: WebBridgeTransportName | null;
+  in_cooldown: boolean;
+  cooldown_until?: string | null;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
+  requests_last_hour: number;
+  remaining_requests_this_hour: number;
+  last_transport?: string | null;
+  updated_at: string;
+}
+
+export interface WebAdapterUpsertRequest {
+  raw_recipe?: string | null;
+  recipe?: Record<string, unknown> | null;
+}
+
+export interface WebAdapterPatchRequest {
+  enabled?: boolean | null;
+  reset_cooldown?: boolean;
+}
+
+export interface WebAdapterTestResponse {
+  adapter_id: string;
+  ok: boolean;
+  chosen_transport?: WebBridgeTransportName | null;
+  fallback_transport?: WebBridgeTransportName | null;
+  in_cooldown: boolean;
+  remaining_requests_this_hour: number;
+  arbiter_reason: string;
+  detail: string;
+}
+
+export interface WebAdapterOpenTabResponse {
+  adapter_id: string;
+  target_url: string;
+  dispatched_to_extension: boolean;
+  cooldown_cleared: boolean;
+  detail: string;
+}
+
+export interface WebBridgeSettingsPayload {
+  arbiter_policy: WebBridgeArbiterPolicy;
+  playwright_enabled: boolean;
+  playwright_headless: boolean;
+  playwright_user_data_dir: string;
+  playwright_cdp_url?: string | null;
+  playwright_max_concurrent_tabs: number;
+}
+
+export interface WebBridgeSettingsUpdateRequest {
+  arbiter_policy?: WebBridgeArbiterPolicy | null;
+  playwright_enabled?: boolean | null;
+  playwright_headless?: boolean | null;
+  playwright_user_data_dir?: string | null;
+  playwright_cdp_url?: string | null;
+  playwright_max_concurrent_tabs?: number | null;
+}
+
+export interface WebBridgeExtensionTransportStatus {
+  online: boolean;
+  connected_clients: number;
+  paired_clients: number;
+  authorized_sites: string[];
+}
+
+export interface WebBridgePlaywrightTransportStatus {
+  installed: boolean;
+  enabled: boolean;
+  ready: boolean;
+  headless: boolean;
+  user_data_dir: string;
+  cdp_url?: string | null;
+  max_concurrent_tabs: number;
+  active_tabs: number;
+  install_command: string;
+  detail: string;
+}
+
+export interface WebBridgeStatusResponse {
+  extension: WebBridgeExtensionTransportStatus;
+  playwright: WebBridgePlaywrightTransportStatus;
+  settings: WebBridgeSettingsPayload;
+  adapters_count: number;
+  enabled_adapters_count: number;
 }
 

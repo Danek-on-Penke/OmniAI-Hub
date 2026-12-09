@@ -126,6 +126,12 @@ class WsEventType(StrEnum):
     HANDOFF_DISPATCH = "handoff.dispatch"
     HANDOFF_CAPTURE = "handoff.capture"
     HANDOFF_STATUS = "handoff.status"
+    WEB_BRIDGE_EXECUTE = "web_bridge.execute"
+    WEB_BRIDGE_CHUNK = "web_bridge.chunk"
+    WEB_BRIDGE_STATUS = "web_bridge.status"
+    WEB_BRIDGE_COMPLETED = "web_bridge.completed"
+    WEB_BRIDGE_CHALLENGE = "web_bridge.challenge"
+    WEB_BRIDGE_OPEN_TAB = "web_bridge.open_tab"
     OBSIDIAN_INDEX_PROGRESS = "obsidian.index_progress"
     SYSTEM_ERROR = "system.error"
 
@@ -567,6 +573,8 @@ class RoutingReceipt(BaseModel):
     translation_round_trip: bool = False
     translation_skipped_reason: str | None = None
     dlp_redacted_count: int = 0
+    transport_used: Literal["api", "web_extension", "web_playwright"] = "api"
+    arbiter_reason: str | None = None
 
 
 DiscoveredModelTier = Literal["local_free", "cheap_api", "balanced", "flagship_api"]
@@ -1839,3 +1847,172 @@ class CustomProviderIngestResponse(BaseModel):
     free_models_count: int
     active_keys_count: int
     discovered_models: list[DiscoveredModelItem] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Stage 6B Contracts: Hybrid Web-Chat Bridge (Site Adapters, Transports & Arbiter)
+# ---------------------------------------------------------------------------
+
+WebAdapterTier = Literal["local_free", "balanced", "flagship_api"]
+AntibotStrictness = Literal["low", "medium", "high"]
+WebTypingMode = Literal["paste_with_jitter", "chunked_type"]
+WebBridgeArbiterPolicy = Literal["auto", "prefer_extension", "prefer_playwright", "api_only"]
+RoutingTransportKind = Literal["api", "web_extension", "web_playwright"]
+WebBridgeTransportName = Literal["extension", "playwright"]
+WebBridgeChallengeType = Literal["CAPTCHA_REQUIRED", "LOGIN_REQUIRED"]
+
+
+class WebAdapterModelDescriptor(BaseModel):
+    slug: str = Field(min_length=1, max_length=120)
+    display_name: str = Field(min_length=1, max_length=160)
+    context_length: int = Field(default=128000, ge=1024)
+    quality_rank: int = Field(default=78, ge=1, le=100)
+    supports_tools: bool = False
+    supports_vision: bool = False
+
+
+class WebAdapterSelectors(BaseModel):
+    input: list[str] = Field(min_length=1)
+    submit_button: list[str] = Field(min_length=1)
+    stop_button: list[str] = Field(default_factory=list)
+    response_container: list[str] = Field(min_length=1)
+    new_chat_button: list[str] = Field(default_factory=list)
+    captcha_indicators: list[str] = Field(min_length=1)
+    login_indicators: list[str] = Field(default_factory=list)
+
+
+class WebAdapterNetworkIntercept(BaseModel):
+    sse_url_patterns: list[str] = Field(min_length=1)
+    json_content_paths: list[str] = Field(
+        default_factory=lambda: [
+            "choices.0.delta.content",
+            "v",
+            "completion",
+            "delta.text",
+            "text",
+        ]
+    )
+
+
+class WebAdapterHumanBehavior(BaseModel):
+    typing_mode: WebTypingMode = "paste_with_jitter"
+    min_delay_ms: int = Field(default=120, ge=0, le=30000)
+    max_delay_ms: int = Field(default=420, ge=0, le=60000)
+    cooldown_between_requests_sec: float = Field(default=4.0, ge=0.0, le=3600.0)
+    max_requests_per_hour: int = Field(default=30, ge=1, le=1000)
+
+
+class WebAdapterRecipe(BaseModel):
+    schema_version: str = "1.0"
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,62}$")
+    display_name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(min_length=8, max_length=500)
+    origin_country: OriginCountryCode
+    tier: WebAdapterTier
+    enabled: bool = True
+    antibot_strictness: AntibotStrictness
+    models: list[WebAdapterModelDescriptor] = Field(min_length=1)
+    selectors: WebAdapterSelectors
+    network_intercept: WebAdapterNetworkIntercept
+    human_behavior: WebAdapterHumanBehavior
+
+
+class WebAdapterStatus(BaseModel):
+    id: str
+    display_name: str
+    base_url: str
+    origin_country: OriginCountryCode
+    tier: WebAdapterTier
+    enabled: bool
+    is_builtin: bool
+    antibot_strictness: AntibotStrictness
+    models: list[WebAdapterModelDescriptor] = Field(default_factory=list)
+    selectors: WebAdapterSelectors
+    network_intercept: WebAdapterNetworkIntercept
+    human_behavior: WebAdapterHumanBehavior
+    available_transports: list[WebBridgeTransportName] = Field(default_factory=list)
+    preferred_transport: WebBridgeTransportName | None = None
+    in_cooldown: bool = False
+    cooldown_until: str | None = None
+    last_error_code: str | None = None
+    last_error_message: str | None = None
+    requests_last_hour: int = 0
+    remaining_requests_this_hour: int = 0
+    last_transport: str | None = None
+    updated_at: str
+
+
+class WebAdapterUpsertRequest(BaseModel):
+    raw_recipe: str | None = None
+    recipe: dict[str, Any] | None = None
+
+
+class WebAdapterPatchRequest(BaseModel):
+    enabled: bool | None = None
+    reset_cooldown: bool = False
+
+
+class WebAdapterTestResponse(BaseModel):
+    adapter_id: str
+    ok: bool
+    chosen_transport: WebBridgeTransportName | None = None
+    fallback_transport: WebBridgeTransportName | None = None
+    in_cooldown: bool = False
+    remaining_requests_this_hour: int = 0
+    arbiter_reason: str
+    detail: str
+
+
+class WebAdapterOpenTabResponse(BaseModel):
+    adapter_id: str
+    target_url: str
+    dispatched_to_extension: bool
+    cooldown_cleared: bool
+    detail: str
+
+
+class WebBridgeSettingsPayload(BaseModel):
+    arbiter_policy: WebBridgeArbiterPolicy = "auto"
+    playwright_enabled: bool = False
+    playwright_headless: bool = False
+    playwright_user_data_dir: str = ""
+    playwright_cdp_url: str | None = None
+    playwright_max_concurrent_tabs: int = Field(default=2, ge=1, le=8)
+
+
+class WebBridgeSettingsUpdateRequest(BaseModel):
+    arbiter_policy: WebBridgeArbiterPolicy | None = None
+    playwright_enabled: bool | None = None
+    playwright_headless: bool | None = None
+    playwright_user_data_dir: str | None = None
+    playwright_cdp_url: str | None = None
+    playwright_max_concurrent_tabs: int | None = Field(default=None, ge=1, le=8)
+
+
+class WebBridgeExtensionTransportStatus(BaseModel):
+    online: bool
+    connected_clients: int = 0
+    paired_clients: int = 0
+    authorized_sites: list[str] = Field(default_factory=list)
+
+
+class WebBridgePlaywrightTransportStatus(BaseModel):
+    installed: bool
+    enabled: bool
+    ready: bool
+    headless: bool
+    user_data_dir: str
+    cdp_url: str | None = None
+    max_concurrent_tabs: int = 2
+    active_tabs: int = 0
+    install_command: str
+    detail: str
+
+
+class WebBridgeStatusResponse(BaseModel):
+    extension: WebBridgeExtensionTransportStatus
+    playwright: WebBridgePlaywrightTransportStatus
+    settings: WebBridgeSettingsPayload
+    adapters_count: int = 0
+    enabled_adapters_count: int = 0
+

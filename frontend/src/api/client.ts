@@ -98,6 +98,14 @@ import type {
   TriagePreviewResponse,
   UserProfileResponse,
   UserProfileUpdateRequest,
+  WebAdapterOpenTabResponse,
+  WebAdapterPatchRequest,
+  WebAdapterStatus,
+  WebAdapterTestResponse,
+  WebAdapterUpsertRequest,
+  WebBridgePlaywrightTransportStatus,
+  WebBridgeSettingsUpdateRequest,
+  WebBridgeStatusResponse,
 } from "../types/api";
 
 export interface SessionCredentials {
@@ -1173,6 +1181,74 @@ export class HubApiClient {
     return this.request<void>(
       `/auth/devices/${encodeURIComponent(deviceId)}`,
       { method: "DELETE" },
+    );
+  }
+
+  // Stage 6B: Hybrid Web-Chat Bridge (Site Adapters, Transports & ChannelArbiter)
+  getWebBridgeStatus(): Promise<WebBridgeStatusResponse> {
+    return this.request<WebBridgeStatusResponse>("/web-bridge/status");
+  }
+
+  updateWebBridgeSettings(
+    body: WebBridgeSettingsUpdateRequest,
+  ): Promise<WebBridgeStatusResponse> {
+    return this.request<WebBridgeStatusResponse>("/web-bridge/settings", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  checkPlaywrightReadiness(): Promise<WebBridgePlaywrightTransportStatus> {
+    return this.request<WebBridgePlaywrightTransportStatus>(
+      "/web-bridge/playwright/check",
+      { method: "POST" },
+    );
+  }
+
+  listWebAdapters(): Promise<WebAdapterStatus[]> {
+    return this.request<WebAdapterStatus[]>("/web-bridge/adapters");
+  }
+
+  upsertWebAdapter(
+    body: WebAdapterUpsertRequest,
+  ): Promise<WebAdapterStatus> {
+    return this.request<WebAdapterStatus>("/web-bridge/adapters", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  patchWebAdapter(
+    adapterId: string,
+    body: WebAdapterPatchRequest,
+  ): Promise<WebAdapterStatus> {
+    return this.request<WebAdapterStatus>(
+      `/web-bridge/adapters/${encodeURIComponent(adapterId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  deleteWebAdapter(adapterId: string): Promise<void> {
+    return this.request<void>(
+      `/web-bridge/adapters/${encodeURIComponent(adapterId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  testWebAdapter(adapterId: string): Promise<WebAdapterTestResponse> {
+    return this.request<WebAdapterTestResponse>(
+      `/web-bridge/adapters/${encodeURIComponent(adapterId)}/test`,
+      { method: "POST" },
+    );
+  }
+
+  openWebAdapterTab(adapterId: string): Promise<WebAdapterOpenTabResponse> {
+    return this.request<WebAdapterOpenTabResponse>(
+      `/web-bridge/adapters/${encodeURIComponent(adapterId)}/open-tab`,
+      { method: "POST" },
     );
   }
 }

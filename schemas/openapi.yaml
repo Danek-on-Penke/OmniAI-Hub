@@ -1872,6 +1872,147 @@ paths:
         "403":
           $ref: "#/components/responses/ErrorResponse"
 
+  /web-bridge/status:
+    get:
+      tags: [Browser Handoff]
+      summary: Состояние гибридного Web-Chat Bridge (Extension + Playwright/CDP) и настройки Арбитра
+      responses:
+        "200":
+          description: Сводка транспортов и настроек Web-Bridge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebBridgeStatusResponse" }
+
+  /web-bridge/settings:
+    patch:
+      tags: [Browser Handoff]
+      summary: Обновление политики ChannelArbiter и параметров Playwright/CDP воркера
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebBridgeSettingsUpdateRequest" }
+      responses:
+        "200":
+          description: Обновлённый статус Web-Bridge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebBridgeStatusResponse" }
+
+  /web-bridge/playwright/check:
+    post:
+      tags: [Browser Handoff]
+      summary: Проверка готовности фонового Playwright/CDP воркера и локального профиля
+      responses:
+        "200":
+          description: Статус готовности Playwright/CDP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebBridgePlaywrightTransportStatus" }
+
+  /web-bridge/adapters:
+    get:
+      tags: [Browser Handoff]
+      summary: Список декларативных Site Adapters (встроенных и пользовательских), их статус, доступные транспорты и cooldown
+      responses:
+        "200":
+          description: Список рецептов веб-чатов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WebAdapterStatus" }
+    post:
+      tags: [Browser Handoff]
+      summary: Добавление или обновление пользовательского рецепта веб-чата (YAML/JSON) с валидацией по схеме
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebAdapterUpsertRequest" }
+      responses:
+        "201":
+          description: Рецепт валидирован и подключён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAdapterStatus" }
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /web-bridge/adapters/{adapter_id}:
+    patch:
+      tags: [Browser Handoff]
+      summary: Включение/отключение рецепта или сброс его cooldown
+      parameters:
+        - name: adapter_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebAdapterPatchRequest" }
+      responses:
+        "200":
+          description: Обновлённый статус рецепта
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAdapterStatus" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Browser Handoff]
+      summary: Удаление пользовательского рецепта веб-чата
+      parameters:
+        - name: adapter_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Пользовательский рецепт удалён
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /web-bridge/adapters/{adapter_id}/test:
+    post:
+      tags: [Browser Handoff]
+      summary: Проверка рецепта и симуляция выбора транспорта Арбитром
+      parameters:
+        - name: adapter_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Результат проверки рецепта
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAdapterTestResponse" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /web-bridge/adapters/{adapter_id}/open-tab:
+    post:
+      tags: [Browser Handoff]
+      summary: Открытие вкладки веб-чата в живом браузере и сброс cooldown после CAPTCHA/логина
+      parameters:
+        - name: adapter_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Вкладка открыта или URL готов к открытию
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebAdapterOpenTabResponse" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
   /audit:
     get:
       tags: [Approvals & Audit]
@@ -2194,13 +2335,13 @@ components:
         triage_source: { $ref: "#/components/schemas/TriageSource" }
         triage_latency_ms: { type: integer, minimum: 0 }
         fallback_used: { type: boolean, default: false }
-        fallback_reason: { type: string, nullable: true }
+        fallback_reason: { type: [string, "null"] }
         provider_id: { type: string }
         model_id: { type: string }
         contour: { $ref: "#/components/schemas/Contour" }
         cost_tier: { $ref: "#/components/schemas/CostTier" }
         proxy_policy_applied: { $ref: "#/components/schemas/ProxyPolicy" }
-        egress_country: { type: string, nullable: true }
+        egress_country: { type: [string, "null"] }
         activated_skills: { type: array, items: { type: string } }
         obsidian_chunks_count: { type: integer }
         obsidian_refs:
@@ -2218,6 +2359,9 @@ components:
         translation_tokens_saved: { type: integer, minimum: 0, default: 0 }
         translation_round_trip: { type: boolean, default: false }
         translation_skipped_reason: { type: [string, "null"] }
+        dlp_redacted_count: { type: integer, minimum: 0, default: 0 }
+        transport_used: { type: string, enum: [api, web_extension, web_playwright], default: api }
+        arbiter_reason: { type: [string, "null"] }
 
     TriagePreviewResponse:
       type: object
@@ -3686,3 +3830,195 @@ components:
         discovered_models:
           type: array
           items: { $ref: "#/components/schemas/DiscoveredModelItem" }
+
+    WebAdapterModelDescriptor:
+      type: object
+      required: [slug, display_name, context_length, quality_rank, supports_tools, supports_vision]
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        context_length: { type: integer }
+        quality_rank: { type: integer }
+        supports_tools: { type: boolean }
+        supports_vision: { type: boolean }
+
+    WebAdapterSelectors:
+      type: object
+      required: [input, submit_button, stop_button, response_container, new_chat_button, captcha_indicators]
+      properties:
+        input: { type: array, items: { type: string } }
+        submit_button: { type: array, items: { type: string } }
+        stop_button: { type: array, items: { type: string } }
+        response_container: { type: array, items: { type: string } }
+        new_chat_button: { type: array, items: { type: string } }
+        captcha_indicators: { type: array, items: { type: string } }
+        login_indicators: { type: array, items: { type: string } }
+
+    WebAdapterNetworkIntercept:
+      type: object
+      required: [sse_url_patterns]
+      properties:
+        sse_url_patterns: { type: array, items: { type: string } }
+        json_content_paths: { type: array, items: { type: string } }
+
+    WebAdapterHumanBehavior:
+      type: object
+      required: [typing_mode, min_delay_ms, max_delay_ms, cooldown_between_requests_sec, max_requests_per_hour]
+      properties:
+        typing_mode: { type: string, enum: [paste_with_jitter, chunked_type] }
+        min_delay_ms: { type: integer }
+        max_delay_ms: { type: integer }
+        cooldown_between_requests_sec: { type: number }
+        max_requests_per_hour: { type: integer }
+
+    WebAdapterStatus:
+      type: object
+      required:
+        - id
+        - display_name
+        - base_url
+        - origin_country
+        - tier
+        - enabled
+        - is_builtin
+        - antibot_strictness
+        - models
+        - selectors
+        - network_intercept
+        - human_behavior
+        - available_transports
+        - in_cooldown
+        - requests_last_hour
+        - remaining_requests_this_hour
+        - updated_at
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        base_url: { type: string }
+        origin_country: { type: string, enum: [US, CN, EU, RU, LOCAL] }
+        tier: { type: string, enum: [local_free, balanced, flagship_api] }
+        enabled: { type: boolean }
+        is_builtin: { type: boolean }
+        antibot_strictness: { type: string, enum: [low, medium, high] }
+        models:
+          type: array
+          items: { $ref: "#/components/schemas/WebAdapterModelDescriptor" }
+        selectors: { $ref: "#/components/schemas/WebAdapterSelectors" }
+        network_intercept: { $ref: "#/components/schemas/WebAdapterNetworkIntercept" }
+        human_behavior: { $ref: "#/components/schemas/WebAdapterHumanBehavior" }
+        available_transports:
+          type: array
+          items: { type: string, enum: [extension, playwright] }
+        preferred_transport: { type: [string, "null"], enum: [extension, playwright, null] }
+        in_cooldown: { type: boolean }
+        cooldown_until: { type: [string, "null"] }
+        last_error_code: { type: [string, "null"] }
+        last_error_message: { type: [string, "null"] }
+        requests_last_hour: { type: integer }
+        remaining_requests_this_hour: { type: integer }
+        last_transport: { type: [string, "null"] }
+        updated_at: { type: string }
+
+    WebAdapterUpsertRequest:
+      type: object
+      properties:
+        raw_recipe: { type: [string, "null"] }
+        recipe: { type: [object, "null"] }
+
+    WebAdapterPatchRequest:
+      type: object
+      properties:
+        enabled: { type: [boolean, "null"] }
+        reset_cooldown: { type: boolean, default: false }
+
+    WebAdapterTestResponse:
+      type: object
+      required: [adapter_id, ok, in_cooldown, remaining_requests_this_hour, arbiter_reason, detail]
+      properties:
+        adapter_id: { type: string }
+        ok: { type: boolean }
+        chosen_transport: { type: [string, "null"], enum: [extension, playwright, null] }
+        fallback_transport: { type: [string, "null"], enum: [extension, playwright, null] }
+        in_cooldown: { type: boolean }
+        remaining_requests_this_hour: { type: integer }
+        arbiter_reason: { type: string }
+        detail: { type: string }
+
+    WebAdapterOpenTabResponse:
+      type: object
+      required: [adapter_id, target_url, dispatched_to_extension, cooldown_cleared, detail]
+      properties:
+        adapter_id: { type: string }
+        target_url: { type: string }
+        dispatched_to_extension: { type: boolean }
+        cooldown_cleared: { type: boolean }
+        detail: { type: string }
+
+    WebBridgeSettingsPayload:
+      type: object
+      required:
+        - arbiter_policy
+        - playwright_enabled
+        - playwright_headless
+        - playwright_user_data_dir
+        - playwright_max_concurrent_tabs
+      properties:
+        arbiter_policy: { type: string, enum: [auto, prefer_extension, prefer_playwright, api_only] }
+        playwright_enabled: { type: boolean }
+        playwright_headless: { type: boolean }
+        playwright_user_data_dir: { type: string }
+        playwright_cdp_url: { type: [string, "null"] }
+        playwright_max_concurrent_tabs: { type: integer }
+
+    WebBridgeSettingsUpdateRequest:
+      type: object
+      properties:
+        arbiter_policy: { type: [string, "null"], enum: [auto, prefer_extension, prefer_playwright, api_only, null] }
+        playwright_enabled: { type: [boolean, "null"] }
+        playwright_headless: { type: [boolean, "null"] }
+        playwright_user_data_dir: { type: [string, "null"] }
+        playwright_cdp_url: { type: [string, "null"] }
+        playwright_max_concurrent_tabs: { type: [integer, "null"] }
+
+    WebBridgeExtensionTransportStatus:
+      type: object
+      required: [online, connected_clients, paired_clients]
+      properties:
+        online: { type: boolean }
+        connected_clients: { type: integer }
+        paired_clients: { type: integer }
+        authorized_sites: { type: array, items: { type: string } }
+
+    WebBridgePlaywrightTransportStatus:
+      type: object
+      required:
+        - installed
+        - enabled
+        - ready
+        - headless
+        - user_data_dir
+        - max_concurrent_tabs
+        - active_tabs
+        - install_command
+        - detail
+      properties:
+        installed: { type: boolean }
+        enabled: { type: boolean }
+        ready: { type: boolean }
+        headless: { type: boolean }
+        user_data_dir: { type: string }
+        cdp_url: { type: [string, "null"] }
+        max_concurrent_tabs: { type: integer }
+        active_tabs: { type: integer }
+        install_command: { type: string }
+        detail: { type: string }
+
+    WebBridgeStatusResponse:
+      type: object
+      required: [extension, playwright, settings, adapters_count, enabled_adapters_count]
+      properties:
+        extension: { $ref: "#/components/schemas/WebBridgeExtensionTransportStatus" }
+        playwright: { $ref: "#/components/schemas/WebBridgePlaywrightTransportStatus" }
+        settings: { $ref: "#/components/schemas/WebBridgeSettingsPayload" }
+        adapters_count: { type: integer }
+        enabled_adapters_count: { type: integer }

@@ -1,0 +1,51 @@
+schema_version: "1.0"
+id: "claude_web"
+display_name: "Claude Web"
+base_url: "https://claude.ai/new"
+origin_country: "US"
+tier: "flagship_api"
+enabled: true
+antibot_strictness: "high"
+models:
+  - slug: "claude-sonnet-4-web"
+    display_name: "Claude Sonnet 4 (Web)"
+    context_length: 200000
+    quality_rank: 94
+    supports_vision: true
+selectors:
+  input:
+    - "div.ProseMirror[contenteditable='true']"
+    - "div[contenteditable='true'][enterkeyhint='enter']"
+    - "fieldset div[contenteditable='true']"
+  submit_button:
+    - "button[aria-label='Send Message']"
+    - "button[aria-label*='Send']"
+  stop_button:
+    - "button[aria-label='Stop Response']"
+    - "button[aria-label*='Stop']"
+  response_container:
+    - "div[data-testid='chat-message-assistant']"
+    - "div.font-claude-message"
+    - "main .prose"
+  new_chat_button:
+    - "a[href='/new']"
+  captcha_indicators:
+    - "iframe[src*='challenges.cloudflare.com']"
+    - "#cf-turnstile"
+    - "#challenge-form"
+  login_indicators:
+    - "button[data-testid='login-button']"
+    - "a[href*='/login']"
+network_intercept:
+  sse_url_patterns:
+    - "/chat_conversations/"
+    - "/completion"
+  json_content_paths:
+    - "completion"
+    - "delta.text"
+human_behavior:
+  typing_mode: "chunked_type"
+  min_delay_ms: 190
+  max_delay_ms: 600
+  cooldown_between_requests_sec: 10
+  max_requests_per_hour: 18

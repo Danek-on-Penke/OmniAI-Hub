@@ -1,0 +1,55 @@
+schema_version: "1.0"
+id: "chatgpt_web"
+display_name: "ChatGPT Web"
+base_url: "https://chatgpt.com/"
+origin_country: "US"
+tier: "flagship_api"
+enabled: true
+antibot_strictness: "high"
+models:
+  - slug: "gpt-4o-web"
+    display_name: "ChatGPT 4o (Web)"
+    context_length: 128000
+    quality_rank: 90
+    supports_vision: true
+  - slug: "o3-mini-web"
+    display_name: "OpenAI o3-mini Reasoning (Web)"
+    context_length: 128000
+    quality_rank: 92
+selectors:
+  input:
+    - "div#prompt-textarea[contenteditable='true']"
+    - "textarea#prompt-textarea"
+    - "div.ProseMirror[contenteditable='true']"
+  submit_button:
+    - "button[data-testid='send-button']"
+    - "button[aria-label*='Send']"
+  stop_button:
+    - "button[data-testid='stop-button']"
+    - "button[aria-label*='Stop']"
+  response_container:
+    - "div[data-message-author-role='assistant'] .markdown"
+    - "article[data-testid^='conversation-turn-'] .prose"
+  new_chat_button:
+    - "a[data-testid='create-new-chat-button']"
+    - "a[href='/']"
+  captcha_indicators:
+    - "iframe[src*='challenges.cloudflare.com']"
+    - "iframe[src*='arkoselabs']"
+    - "#challenge-running"
+  login_indicators:
+    - "button[data-testid='login-button']"
+    - "a[href*='/auth/login']"
+network_intercept:
+  sse_url_patterns:
+    - "/backend-api/conversation"
+    - "/backend-anon/conversation"
+  json_content_paths:
+    - "v"
+    - "message.content.parts.0"
+human_behavior:
+  typing_mode: "chunked_type"
+  min_delay_ms: 180
+  max_delay_ms: 560
+  cooldown_between_requests_sec: 8
+  max_requests_per_hour: 20

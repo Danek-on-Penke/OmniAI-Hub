@@ -103,6 +103,55 @@ export interface HandoffDispatchPayload {
   return_format: HandoffReturnFormat;
 }
 
+export interface WebBridgeSelectors {
+  input: string[];
+  submit_button: string[];
+  stop_button: string[];
+  response_container: string[];
+  new_chat_button: string[];
+  captcha_indicators: string[];
+  login_indicators?: string[];
+}
+
+export interface WebBridgeNetworkIntercept {
+  sse_url_patterns: string[];
+  json_content_paths?: string[];
+}
+
+export interface WebBridgeHumanBehavior {
+  typing_mode: "paste_with_jitter" | "chunked_type";
+  min_delay_ms: number;
+  max_delay_ms: number;
+  cooldown_between_requests_sec: number;
+  max_requests_per_hour: number;
+}
+
+export interface WebBridgeExecutePayload {
+  request_id: string;
+  adapter_id: string;
+  display_name: string;
+  target_url: string;
+  model_slug: string;
+  prompt: string;
+  selectors: WebBridgeSelectors;
+  network_intercept: WebBridgeNetworkIntercept;
+  human_behavior: WebBridgeHumanBehavior;
+}
+
+export interface WebBridgeOpenTabPayload {
+  adapter_id: string;
+  target_url: string;
+}
+
+export type WebBridgeExecStatus =
+  | "TAB_READY"
+  | "TYPING"
+  | "STREAMING"
+  | "CAPTCHA_REQUIRED"
+  | "LOGIN_REQUIRED"
+  | "RATE_LIMITED"
+  | "FAILED";
+
 export interface PageContextSnapshot {
   title: string;
   url: string;
@@ -153,10 +202,33 @@ export type RuntimeRequestMessage =
       status: "INJECTED" | "AWAITING_USER_ACTION" | "FAILED";
       detail: string;
     }
-  | { type: "CONTENT_CANCEL_SESSION"; sessionId: string };
+  | { type: "CONTENT_CANCEL_SESSION"; sessionId: string }
+  | {
+      type: "WEB_BRIDGE_REPORT_STATUS";
+      requestId: string;
+      adapterId: string;
+      status: WebBridgeExecStatus;
+      detail: string;
+      tabUrl?: string;
+    }
+  | {
+      type: "WEB_BRIDGE_STREAM_CHUNK";
+      requestId: string;
+      adapterId: string;
+      deltaText: string;
+      source: "network_sse" | "dom_observer";
+    }
+  | {
+      type: "WEB_BRIDGE_STREAM_COMPLETED";
+      requestId: string;
+      adapterId: string;
+      finalText: string;
+      source: "network_sse" | "dom_observer";
+    };
 
 export type TabCommandMessage =
   | { type: "EXTRACT_PAGE_CONTEXT" }
   | { type: "DISPATCH_HANDOFF"; dispatch: HandoffDispatchPayload }
+  | { type: "EXECUTE_WEB_BRIDGE"; task: WebBridgeExecutePayload }
   | { type: "TRIGGER_CAPTURE"; sessionId: string }
   | { type: "CLEAR_OVERLAY"; sessionId?: string };

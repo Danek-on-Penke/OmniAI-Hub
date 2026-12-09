@@ -131,12 +131,38 @@ class HandoffService:
 
         self._ext_sockets: dict[WebSocket, HandoffTokenRecord] = {}
         self._on_session_completed: Callable[[str, str, dict[str, Any]], Awaitable[Any]] | None = None
+        self._on_web_bridge_event: (
+            Callable[[str, str, dict[str, Any]], Awaitable[Any]] | None
+        ) = None
 
     def set_pipeline_completion_callback(
         self,
         cb: Callable[[str, str, dict[str, Any]], Awaitable[Any]],
     ) -> None:
         self._on_session_completed = cb
+
+    def set_web_bridge_event_callback(
+        self,
+        cb: Callable[[str, str, dict[str, Any]], Awaitable[Any]],
+    ) -> None:
+        self._on_web_bridge_event = cb
+
+    def connected_client_count(self) -> int:
+        return len(self._ext_sockets)
+
+    async def broadcast_to_extensions(self, envelope: WsEventEnvelope) -> bool:
+        """Push a WsEventEnvelope to all live MV3 extension WebSocket connections."""
+        if not self._ext_sockets:
+            return False
+        encoded = envelope.model_dump_json()
+        delivered = False
+        for ws in list(self._ext_sockets):
+            try:
+                await ws.send_text(encoded)
+                delivered = True
+            except Exception:
+                self._ext_sockets.pop(ws, None)
+        return delivered
 
     @property
     def boot_id(self) -> str:
@@ -958,6 +984,12 @@ class HandoffService:
                         fallback_clipboard=fb_clip,
                         client_id=rec.client_id,
                     )
+        elif (
+            isinstance(evt_type, str)
+            and evt_type.startswith("web_bridge.")
+            and self._on_web_bridge_event is not None
+        ):
+            await self._on_web_bridge_event(rec.client_id, evt_type, payload)
 
     async def shutdown(self) -> None:
         for ws in list(self._ext_sockets):

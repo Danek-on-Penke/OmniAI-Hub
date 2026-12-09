@@ -121,6 +121,7 @@ declare namespace chrome {
     }
     function executeScript<Args extends unknown[], Result = unknown>(injection: {
       target: InjectionTarget;
+      world?: "ISOLATED" | "MAIN";
       files?: string[];
       func?: (...args: Args) => Result;
       args?: Args;

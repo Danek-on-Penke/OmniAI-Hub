@@ -22,6 +22,7 @@ from app.core.models import (
     ObsidianRefItem,
     ProxyPolicy,
     RoutingReceipt,
+    RoutingTransportKind,
     TriageSource,
     utc_now_iso,
 )
@@ -177,6 +178,14 @@ async def get_conversation(
             fb_reason: str | None = None
             if fb_used and "]" in reason_str:
                 fb_reason = reason_str[len("[Fallback:") : reason_str.index("]")].strip()
+            raw_transport = str(rec_raw.get("transport_used") or "api")
+            norm_transport: RoutingTransportKind
+            if raw_transport == "web_extension":
+                norm_transport = "web_extension"
+            elif raw_transport == "web_playwright":
+                norm_transport = "web_playwright"
+            else:
+                norm_transport = "api"
             receipt = RoutingReceipt(
                 id=str(rec_raw["id"]),
                 block_id=BlockId(str(rec_raw["block_id"])),
@@ -210,6 +219,8 @@ async def get_conversation(
                 translation_round_trip=bool(rec_raw.get("translation_round_trip", 0)),
                 translation_skipped_reason=rec_raw.get("translation_skipped_reason"),
                 dlp_redacted_count=int(rec_raw.get("dlp_redacted_count") or 0),
+                transport_used=norm_transport,
+                arbiter_reason=rec_raw.get("arbiter_reason"),
             )
 
         u_raw = usage_by_msg.get(msg_id)

@@ -1,0 +1,52 @@
+schema_version: "1.0"
+id: "kimi_web"
+display_name: "Kimi Moonshot Web"
+base_url: "https://kimi.moonshot.cn/"
+origin_country: "CN"
+tier: "local_free"
+enabled: true
+antibot_strictness: "low"
+models:
+  - slug: "kimi-k1.5-web"
+    display_name: "Kimi k1.5 Long-Thinking (Web)"
+    context_length: 200000
+    quality_rank: 86
+selectors:
+  input:
+    - "div.chat-input-editor[contenteditable='true']"
+    - "div[contenteditable='true']"
+    - "textarea"
+  submit_button:
+    - "div.send-button"
+    - "button[data-testid='msh-chatinput-send-button']"
+    - "button[type='submit']"
+  stop_button:
+    - "button[data-testid='msh-chatinput-stop-button']"
+    - "div.stop-button"
+  response_container:
+    - ".segment-content"
+    - ".markdown-body"
+    - "main article"
+  new_chat_button:
+    - "div.new-chat-btn"
+    - "a[href='/']"
+  captcha_indicators:
+    - "iframe[src*='captcha']"
+    - "[class*='geetest']"
+    - "#cf-turnstile"
+  login_indicators:
+    - "div.login-modal"
+    - "button[class*='login']"
+network_intercept:
+  sse_url_patterns:
+    - "/api/chat/"
+    - "/completion/stream"
+  json_content_paths:
+    - "text"
+    - "choices.0.delta.content"
+human_behavior:
+  typing_mode: "paste_with_jitter"
+  min_delay_ms: 120
+  max_delay_ms: 380
+  cooldown_between_requests_sec: 4
+  max_requests_per_hour: 40

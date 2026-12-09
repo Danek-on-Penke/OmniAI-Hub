@@ -36,6 +36,7 @@ from app.api.routes_providers import router as providers_router
 from app.api.routes_skills import router as skills_router
 from app.api.routes_system import router as system_router
 from app.api.routes_terminal import router as terminal_router
+from app.api.routes_web_bridge import router as web_bridge_router
 from app.api.ws_hub import WsHub, ws_router
 from app.core.approvals import ApprovalService
 from app.core.config import AppSettings, load_settings
@@ -84,6 +85,10 @@ from app.services.translator import (
     TranslatorEngine,
 )
 from app.skills.skill_loader import SkillLoaderService
+from app.web_bridge.adapter_loader import WebAdapterLoader
+from app.web_bridge.arbiter import ChannelArbiter, WebBridgeProviderAdapter
+from app.web_bridge.extension_transport import ExtensionWebBridgeTransport
+from app.web_bridge.playwright_worker import PlaywrightWebBridgeWorker
 
 logger = logging.getLogger("omniai.main")
 
@@ -375,6 +380,33 @@ def create_app(
             )
         )
 
+        web_adapter_loader = WebAdapterLoader(
+            db=db,
+            repo_root=resolved_settings.repo_root,
+            audit=audit,
+        )
+        await web_adapter_loader.sync_builtin_adapters()
+        extension_transport = ExtensionWebBridgeTransport(handoff_service=handoff_service)
+        playwright_worker = PlaywrightWebBridgeWorker(
+            default_user_data_dir=resolved_settings.data_dir / "browser_profile"
+        )
+        channel_arbiter = ChannelArbiter(
+            db=db,
+            loader=web_adapter_loader,
+            extension_transport=extension_transport,
+            playwright_worker=playwright_worker,
+            audit=audit,
+            redactor=redactor,
+            ws_emit=ws_hub.broadcast,
+        )
+        web_bridge_adapter = WebBridgeProviderAdapter(
+            arbiter=channel_arbiter,
+            redactor=redactor,
+            audit=audit,
+        )
+        registry.register_adapter(Contour.WEB_HANDOFF.value, web_bridge_adapter)
+        stage1_router.set_channel_arbiter(channel_arbiter)
+
         translator_service = PromptTranslatorService(
             initial_config=TranslatorConfigState(
                 enabled=resolved_settings.translator_enabled,
@@ -456,6 +488,11 @@ def create_app(
             artifact_store=artifact_store,
             pipeline_runner=pipeline_runner,
             handoff_service=handoff_service,
+            web_adapter_loader=web_adapter_loader,
+            extension_transport=extension_transport,
+            playwright_worker=playwright_worker,
+            channel_arbiter=channel_arbiter,
+            web_bridge_adapter=web_bridge_adapter,
             device_auth=device_auth,
             translator_service=translator_service,
             media_transcriber=media_transcriber,
@@ -549,6 +586,7 @@ def create_app(
     app.include_router(pipelines_router)
     app.include_router(media_router)
     app.include_router(handoff_router)
+    app.include_router(web_bridge_router)
     app.include_router(ws_router)
     app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))
     return app
