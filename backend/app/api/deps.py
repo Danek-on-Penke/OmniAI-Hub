@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from app.core.config import AppSettings
     from app.core.database import AuditLogger, DatabaseManager
     from app.core.device_auth import DeviceAuthService
+    from app.core.gateway_keys import GatewayKeyService
     from app.core.guardrails import GuardrailsEngine
     from app.core.models import GuardrailsConfig, ProvidersRegistryConfig, RoutingMatrixConfig
     from app.core.security import SecretRedactor, SecretVault
@@ -85,6 +86,7 @@ class AppContainer:
     channel_arbiter: ChannelArbiter
     web_bridge_adapter: WebBridgeProviderAdapter
     device_auth: DeviceAuthService
+    gateway_keys: GatewayKeyService
     translator_service: PromptTranslatorService
     media_transcriber: MediaTranscriberService
     providers_cfg: ProvidersRegistryConfig

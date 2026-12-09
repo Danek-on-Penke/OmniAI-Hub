@@ -1630,3 +1630,45 @@ export interface WebBridgeStatusResponse {
   enabled_adapters_count: number;
 }
 
+export type GatewayDefaultProfile =
+  | "auto"
+  | "eco"
+  | "max"
+  | "code"
+  | "balanced"
+  | "eco_first"
+  | "quality_first"
+  | "local_only";
+
+export interface GatewayKeyCreateRequest {
+  name: string;
+  default_profile?: GatewayDefaultProfile;
+  rpm_limit?: number;
+  allow_web_bridge?: boolean;
+}
+
+export interface GatewayKeyInfo {
+  id: string;
+  name: string;
+  key_prefix: string;
+  default_profile: GatewayDefaultProfile;
+  rpm_limit: number;
+  allow_web_bridge: boolean;
+  total_requests: number;
+  total_tokens: number;
+  last_used_at?: string | null;
+  created_at: string;
+  revoked_at?: string | null;
+  is_revoked: boolean;
+}
+
+export interface GatewayKeyCreatedResponse extends GatewayKeyInfo {
+  api_key: string;
+}
+
+export interface GatewayKeyListResponse {
+  items: GatewayKeyInfo[];
+  base_url: string;
+  tailscale_base_urls: string[];
+}
+

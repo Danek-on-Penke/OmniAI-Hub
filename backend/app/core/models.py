@@ -2016,3 +2016,48 @@ class WebBridgeStatusResponse(BaseModel):
     adapters_count: int = 0
     enabled_adapters_count: int = 0
 
+
+GatewayDefaultProfile = Literal[
+    "auto",
+    "eco",
+    "max",
+    "code",
+    "balanced",
+    "eco_first",
+    "quality_first",
+    "local_only",
+]
+
+
+class GatewayKeyCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    default_profile: GatewayDefaultProfile = "balanced"
+    rpm_limit: int = Field(default=60, ge=0, le=10000)
+    allow_web_bridge: bool = False
+
+
+class GatewayKeyInfo(BaseModel):
+    id: str
+    name: str
+    key_prefix: str
+    default_profile: GatewayDefaultProfile
+    rpm_limit: int
+    allow_web_bridge: bool
+    total_requests: int = 0
+    total_tokens: int = 0
+    last_used_at: str | None = None
+    created_at: str
+    revoked_at: str | None = None
+    is_revoked: bool = False
+
+
+class GatewayKeyCreatedResponse(GatewayKeyInfo):
+    api_key: str
+
+
+class GatewayKeyListResponse(BaseModel):
+    items: list[GatewayKeyInfo] = Field(default_factory=list)
+    base_url: str
+    tailscale_base_urls: list[str] = Field(default_factory=list)
+
+

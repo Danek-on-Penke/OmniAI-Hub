@@ -610,8 +610,28 @@ CREATE TABLE IF NOT EXISTS web_bridge_adapters (
 );
 
 -- -----------------------------------------------------------------------------
--- 18. Производительные индексы
+-- 18. OpenAI-совместимый API-шлюз: внешние ключи sk-omni-* (Этап 7A)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS gateway_api_keys (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    key_prefix       TEXT NOT NULL,
+    key_hash         TEXT NOT NULL UNIQUE, -- строго SHA-256 hex (сырой ключ никогда не хранится)
+    default_profile  TEXT NOT NULL DEFAULT 'balanced'
+                     CHECK (default_profile IN ('auto', 'eco', 'max', 'code', 'balanced', 'eco_first', 'quality_first', 'local_only')),
+    rpm_limit        INTEGER NOT NULL DEFAULT 60 CHECK (rpm_limit >= 0 AND rpm_limit <= 10000),
+    allow_web_bridge INTEGER NOT NULL DEFAULT 0 CHECK (allow_web_bridge IN (0, 1)),
+    total_requests   INTEGER NOT NULL DEFAULT 0,
+    total_tokens     INTEGER NOT NULL DEFAULT 0,
+    last_used_at     TEXT,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    revoked_at       TEXT
+);
+
+-- -----------------------------------------------------------------------------
+-- 19. Производительные индексы
+-- -----------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_gateway_api_keys_hash ON gateway_api_keys(key_hash, revoked_at);
 CREATE INDEX IF NOT EXISTS idx_web_bridge_adapters_enabled ON web_bridge_adapters(enabled, is_builtin);
 CREATE INDEX IF NOT EXISTS idx_discovered_models_filter ON discovered_models(provider_id, is_free, tier, enabled);
 CREATE INDEX IF NOT EXISTS idx_provider_key_pool_prov ON provider_key_pool(provider_id, slot_index);

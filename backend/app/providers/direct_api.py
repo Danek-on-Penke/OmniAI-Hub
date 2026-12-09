@@ -15,7 +15,11 @@ from app.core.database import DatabaseManager
 from app.core.models import CircuitState, ProviderHealth, ProviderStatus, ProxyPolicy
 from app.core.security import SecretRedactor, SecretVault
 from app.network.geo_drift import GeoDriftChecker
-from app.network.proxy_router import ProxyConfigError, ProxyRouter
+from app.network.proxy_router import (
+    ProxyConfigError,
+    ProxyRouter,
+    classify_proxy_network_error,
+)
 from app.providers.base import ProviderAdapter, ProviderCallError, StreamChunk
 
 if TYPE_CHECKING:
@@ -226,12 +230,22 @@ class DirectApiAdapter(ProviderAdapter):
         model_slug: str,
         messages: list[dict[str, str]],
         timeout_sec: float = 60.0,
+        raw_openai_messages: list[dict[str, Any]] | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         if not provider.base_url:
             raise ProviderCallError(
                 f"Provider {provider.id!r} missing base_url.",
                 error_code="CONFIG_ERROR",
             )
+
+        is_strict_pinned = bool(
+            provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY or provider.geo_pin_country
+        )
 
         # Pre-flight Geo-Drift check before sending anything for STATIC_PINNED_PROXY
         if provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY:
@@ -255,39 +269,70 @@ class DirectApiAdapter(ProviderAdapter):
                 is_network_error=True,
             ) from exc
 
+        tried_direct_fallback = False
+        if not clients and not is_strict_pinned:
+            tried_direct_fallback = True
+            clients = [
+                await self._proxy_router.get_direct_fallback_client(
+                    provider.id,
+                    timeout_sec=timeout_sec,
+                )
+            ]
+
         endpoint = f"{provider.base_url.rstrip('/')}/chat/completions"
         payload: dict[str, Any] = {
             "model": model_slug,
-            "messages": messages,
+            "messages": raw_openai_messages if raw_openai_messages is not None else messages,
             "stream": True,
         }
+        if temperature is not None:
+            payload["temperature"] = temperature
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        if tools is not None:
+            payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+        if response_format is not None:
+            payload["response_format"] = response_format
         if provider.id not in {"gigachat", "perplexity"}:
             payload["stream_options"] = {"include_usage": True}
 
-        last_network_exc: Exception | None = None
-        for idx, built in enumerate(clients):
-            ordered_keys = await self._resolve_ordered_keys(provider.id, built.client)
-            for key_idx, (key_slot, bearer) in enumerate(ordered_keys):
-                headers: dict[str, str] = {
-                    "Content-Type": "application/json",
-                    "Accept": "text/event-stream",
-                }
-                if bearer:
-                    headers["Authorization"] = f"Bearer {bearer}"
-                if provider.id == "openrouter":
-                    headers["X-Title"] = "OmniAI Hub"
+        last_diag_code = "NETWORK_ERROR"
+        last_diag_msg = f"No healthy network channel available for {provider.id!r}"
 
-                yielded_any = False
-                req_t0 = time.perf_counter()
-                ttft_ms: float | None = None
-                accumulated_chars = 0
-                prompt_tokens_est = max(4, sum(len(m.get("content", "")) for m in messages) // 4)
-                prompt_tokens_final: int | None = None
-                completion_tokens_final: int | None = None
-                reasoning_tokens_final: int | None = None
-                rl_headers: dict[str, str] = {}
+        client_idx = 0
+        while client_idx < len(clients):
+            built = clients[client_idx]
+            using_proxy = built.proxy_policy != ProxyPolicy.DIRECT
+            yielded_any = False
 
-                try:
+            try:
+                ordered_keys = await self._resolve_ordered_keys(provider.id, built.client)
+                for key_idx, (key_slot, bearer) in enumerate(ordered_keys):
+                    headers: dict[str, str] = {
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                    }
+                    if bearer:
+                        headers["Authorization"] = f"Bearer {bearer}"
+                    if provider.id == "openrouter":
+                        headers["X-Title"] = "OmniAI Hub"
+
+                    yielded_any = False
+                    req_t0 = time.perf_counter()
+                    ttft_ms: float | None = None
+                    accumulated_chars = 0
+                    prompt_tokens_est = max(
+                        4,
+                        sum(len(str(m.get("content") or "")) for m in messages) // 4,
+                    )
+                    prompt_tokens_final: int | None = None
+                    completion_tokens_final: int | None = None
+                    reasoning_tokens_final: int | None = None
+                    finish_reason_final = "stop"
+                    rl_headers: dict[str, str] = {}
+
                     async with built.client.stream("POST", endpoint, headers=headers, json=payload) as resp:
                         rl_headers = _extract_ratelimit_headers(resp.headers)
                         if resp.status_code >= 400:
@@ -341,21 +386,42 @@ class DirectApiAdapter(ProviderAdapter):
                             choices = event_obj.get("choices") or []
                             if not choices:
                                 continue
-                            delta = choices[0].get("delta") or {}
+                            choice0 = choices[0]
+                            if isinstance(choice0.get("finish_reason"), str) and choice0["finish_reason"]:
+                                finish_reason_final = str(choice0["finish_reason"])
+                            delta = choice0.get("delta") or {}
                             reasoning_delta = delta.get("reasoning_content")
                             if isinstance(reasoning_delta, str) and reasoning_delta:
                                 if ttft_ms is None:
                                     ttft_ms = round((time.perf_counter() - req_t0) * 1000.0, 2)
                                 yielded_any = True
                                 accumulated_chars += len(reasoning_delta)
-                                yield StreamChunk(delta_text=reasoning_delta, is_reasoning=True)
+                                yield StreamChunk(
+                                    delta_text=reasoning_delta,
+                                    is_reasoning=True,
+                                    key_slot_used=key_slot,
+                                )
                             content_delta = delta.get("content")
                             if isinstance(content_delta, str) and content_delta:
                                 if ttft_ms is None:
                                     ttft_ms = round((time.perf_counter() - req_t0) * 1000.0, 2)
                                 yielded_any = True
                                 accumulated_chars += len(content_delta)
-                                yield StreamChunk(delta_text=content_delta, is_reasoning=False)
+                                yield StreamChunk(
+                                    delta_text=content_delta,
+                                    is_reasoning=False,
+                                    key_slot_used=key_slot,
+                                )
+                            tc_delta = delta.get("tool_calls")
+                            if isinstance(tc_delta, list) and tc_delta:
+                                if ttft_ms is None:
+                                    ttft_ms = round((time.perf_counter() - req_t0) * 1000.0, 2)
+                                yielded_any = True
+                                yield StreamChunk(
+                                    delta_text="",
+                                    tool_calls_delta=tc_delta,
+                                    key_slot_used=key_slot,
+                                )
 
                     if self._circuit_breaker is not None:
                         await self._circuit_breaker.record_key_success(provider.id, key_slot)
@@ -369,30 +435,72 @@ class DirectApiAdapter(ProviderAdapter):
                             else max(1, accumulated_chars // 4)
                         ),
                         reasoning_tokens=reasoning_tokens_final,
-                        finish_reason="stop",
+                        finish_reason=finish_reason_final,
                         rate_limit_headers=rl_headers,
                         key_slot_used=key_slot,
                         ttft_ms=ttft_ms if ttft_ms is not None else round((time.perf_counter() - req_t0) * 1000.0, 2),
                     )
                     return
-                except (httpx.ProxyError, httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout) as exc:
-                    last_network_exc = exc
-                    if (
-                        not yielded_any
-                        and provider.proxy_policy == ProxyPolicy.PROXY_POOL
-                        and idx + 1 < len(clients)
-                    ):
-                        break
-                    safe_msg = self._redactor.redact(f"{type(exc).__name__}: {exc}")
-                    raise ProviderCallError(
-                        safe_msg,
-                        error_code="NETWORK_ERROR",
-                        is_network_error=True,
-                    ) from exc
+            except ProviderCallError:
+                raise
+            except Exception as exc:
+                is_recoverable, diag_code, diag_msg = classify_proxy_network_error(
+                    exc,
+                    using_proxy=using_proxy,
+                )
+                if not is_recoverable:
+                    raise
+                safe_diag_msg = self._redactor.redact(diag_msg)
+                last_diag_code = diag_code
+                last_diag_msg = safe_diag_msg
 
-        if last_network_exc is not None:
-            safe_msg = self._redactor.redact(f"{type(last_network_exc).__name__}: {last_network_exc}")
-            raise ProviderCallError(safe_msg, error_code="NETWORK_ERROR", is_network_error=True)
+                has_next_pool = client_idx + 1 < len(clients)
+                can_direct_fallback = (
+                    not has_next_pool
+                    and using_proxy
+                    and not is_strict_pinned
+                    and not tried_direct_fallback
+                )
+
+                if using_proxy:
+                    if has_next_pool:
+                        fallback_label = clients[client_idx + 1].endpoint_label
+                    elif can_direct_fallback:
+                        fallback_label = "DIRECT"
+                    else:
+                        fallback_label = "WATERFALL_NEXT_PROVIDER"
+                    await self._proxy_router.report_proxy_failure(
+                        built,
+                        error_code=diag_code,
+                        reason=safe_diag_msg,
+                        fallback_target=fallback_label,
+                    )
+
+                if not yielded_any and (has_next_pool or can_direct_fallback):
+                    if can_direct_fallback:
+                        tried_direct_fallback = True
+                        clients.append(
+                            await self._proxy_router.get_direct_fallback_client(
+                                provider.id,
+                                timeout_sec=timeout_sec,
+                            )
+                        )
+                    client_idx += 1
+                    continue
+
+                raise ProviderCallError(
+                    safe_diag_msg,
+                    error_code=diag_code,
+                    is_network_error=True,
+                ) from exc
+
+            client_idx += 1
+
+        raise ProviderCallError(
+            self._redactor.redact(last_diag_msg),
+            error_code=last_diag_code,
+            is_network_error=True,
+        )
 
     async def ping(
         self,
@@ -402,6 +510,9 @@ class DirectApiAdapter(ProviderAdapter):
         t0 = time.perf_counter()
         egress_country: str | None = None
         egress_ip: str | None = None
+        is_strict_pinned = bool(
+            provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY or provider.geo_pin_country
+        )
 
         if provider.proxy_policy == ProxyPolicy.STATIC_PINNED_PROXY and provider.proxy_profile_id:
             geo = await self._geo_checker.check_profile(provider.proxy_profile_id, force=True)
@@ -417,26 +528,31 @@ class DirectApiAdapter(ProviderAdapter):
             elapsed = int((time.perf_counter() - t0) * 1000)
             return False, ProviderHealth.UNAVAILABLE, elapsed, str(exc), egress_country, egress_ip
 
+        tried_direct_fallback = False
+        if not clients and not is_strict_pinned:
+            tried_direct_fallback = True
+            clients = [await self._proxy_router.get_direct_fallback_client(provider.id, timeout_sec=10.0)]
+
+        if not clients:
+            elapsed = int((time.perf_counter() - t0) * 1000)
+            return False, ProviderHealth.UNAVAILABLE, elapsed, "No proxy nodes available", egress_country, egress_ip
+
         if not provider.base_url:
             elapsed = int((time.perf_counter() - t0) * 1000)
             return False, ProviderHealth.UNAVAILABLE, elapsed, "Missing base_url", egress_country, egress_ip
 
         probe_url = f"{provider.base_url.rstrip('/')}/models"
-        headers: dict[str, str] = {}
-        try:
-            ordered_keys = await self._resolve_ordered_keys(provider.id, clients[0].client)
-            token = ordered_keys[0][1]
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-        except ProviderCallError as exc:
-            if exc.error_code == "AUTH_MISSING":
-                elapsed = int((time.perf_counter() - t0) * 1000)
-                return False, ProviderHealth.UNAVAILABLE, elapsed, "API key not configured", egress_country, egress_ip
-            elapsed = int((time.perf_counter() - t0) * 1000)
-            return False, ProviderHealth.UNAVAILABLE, elapsed, self._redactor.redact(exc.message), egress_country, egress_ip
-
-        for idx, built in enumerate(clients):
+        client_idx = 0
+        while client_idx < len(clients):
+            built = clients[client_idx]
+            using_proxy = built.proxy_policy != ProxyPolicy.DIRECT
             try:
+                headers: dict[str, str] = {}
+                ordered_keys = await self._resolve_ordered_keys(provider.id, built.client)
+                token = ordered_keys[0][1]
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+
                 resp = await built.client.get(probe_url, headers=headers)
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code in (401, 403):
@@ -444,18 +560,39 @@ class DirectApiAdapter(ProviderAdapter):
                 if resp.status_code < 500:
                     return True, ProviderHealth.HEALTHY, elapsed, f"Reachable (HTTP {resp.status_code})", egress_country, egress_ip
                 return False, ProviderHealth.DEGRADED, elapsed, f"Upstream HTTP {resp.status_code}", egress_country, egress_ip
-            except (httpx.ProxyError, httpx.ConnectTimeout, httpx.ConnectError) as exc:
-                if provider.proxy_policy == ProxyPolicy.PROXY_POOL and idx + 1 < len(clients):
+            except ProviderCallError as exc:
+                elapsed = int((time.perf_counter() - t0) * 1000)
+                if exc.error_code == "AUTH_MISSING":
+                    return False, ProviderHealth.UNAVAILABLE, elapsed, "API key not configured", egress_country, egress_ip
+                return False, ProviderHealth.UNAVAILABLE, elapsed, self._redactor.redact(exc.message), egress_country, egress_ip
+            except Exception as exc:
+                is_rec, diag_code, diag_msg = classify_proxy_network_error(exc, using_proxy=using_proxy)
+                if not is_rec:
+                    raise
+                safe_diag = self._redactor.redact(diag_msg)
+                has_next_pool = client_idx + 1 < len(clients)
+                can_direct = not has_next_pool and using_proxy and not is_strict_pinned and not tried_direct_fallback
+                if using_proxy:
+                    await self._proxy_router.report_proxy_failure(
+                        built,
+                        error_code=diag_code,
+                        reason=safe_diag,
+                        fallback_target=(
+                            clients[client_idx + 1].endpoint_label
+                            if has_next_pool
+                            else ("DIRECT" if can_direct else "NONE")
+                        ),
+                    )
+                if has_next_pool or can_direct:
+                    if can_direct:
+                        tried_direct_fallback = True
+                        clients.append(
+                            await self._proxy_router.get_direct_fallback_client(provider.id, timeout_sec=10.0)
+                        )
+                    client_idx += 1
                     continue
                 elapsed = int((time.perf_counter() - t0) * 1000)
-                return (
-                    False,
-                    ProviderHealth.UNAVAILABLE,
-                    elapsed,
-                    self._redactor.redact(f"{type(exc).__name__}: {exc}"),
-                    egress_country,
-                    egress_ip,
-                )
+                return False, ProviderHealth.UNAVAILABLE, elapsed, safe_diag, egress_country, egress_ip
 
         elapsed = int((time.perf_counter() - t0) * 1000)
         return False, ProviderHealth.UNAVAILABLE, elapsed, "No proxy nodes available", egress_country, egress_ip

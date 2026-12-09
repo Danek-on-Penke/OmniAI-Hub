@@ -52,6 +52,13 @@ def _is_handoff_scoped_path(path: str) -> bool:
     return path == "/api/v1/handoff/ws" or path.startswith("/api/v1/handoff/")
 
 
+def _is_openai_compat_path(path: str) -> bool:
+    return path == "/v1" or path.startswith("/v1/")
+
+
+_ALLOWED_IDE_ORIGIN_SCHEMES = ("vscode-webview://", "vscode-file://", "app://", "file://")
+
+
 def _is_origin_allowed(
     *,
     origin: str,
@@ -82,6 +89,10 @@ def _is_origin_allowed(
                 )
             ):
                 return True
+    if scope_type == "http" and _is_openai_compat_path(path):
+        orig_low = origin.strip().lower()
+        if orig_low.startswith(_ALLOWED_IDE_ORIGIN_SCHEMES):
+            return True
     ext_id = extract_chrome_extension_id(origin)
     if ext_id is None:
         return False
@@ -122,6 +133,38 @@ async def _send_http_error(
     message: str,
 ) -> None:
     payload = ErrorResponse(error_code=error_code, message=message).model_dump_json().encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(payload)).encode("ascii")),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": payload})
+
+
+async def _send_openai_http_error(
+    send: Any,
+    status_code: int,
+    *,
+    message: str,
+    error_type: str = "invalid_request_error",
+    code: str = "invalid_api_key",
+) -> None:
+    payload = json.dumps(
+        {
+            "error": {
+                "message": message,
+                "type": error_type,
+                "param": None,
+                "code": code,
+            }
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
     await send(
         {
             "type": "http.response.start",
@@ -346,71 +389,106 @@ class GatewaySecurityMiddleware:
                     scope["omniai_device"] = device_rec
 
             if not is_admin and device_rec is None:
-                handoff_rec = (
-                    container.handoff_service.validate_handoff_token(presented_token)
-                    if presented_token
+                gateway_key_rec = (
+                    await container.gateway_keys.authenticate_key(presented_token)
+                    if presented_token and presented_token.startswith("sk-omni-")
                     else None
                 )
-                if handoff_rec is not None:
-                    if not _is_handoff_scoped_path(path):
+                if gateway_key_rec is not None:
+                    if scope_type != "http" or not _is_openai_compat_path(path):
                         await container.audit.log_event(
                             event_type="AUTH_FAILURE",
                             actor="gateway_middleware",
                             severity=AuditSeverity.SECURITY_BLOCK,
-                            target_type="handoff_client",
-                            target_id=handoff_rec.client_id,
-                            payload={"reason": "handoff_scope_forbidden", "path": path, "method": method},
+                            target_type="gateway_api_key",
+                            target_id=gateway_key_rec.id,
+                            payload={"reason": "gateway_key_scope_forbidden", "path": path, "method": method},
                         )
                         if scope_type == "http":
                             await _send_http_error(
                                 send,
                                 403,
-                                "HANDOFF_SCOPE_FORBIDDEN",
-                                "Scoped handoff token is restricted to /api/v1/handoff/* endpoints.",
+                                "GATEWAY_KEY_SCOPE_FORBIDDEN",
+                                "External sk-omni-* API key is restricted to /v1/* OpenAI endpoints.",
                             )
                         else:
-                            await _reject_ws(send, scope, 403, 4403, "Handoff scope forbidden")
+                            await _reject_ws(send, scope, 403, 4403, "Gateway key scope forbidden")
                         return
+                    scope["omniai_gateway_key"] = gateway_key_rec
+                else:
+                    handoff_rec = (
+                        container.handoff_service.validate_handoff_token(presented_token)
+                        if presented_token
+                        else None
+                    )
+                    if handoff_rec is not None:
+                        if not _is_handoff_scoped_path(path):
+                            await container.audit.log_event(
+                                event_type="AUTH_FAILURE",
+                                actor="gateway_middleware",
+                                severity=AuditSeverity.SECURITY_BLOCK,
+                                target_type="handoff_client",
+                                target_id=handoff_rec.client_id,
+                                payload={"reason": "handoff_scope_forbidden", "path": path, "method": method},
+                            )
+                            if scope_type == "http":
+                                await _send_http_error(
+                                    send,
+                                    403,
+                                    "HANDOFF_SCOPE_FORBIDDEN",
+                                    "Scoped handoff token is restricted to /api/v1/handoff/* endpoints.",
+                                )
+                            else:
+                                await _reject_ws(send, scope, 403, 4403, "Handoff scope forbidden")
+                            return
 
-                    ext_id = extract_chrome_extension_id(origin)
-                    if ext_id is not None and ext_id != handoff_rec.pinned_extension_id:
+                        ext_id = extract_chrome_extension_id(origin)
+                        if ext_id is not None and ext_id != handoff_rec.pinned_extension_id:
+                            await container.audit.log_event(
+                                event_type="ORIGIN_BLOCKED",
+                                actor="gateway_middleware",
+                                severity=AuditSeverity.SECURITY_BLOCK,
+                                target_type="handoff_client",
+                                target_id=handoff_rec.client_id,
+                                payload={"reason": "pinned_extension_mismatch", "origin_ext_id": ext_id},
+                            )
+                            if scope_type == "http":
+                                await _send_http_error(
+                                    send,
+                                    403,
+                                    "ORIGIN_BLOCKED",
+                                    "Extension Origin does not match token pinned_extension_id.",
+                                )
+                            else:
+                                await _reject_ws(send, scope, 403, 4403, "Origin mismatch")
+                            return
+
+                        scope["omniai_handoff_client"] = handoff_rec
+                    else:
                         await container.audit.log_event(
-                            event_type="ORIGIN_BLOCKED",
+                            event_type="AUTH_FAILURE",
                             actor="gateway_middleware",
                             severity=AuditSeverity.SECURITY_BLOCK,
-                            target_type="handoff_client",
-                            target_id=handoff_rec.client_id,
-                            payload={"reason": "pinned_extension_mismatch", "origin_ext_id": ext_id},
+                            payload={"path": path, "method": method, "has_token": bool(presented_token)},
                         )
-                        if scope_type == "http":
+                        if scope_type == "http" and _is_openai_compat_path(path):
+                            await _send_openai_http_error(
+                                send,
+                                401,
+                                message="Incorrect or revoked API key provided. Generate a valid sk-omni-* key in OmniAI Hub Settings.",
+                                error_type="invalid_request_error",
+                                code="invalid_api_key",
+                            )
+                        elif scope_type == "http":
                             await _send_http_error(
                                 send,
-                                403,
-                                "ORIGIN_BLOCKED",
-                                "Extension Origin does not match token pinned_extension_id.",
+                                401,
+                                "UNAUTHORIZED",
+                                "Missing or invalid per-boot Bearer token.",
                             )
                         else:
-                            await _reject_ws(send, scope, 403, 4403, "Origin mismatch")
+                            await _reject_ws(send, scope, 401, 4401, "Unauthorized")
                         return
-
-                    scope["omniai_handoff_client"] = handoff_rec
-                else:
-                    await container.audit.log_event(
-                        event_type="AUTH_FAILURE",
-                        actor="gateway_middleware",
-                        severity=AuditSeverity.SECURITY_BLOCK,
-                        payload={"path": path, "method": method, "has_token": bool(presented_token)},
-                    )
-                    if scope_type == "http":
-                        await _send_http_error(
-                            send,
-                            401,
-                            "UNAUTHORIZED",
-                            "Missing or invalid per-boot Bearer token.",
-                        )
-                    else:
-                        await _reject_ws(send, scope, 401, 4401, "Unauthorized")
-                    return
 
         # Inject CORS allow-origin header onto valid HTTP responses when Origin is allowed.
         if scope_type == "http" and origin is not None:

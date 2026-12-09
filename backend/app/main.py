@@ -25,10 +25,12 @@ from app.api.routes_approvals import router as approvals_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_chat import router as chat_router
 from app.api.routes_conversations import router as conversations_router
+from app.api.routes_gateway_keys import router as gateway_keys_router
 from app.api.routes_handoff import router as handoff_router
 from app.api.routes_mcp import router as mcp_router
 from app.api.routes_media import router as media_router
 from app.api.routes_memory import router as memory_router
+from app.api.routes_openai_compat import router as openai_compat_router
 from app.api.routes_orchestrator import router as orchestrator_router
 from app.api.routes_pipelines import router as pipelines_router
 from app.api.routes_projects import router as projects_router
@@ -42,6 +44,7 @@ from app.core.approvals import ApprovalService
 from app.core.config import AppSettings, load_settings
 from app.core.database import AuditLogger, DatabaseManager
 from app.core.device_auth import DeviceAuthService
+from app.core.gateway_keys import GatewayKeyService
 from app.core.guardrails import GuardrailsEngine
 from app.core.logging import configure_logging, shutdown_logging
 from app.core.models import AuditSeverity, Contour, ErrorResponse
@@ -167,12 +170,18 @@ def create_app(
             port=resolved_settings.port,
         )
         await device_auth.ensure_tunnel_boot_state()
+        gateway_keys = GatewayKeyService(
+            db=db,
+            audit=audit,
+            redactor=redactor,
+        )
         ws_hub = WsHub(redactor=redactor)
         proxy_router = ProxyRouter(
             db=db,
             vault=vault,
             redactor=redactor,
             transport_factory=proxy_transport_factory,
+            audit=audit,
         )
         geo_endpoint = (
             geo_check_endpoint_override
@@ -494,6 +503,7 @@ def create_app(
             channel_arbiter=channel_arbiter,
             web_bridge_adapter=web_bridge_adapter,
             device_auth=device_auth,
+            gateway_keys=gateway_keys,
             translator_service=translator_service,
             media_transcriber=media_transcriber,
             providers_cfg=providers_cfg,
@@ -587,6 +597,8 @@ def create_app(
     app.include_router(media_router)
     app.include_router(handoff_router)
     app.include_router(web_bridge_router)
+    app.include_router(gateway_keys_router)
+    app.include_router(openai_compat_router)
     app.include_router(ws_router)
     app.router.routes.append(Route("/mcp", endpoint=_LocalMcpRouteApp()))
     return app

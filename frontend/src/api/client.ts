@@ -27,6 +27,10 @@ import type {
   DiscoveredModelTier,
   ErrorResponse,
   EscalateRequest,
+  GatewayKeyCreatedResponse,
+  GatewayKeyCreateRequest,
+  GatewayKeyInfo,
+  GatewayKeyListResponse,
   GeoCheckResult,
   HandoffClientInfo,
   HandoffSession,
@@ -1249,6 +1253,27 @@ export class HubApiClient {
     return this.request<WebAdapterOpenTabResponse>(
       `/web-bridge/adapters/${encodeURIComponent(adapterId)}/open-tab`,
       { method: "POST" },
+    );
+  }
+
+  // Stage 7A: External OpenAI-Compatible Gateway API Keys (sk-omni-*)
+  listGatewayKeys(): Promise<GatewayKeyListResponse> {
+    return this.request<GatewayKeyListResponse>("/gateway/keys");
+  }
+
+  createGatewayKey(
+    body: GatewayKeyCreateRequest,
+  ): Promise<GatewayKeyCreatedResponse> {
+    return this.request<GatewayKeyCreatedResponse>("/gateway/keys", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  revokeGatewayKey(keyId: string): Promise<GatewayKeyInfo> {
+    return this.request<GatewayKeyInfo>(
+      `/gateway/keys/${encodeURIComponent(keyId)}`,
+      { method: "DELETE" },
     );
   }
 }

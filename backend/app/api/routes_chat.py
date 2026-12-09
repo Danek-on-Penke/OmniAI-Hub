@@ -27,6 +27,7 @@ from app.core.models import (
     MegapromptPrepareResponse,
     ProviderModel,
     ProviderStatus,
+    ProxyPolicy,
     RoutingReceipt,
     TriageSource,
     WsDirection,
@@ -35,6 +36,7 @@ from app.core.models import (
 )
 from app.core.security import PathSecurityError
 from app.memory.embeddings import estimate_tokens
+from app.network.proxy_router import classify_proxy_network_error
 from app.providers.base import ProviderCallError
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
 from app.services.translator import is_native_russian_model
@@ -295,31 +297,46 @@ async def _stream_chat_task(
                         messages=dispatch_history,
                     )
 
-                async for chunk in stream_iter:
-                    if chunk.delta_text:
-                        if first_token_ms is None:
-                            first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
-                        accumulated.append(chunk.delta_text)
-                        await container.ws_hub.broadcast(
-                            WsDirection.SERVER_TO_CLIENT,
-                            WsEventType.CHAT_DELTA,
-                            {
-                                "conversation_id": conversation_id,
-                                "message_id": assistant_message_id,
-                                "delta_text": chunk.delta_text,
-                                "is_reasoning": chunk.is_reasoning,
-                            },
-                        )
-                    if chunk.ttft_ms is not None:
-                        first_token_ms = chunk.ttft_ms
-                    if chunk.key_slot_used is not None:
-                        used_key_slot = chunk.key_slot_used
-                    if chunk.prompt_tokens is not None:
-                        prompt_tokens = chunk.prompt_tokens
-                    if chunk.completion_tokens is not None:
-                        completion_tokens = chunk.completion_tokens
-                    if chunk.reasoning_tokens is not None:
-                        reasoning_tokens = chunk.reasoning_tokens
+                try:
+                    async for chunk in stream_iter:
+                        if chunk.delta_text:
+                            if first_token_ms is None:
+                                first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
+                            accumulated.append(chunk.delta_text)
+                            await container.ws_hub.broadcast(
+                                WsDirection.SERVER_TO_CLIENT,
+                                WsEventType.CHAT_DELTA,
+                                {
+                                    "conversation_id": conversation_id,
+                                    "message_id": assistant_message_id,
+                                    "delta_text": chunk.delta_text,
+                                    "is_reasoning": chunk.is_reasoning,
+                                },
+                            )
+                        if chunk.ttft_ms is not None:
+                            first_token_ms = chunk.ttft_ms
+                        if chunk.key_slot_used is not None:
+                            used_key_slot = chunk.key_slot_used
+                        if chunk.prompt_tokens is not None:
+                            prompt_tokens = chunk.prompt_tokens
+                        if chunk.completion_tokens is not None:
+                            completion_tokens = chunk.completion_tokens
+                        if chunk.reasoning_tokens is not None:
+                            reasoning_tokens = chunk.reasoning_tokens
+                except ProviderCallError:
+                    raise
+                except Exception as raw_net_exc:
+                    is_rec, diag_code, diag_msg = classify_proxy_network_error(
+                        raw_net_exc,
+                        using_proxy=current_route.provider.proxy_policy != ProxyPolicy.DIRECT,
+                    )
+                    if is_rec:
+                        raise ProviderCallError(
+                            diag_msg,
+                            error_code=diag_code,
+                            is_network_error=True,
+                        ) from raw_net_exc
+                    raise
 
                 if isinstance(adapter, WebBridgeProviderAdapter):
                     wb_meta = adapter.last_execution_meta.pop(assistant_message_id, None)

@@ -13,7 +13,7 @@ _PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----",
     re.MULTILINE,
 )
-_OPENAI_KEY_RE = re.compile(r"\bsk-(?:proj-|svcacct-|live-|test-)?[A-Za-z0-9_-]{20,}\b")
+_OPENAI_KEY_RE = re.compile(r"\bsk-(?:proj-|svcacct-|live-|test-|omni-)?[A-Za-z0-9_-]{20,}\b")
 _ANTHROPIC_KEY_RE = re.compile(r"\bsk-ant-[A-Za-z0-9_-]{16,}\b")
 _GROQ_KEY_RE = re.compile(r"\bgsk_[A-Za-z0-9]{16,}\b")
 _GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")

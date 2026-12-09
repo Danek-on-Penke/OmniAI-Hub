@@ -23,7 +23,11 @@ import {
   Workflow,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useHubStore, type MainView } from "../store/useHubStore";
+import {
+  useHubStore,
+  type MainView,
+  type SettingsTab,
+} from "../store/useHubStore";
 import type {
   ConversationSummary,
   LlmOpsAnalytics,
@@ -49,7 +53,7 @@ interface SidebarProps {
   onCreateConversation: () => void;
   onDeleteConversation: (id: string) => void;
   onResetCircuit: (providerId: string) => void;
-  onOpenSettings: (tab?: "providers" | "proxies" | "extension" | "appearance" | "profile") => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
   userInitials?: string;
   userDisplayName?: string;
   activeNodeLabel?: string;

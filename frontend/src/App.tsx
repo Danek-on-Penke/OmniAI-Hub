@@ -707,6 +707,12 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const gatewayKeysQuery = useQuery({
+    queryKey: ["gateway-keys"],
+    queryFn: () => apiClient!.listGatewayKeys(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
   const switchNode = useCallback(
     async (nodeId: string) => {
       let nextCreds: SessionCredentials | null = null;
@@ -1543,6 +1549,20 @@ export function App() {
           ]);
         }}
         onTestWebAdapter={(adapterId) => apiClient.testWebAdapter(adapterId)}
+        gatewayKeysData={gatewayKeysQuery.data}
+        onCreateGatewayKey={async (body) => {
+          const res = await apiClient.createGatewayKey(body);
+          await queryClient.invalidateQueries({ queryKey: ["gateway-keys"] });
+          return res;
+        }}
+        onRevokeGatewayKey={async (keyId) => {
+          const res = await apiClient.revokeGatewayKey(keyId);
+          await queryClient.invalidateQueries({ queryKey: ["gateway-keys"] });
+          return res;
+        }}
+        onRefreshGatewayKeys={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["gateway-keys"] });
+        }}
       />
       </div>
     </div>

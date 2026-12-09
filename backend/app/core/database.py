@@ -233,6 +233,7 @@ class DatabaseManager:
             await self._migrate_stage5b_columns_and_tables(conn)
             await self._migrate_stage6a_catalog_and_multikey(conn)
             await self._migrate_stage6b_web_bridge(conn)
+            await self._migrate_stage7a_gateway_keys(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
@@ -704,6 +705,33 @@ class DatabaseManager:
                 "UPDATE web_bridge_settings SET playwright_user_data_dir = ? WHERE id = 'default';",
                 (default_profile_dir,),
             )
+        await conn.commit()
+
+    @staticmethod
+    async def _migrate_stage7a_gateway_keys(conn: aiosqlite.Connection) -> None:
+        """Idempotently add Stage 7A gateway_api_keys table and lookup index."""
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS gateway_api_keys (
+                id               TEXT PRIMARY KEY,
+                name             TEXT NOT NULL,
+                key_prefix       TEXT NOT NULL,
+                key_hash         TEXT NOT NULL UNIQUE,
+                default_profile  TEXT NOT NULL DEFAULT 'balanced'
+                                 CHECK (default_profile IN ('auto', 'eco', 'max', 'code', 'balanced', 'eco_first', 'quality_first', 'local_only')),
+                rpm_limit        INTEGER NOT NULL DEFAULT 60 CHECK (rpm_limit >= 0 AND rpm_limit <= 10000),
+                allow_web_bridge INTEGER NOT NULL DEFAULT 0 CHECK (allow_web_bridge IN (0, 1)),
+                total_requests   INTEGER NOT NULL DEFAULT 0,
+                total_tokens     INTEGER NOT NULL DEFAULT 0,
+                last_used_at     TEXT,
+                created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                revoked_at       TEXT
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_gateway_api_keys_hash ON gateway_api_keys(key_hash, revoked_at);"
+        )
         await conn.commit()
 
     @staticmethod

@@ -26,6 +26,7 @@ tags:
   - name: Browser Handoff
   - name: LLMOps
   - name: Media & Transcription
+  - name: OpenAI Gateway
 
 paths:
   /health:
@@ -2252,6 +2253,132 @@ paths:
         "404":
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/v1/gateway/keys:
+    get:
+      tags: [OpenAI Gateway]
+      summary: Список внешних ключей API (sk-omni-*) и доступных Base URL шлюза
+      responses:
+        "200":
+          description: Список ключей и Base URL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKeyListResponse" }
+    post:
+      tags: [OpenAI Gateway]
+      summary: Создать новый внешний ключ sk-omni-* для OpenAI-совместимого шлюза (показывается однократно)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GatewayKeyCreateRequest" }
+      responses:
+        "201":
+          description: Ключ создан (в БД сохранён только SHA-256 хэш)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKeyCreatedResponse" }
+
+  /api/v1/gateway/keys/{key_id}:
+    delete:
+      tags: [OpenAI Gateway]
+      summary: Мгновенно отозвать внешний ключ sk-omni-*
+      parameters:
+        - in: path
+          name: key_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ключ отозван
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayKeyInfo" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /v1/models:
+    get:
+      tags: [OpenAI Gateway]
+      summary: OpenAI-совместимый список моделей (виртуальные omni/* и активный каталог)
+      security:
+        - BootBearerAuth: []
+        - GatewayKeyAuth: []
+      responses:
+        "200":
+          description: Список моделей в формате OpenAI List
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIModelListResponse" }
+        "401":
+          description: Неверный или отозванный API-ключ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+
+  /v1/chat/completions:
+    post:
+      tags: [OpenAI Gateway]
+      summary: OpenAI-совместимый endpoint chat completions (stream и non-stream) с DLP и Self-Healing Proxy
+      security:
+        - BootBearerAuth: []
+        - GatewayKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenAIChatCompletionRequest" }
+      responses:
+        "200":
+          description: JSON completion или SSE stream (text/event-stream) с [DONE]
+          headers:
+            X-OmniAI-Provider:
+              schema: { type: string }
+              description: Идентификатор выбранного провайдера
+            X-OmniAI-Model:
+              schema: { type: string }
+              description: Идентификатор выбранной модели
+            X-OmniAI-Transport:
+              schema: { type: string }
+              description: Использованный транспорт (api, web_extension, web_playwright)
+            X-OmniAI-Key-Slot:
+              schema: { type: string }
+              description: Использованный слот ключа (key_1, key_2, n/a)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIChatCompletionResponse" }
+            text/event-stream:
+              schema: { type: string }
+        "401":
+          description: Неверный или отозванный API-ключ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+        "403":
+          description: Контур запрещён политикой ключа
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+        "404":
+          description: Запрошенная модель не найдена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+        "429":
+          description: Превышен RPM лимит ключа или квоты апстрима
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+        "502":
+          description: Ошибка апстрима или сети после фэйловера
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+        "503":
+          description: Нет доступных маршрутов
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenAIErrorResponse" }
+
 components:
   securitySchemes:
     BootBearerAuth:
@@ -2262,6 +2389,10 @@ components:
       type: http
       scheme: bearer
       description: Scoped Bearer token для сопряжённого расширения браузера
+    GatewayKeyAuth:
+      type: http
+      scheme: bearer
+      description: Внешний API-ключ sk-omni-* с правом доступа только к /v1/* OpenAI endpoints
 
   responses:
     ErrorResponse:
@@ -4022,3 +4153,179 @@ components:
         settings: { $ref: "#/components/schemas/WebBridgeSettingsPayload" }
         adapters_count: { type: integer }
         enabled_adapters_count: { type: integer }
+
+    GatewayDefaultProfile:
+      type: string
+      enum: [auto, eco, max, code, balanced, eco_first, quality_first, local_only]
+
+    GatewayKeyCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        default_profile: { $ref: "#/components/schemas/GatewayDefaultProfile" }
+        rpm_limit: { type: integer, minimum: 0, maximum: 10000, default: 60 }
+        allow_web_bridge: { type: boolean, default: false }
+
+    GatewayKeyInfo:
+      type: object
+      required:
+        - id
+        - name
+        - key_prefix
+        - default_profile
+        - rpm_limit
+        - allow_web_bridge
+        - total_requests
+        - total_tokens
+        - created_at
+        - is_revoked
+      properties:
+        id: { type: string }
+        name: { type: string }
+        key_prefix: { type: string }
+        default_profile: { $ref: "#/components/schemas/GatewayDefaultProfile" }
+        rpm_limit: { type: integer }
+        allow_web_bridge: { type: boolean }
+        total_requests: { type: integer }
+        total_tokens: { type: integer }
+        last_used_at: { type: [string, "null"] }
+        created_at: { type: string }
+        revoked_at: { type: [string, "null"] }
+        is_revoked: { type: boolean }
+
+    GatewayKeyCreatedResponse:
+      type: object
+      required:
+        - id
+        - name
+        - key_prefix
+        - default_profile
+        - rpm_limit
+        - allow_web_bridge
+        - total_requests
+        - total_tokens
+        - created_at
+        - is_revoked
+        - api_key
+      properties:
+        id: { type: string }
+        name: { type: string }
+        key_prefix: { type: string }
+        default_profile: { $ref: "#/components/schemas/GatewayDefaultProfile" }
+        rpm_limit: { type: integer }
+        allow_web_bridge: { type: boolean }
+        total_requests: { type: integer }
+        total_tokens: { type: integer }
+        last_used_at: { type: [string, "null"] }
+        created_at: { type: string }
+        revoked_at: { type: [string, "null"] }
+        is_revoked: { type: boolean }
+        api_key: { type: string }
+
+    GatewayKeyListResponse:
+      type: object
+      required: [items, base_url, tailscale_base_urls]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayKeyInfo" }
+        base_url: { type: string }
+        tailscale_base_urls:
+          type: array
+          items: { type: string }
+
+    OpenAIModelItem:
+      type: object
+      required: [id, object, created, owned_by]
+      properties:
+        id: { type: string }
+        object: { type: string, enum: [model] }
+        created: { type: integer }
+        owned_by: { type: string }
+        description: { type: string }
+
+    OpenAIModelListResponse:
+      type: object
+      required: [object, data]
+      properties:
+        object: { type: string, enum: [list] }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/OpenAIModelItem" }
+
+    OpenAIChatCompletionRequest:
+      type: object
+      required: [messages]
+      additionalProperties: true
+      properties:
+        model: { type: string, default: "omni/auto" }
+        messages:
+          type: array
+          minItems: 1
+          items: { type: object }
+        stream: { type: boolean, default: false }
+        stream_options: { type: [object, "null"] }
+        temperature: { type: [number, "null"], minimum: 0.0, maximum: 2.0 }
+        max_tokens: { type: [integer, "null"], minimum: 1 }
+        max_completion_tokens: { type: [integer, "null"], minimum: 1 }
+        tools:
+          type: [array, "null"]
+          items: { type: object }
+        tool_choice: {}
+        response_format: { type: [object, "null"] }
+
+    OpenAIChatCompletionChoiceMessage:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string }
+        content: { type: [string, "null"] }
+        reasoning_content: { type: [string, "null"] }
+        tool_calls:
+          type: array
+          items: { type: object }
+
+    OpenAIChatCompletionChoice:
+      type: object
+      required: [index, message, finish_reason]
+      properties:
+        index: { type: integer }
+        message: { $ref: "#/components/schemas/OpenAIChatCompletionChoiceMessage" }
+        finish_reason: { type: [string, "null"] }
+
+    OpenAIUsage:
+      type: object
+      required: [prompt_tokens, completion_tokens, total_tokens]
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+
+    OpenAIChatCompletionResponse:
+      type: object
+      required: [id, object, created, model, choices, usage]
+      properties:
+        id: { type: string }
+        object: { type: string, enum: [chat.completion] }
+        created: { type: integer }
+        model: { type: string }
+        choices:
+          type: array
+          items: { $ref: "#/components/schemas/OpenAIChatCompletionChoice" }
+        usage: { $ref: "#/components/schemas/OpenAIUsage" }
+
+    OpenAIErrorDetail:
+      type: object
+      required: [message, type]
+      properties:
+        message: { type: string }
+        type: { type: string }
+        param: { type: [string, "null"] }
+        code: { type: [string, "null"] }
+
+    OpenAIErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/OpenAIErrorDetail" }

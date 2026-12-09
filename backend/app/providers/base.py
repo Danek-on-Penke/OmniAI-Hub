@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Any
 
 from app.core.models import ProviderHealth, ProviderStatus
 
@@ -22,6 +23,7 @@ class StreamChunk:
     rate_limit_headers: dict[str, str] = field(default_factory=dict)
     key_slot_used: str | None = None
     ttft_ms: float | None = None
+    tool_calls_delta: list[dict[str, Any]] | None = None
 
 
 class ProviderCallError(RuntimeError):

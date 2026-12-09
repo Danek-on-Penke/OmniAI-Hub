@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Code2,
   Copy,
   Cpu,
   Database,
@@ -17,6 +18,7 @@ import {
   Lock,
   Moon,
   Palette,
+  Plug,
   Plus,
   Puzzle,
   RefreshCw,
@@ -27,6 +29,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Terminal,
   Trash2,
   UserCheck,
   X,
@@ -34,6 +37,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { GlassCheckbox } from "./GlassCheckbox";
+import { GlassSelect, type GlassSelectOption } from "./GlassSelect";
 import {
   ENABLE_PERSONAL_THEMES,
   type SavedNodeEntry,
@@ -49,6 +53,11 @@ import type {
   CustomProviderIngestResponse,
   DevicePairCodeResponse,
   DiscoveredModelItem,
+  GatewayDefaultProfile,
+  GatewayKeyCreatedResponse,
+  GatewayKeyCreateRequest,
+  GatewayKeyInfo,
+  GatewayKeyListResponse,
   GeoCheckResult,
   HandoffClientInfo,
   OriginCountryCode,
@@ -161,6 +170,12 @@ interface SettingsModalProps {
   ) => Promise<WebAdapterStatus>;
   onDeleteWebAdapter?: (adapterId: string) => Promise<void>;
   onTestWebAdapter?: (adapterId: string) => Promise<WebAdapterTestResponse>;
+  gatewayKeysData?: GatewayKeyListResponse;
+  onCreateGatewayKey?: (
+    body: GatewayKeyCreateRequest,
+  ) => Promise<GatewayKeyCreatedResponse>;
+  onRevokeGatewayKey?: (keyId: string) => Promise<GatewayKeyInfo>;
+  onRefreshGatewayKeys?: () => Promise<void>;
 }
 
 const DEFAULT_CUSTOM_WEB_RECIPE_YAML = `schema_version: "1.0"
@@ -201,6 +216,34 @@ human_behavior:
   max_delay_ms: 420
   cooldown_between_requests_sec: 4
   max_requests_per_hour: 30`;
+
+const GATEWAY_PROFILE_OPTIONS: GlassSelectOption<GatewayDefaultProfile>[] = [
+  {
+    value: "balanced",
+    label: "Сбалансированный (omni/auto)",
+    description: "Адаптивный выбор модели под сложность задачи",
+  },
+  {
+    value: "eco_first",
+    label: "Экономичный · Сначала бесплатные (omni/eco)",
+    description: "Приоритет бесплатных API и локальных моделей",
+  },
+  {
+    value: "quality_first",
+    label: "Флагманский (omni/max)",
+    description: "Максимальное качество рассуждений",
+  },
+  {
+    value: "code",
+    label: "Код-специалист (omni/code)",
+    description: "Программирование для Cursor, Continue, Cline, Aider",
+  },
+  {
+    value: "local_only",
+    label: "Только локальные (Ollama / LM Studio)",
+    description: "Без отправки запросов во внешние облака",
+  },
+];
 
 const ARBITER_POLICY_OPTIONS: {
   id: WebBridgeArbiterPolicy;
@@ -418,6 +461,10 @@ export function SettingsModal({
   onPatchWebAdapter,
   onDeleteWebAdapter,
   onTestWebAdapter,
+  gatewayKeysData,
+  onCreateGatewayKey,
+  onRevokeGatewayKey,
+  onRefreshGatewayKeys,
 }: SettingsModalProps) {
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
@@ -496,6 +543,23 @@ export function SettingsModal({
   const [adapterTestResults, setAdapterTestResults] = useState<
     Record<string, WebAdapterTestResponse>
   >({});
+  const [gwKeyName, setGwKeyName] = useState("");
+  const [gwDefaultProfile, setGwDefaultProfile] =
+    useState<GatewayDefaultProfile>("balanced");
+  const [gwRpmLimit, setGwRpmLimit] = useState("60");
+  const [gwAllowWebBridge, setGwAllowWebBridge] = useState(false);
+  const [gwCreating, setGwCreating] = useState(false);
+  const [createdGatewayKey, setCreatedGatewayKey] =
+    useState<GatewayKeyCreatedResponse | null>(null);
+  const [revokingGatewayKeyId, setRevokingGatewayKeyId] = useState<
+    string | null
+  >(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openSnippets, setOpenSnippets] = useState<Record<string, boolean>>({
+    python: true,
+    ide: false,
+    cli: false,
+  });
 
   const liveCatalogCounters = useMemo(() => {
     let provTotal = 0;
@@ -792,6 +856,135 @@ export function SettingsModal({
     }
   };
 
+  const handleCopyText = async (copyKey: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(copyKey);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === copyKey ? null : prev));
+      }, 1800);
+    } catch {
+      setActionError("Не удалось скопировать в буфер обмена");
+    }
+  };
+
+  const handleCreateGatewayKeyClick = async () => {
+    if (!onCreateGatewayKey) return;
+    const cleanName = gwKeyName.trim();
+    if (!cleanName) {
+      setActionError("Укажите имя клиента для внешнего API-ключа");
+      return;
+    }
+    const parsedRpm = Number.parseInt(gwRpmLimit, 10);
+    const rpmLimit = Number.isFinite(parsedRpm)
+      ? Math.max(0, Math.min(10000, parsedRpm))
+      : 60;
+    setGwCreating(true);
+    setActionError(null);
+    try {
+      const created = await onCreateGatewayKey({
+        name: cleanName,
+        default_profile: gwDefaultProfile,
+        rpm_limit: rpmLimit,
+        allow_web_bridge: gwAllowWebBridge,
+      });
+      setCreatedGatewayKey(created);
+      setGwKeyName("");
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка создания ключа шлюза",
+      );
+    } finally {
+      setGwCreating(false);
+    }
+  };
+
+  const handleRevokeGatewayKeyClick = async (keyId: string) => {
+    if (!onRevokeGatewayKey) return;
+    setRevokingGatewayKeyId(keyId);
+    setActionError(null);
+    try {
+      await onRevokeGatewayKey(keyId);
+      setCreatedGatewayKey((prev) => (prev?.id === keyId ? null : prev));
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Ошибка отзыва API-ключа",
+      );
+    } finally {
+      setRevokingGatewayKeyId(null);
+    }
+  };
+
+  const gatewayKeys = gatewayKeysData?.items ?? [];
+  const activeGatewayKeysCount = gatewayKeys.filter((k) => !k.is_revoked).length;
+  const gatewayBaseUrl =
+    gatewayKeysData?.base_url ?? "http://127.0.0.1:18470/v1";
+  const tailscaleGatewayUrls = gatewayKeysData?.tailscale_base_urls ?? [];
+  const snippetApiKey = createdGatewayKey?.api_key ?? "sk-omni-ВАШ_КЛЮЧ";
+
+  const gatewaySnippets: {
+    id: string;
+    title: string;
+    subtitle: string;
+    code: string;
+  }[] = [
+    {
+      id: "python",
+      title: "Python (openai SDK)",
+      subtitle: "Drop-in замена OpenAI Python SDK с поддержкой streaming и tools",
+      code: `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${gatewayBaseUrl}",
+    api_key="${snippetApiKey}",
+)
+
+stream = client.chat.completions.create(
+    model="omni/auto",  # или omni/eco, omni/max, omni/code, openrouter/...
+    messages=[{"role": "user", "content": "Проверь архитектуру модуля"}],
+    stream=True,
+)
+for chunk in stream:
+    delta = chunk.choices[0].delta.content or ""
+    print(delta, end="", flush=True)`,
+    },
+    {
+      id: "ide",
+      title: "Cursor / VS Code (Continue / Cline)",
+      subtitle: "Настройка OpenAI-Compatible провайдера в IDE-агентах",
+      code: `// Cursor: Settings -> Models -> OpenAI API Key + Override OpenAI Base URL
+// VS Code Cline: API Provider = OpenAI Compatible
+{
+  "baseUrl": "${gatewayBaseUrl}",
+  "apiKey": "${snippetApiKey}",
+  "model": "omni/code"
+}
+
+# Continue (~/.continue/config.yaml)
+models:
+  - name: OmniAI Hub Code
+    provider: openai
+    model: omni/code
+    apiBase: ${gatewayBaseUrl}
+    apiKey: ${snippetApiKey}`,
+    },
+    {
+      id: "cli",
+      title: "Aider / curl",
+      subtitle: "Подключение CLI-агентов и прямая проверка через curl",
+      code: `# PowerShell (Aider)
+$env:OPENAI_API_BASE = "${gatewayBaseUrl}"
+$env:OPENAI_API_KEY = "${snippetApiKey}"
+aider --model openai/omni/code
+
+# curl проверка /v1/chat/completions
+curl ${gatewayBaseUrl}/chat/completions \\
+  -H "Authorization: Bearer ${snippetApiKey}" \\
+  -H "Content-Type: application/json" \\
+  -d "{\\"model\\":\\"omni/eco\\",\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello\\"}]}"`,
+    },
+  ];
+
   const tabs: {
     id: SettingsTab;
     label: string;
@@ -818,6 +1011,12 @@ export function SettingsModal({
         webAdapters.length > 0
           ? webAdapters.filter((a) => a.enabled).length
           : handoffClients.length,
+    },
+    {
+      id: "openai_gateway",
+      label: "Внешний API (OpenAI)",
+      icon: Plug,
+      count: activeGatewayKeysCount > 0 ? activeGatewayKeysCount : undefined,
     },
     {
       id: "profile",
@@ -3106,6 +3305,510 @@ export function SettingsModal({
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "openai_gateway" && (
+            <div className="space-y-4">
+              {/* 1. Base URL & Virtual Models */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl border border-[#B56840]/30 bg-[rgba(181,104,64,0.14)] text-[#8C4A28]">
+                        <Plug className="h-4 w-4" />
+                      </span>
+                      <h3 className="text-xs font-semibold text-hub-text">
+                        OpenAI-совместимый шлюз (/v1/*)
+                      </h3>
+                      <span className="rounded-full bg-hub-okBg px-2.5 py-0.5 text-[10px] font-semibold text-hub-ok">
+                        DLP + Self-Healing Proxy активны
+                      </span>
+                    </div>
+                    <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-hub-textMuted">
+                      Подключайте Cursor, VS Code (Continue / Cline), Aider,
+                      Telegram-ботов и любые OpenAI SDK скрипты. Все запросы
+                      проходят через Triage-маршрутизатор, Multi-Key ротацию,
+                      DLP Secret Scrubber и авто-фэйловер прокси.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  <div className="glass-code-surface flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-hub-textMuted">
+                        Локальный Base URL
+                      </div>
+                      <code className="block truncate font-mono text-xs font-semibold text-hub-text">
+                        {gatewayBaseUrl}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText("gw-base-url", gatewayBaseUrl)
+                      }
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
+                    >
+                      {copiedId === "gw-base-url" ? (
+                        <Check className="h-3.5 w-3.5 text-hub-ok" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-[#8C4A28]" />
+                      )}
+                      <span>
+                        {copiedId === "gw-base-url"
+                          ? "Скопировано"
+                          : "Копировать"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {tailscaleGatewayUrls.map((tsUrl) => (
+                    <div
+                      key={tsUrl}
+                      className="glass-code-surface flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-hub-textMuted">
+                          <span>Tailscale / LAN Base URL</span>
+                          <span className="rounded-full bg-hub-okBg px-1.5 py-0.5 text-[9px] font-semibold normal-case text-hub-ok">
+                            Туннель активен
+                          </span>
+                        </div>
+                        <code className="block truncate font-mono text-xs font-semibold text-hub-text">
+                          {tsUrl}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(`gw-ts-${tsUrl}`, tsUrl)
+                        }
+                        className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
+                      >
+                        {copiedId === `gw-ts-${tsUrl}` ? (
+                          <Check className="h-3.5 w-3.5 text-hub-ok" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-[#8C4A28]" />
+                        )}
+                        <span>
+                          {copiedId === `gw-ts-${tsUrl}`
+                            ? "Скопировано"
+                            : "Копировать"}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-hub-textMuted">
+                  <span>Виртуальные модели:</span>
+                  {["omni/auto", "omni/eco", "omni/max", "omni/code"].map(
+                    (virt) => (
+                      <code
+                        key={virt}
+                        className="rounded-lg border border-[#B8A898]/30 bg-white/45 px-2 py-0.5 font-mono text-[10px] font-medium text-hub-text"
+                      >
+                        {virt}
+                      </code>
+                    ),
+                  )}
+                  <span className="text-[10px] text-hub-textMuted">
+                    + любая модель из каталога (например,{" "}
+                    <code className="font-mono">openrouter/...</code>)
+                  </span>
+                </div>
+              </div>
+
+              {/* 2. Create API Key Form + One-Time Reveal */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Создать внешний ключ доступа (sk-omni-*)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Ключи строго ограничены эндпоинтами{" "}
+                      <code className="font-mono">/v1/*</code> и не дают доступа
+                      к настройкам, терминалу и хранилищу секретов. В SQLite
+                      хранится только SHA-256 хэш.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <label className="flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary md:col-span-4">
+                    <span>Имя клиента</span>
+                    <input
+                      type="text"
+                      value={gwKeyName}
+                      onChange={(e) => setGwKeyName(e.target.value)}
+                      placeholder="Cursor IDE / Continue / Python Bot"
+                      maxLength={80}
+                      className="glass-input rounded-xl px-3 py-1.5 text-xs text-hub-text"
+                    />
+                  </label>
+
+                  <div className="flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary md:col-span-5">
+                    <span>Профиль по умолчанию</span>
+                    <GlassSelect
+                      value={gwDefaultProfile}
+                      onChange={(val) => setGwDefaultProfile(val)}
+                      options={GATEWAY_PROFILE_OPTIONS}
+                      ariaLabel="Профиль маршрутизации по умолчанию"
+                      size="sm"
+                      className="w-full"
+                    />
+                  </div>
+
+                  <label className="flex flex-col gap-1 text-[11px] font-medium text-hub-textSecondary md:col-span-3">
+                    <span>Лимит RPM (0 = ∞)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={gwRpmLimit}
+                      onChange={(e) => setGwRpmLimit(e.target.value)}
+                      className="glass-input tabular-nums rounded-xl px-3 py-1.5 font-mono text-xs text-hub-text"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={gwAllowWebBridge}
+                      aria-label="Разрешить Web-Bridge"
+                      disabled={gwCreating}
+                      onClick={() => setGwAllowWebBridge((prev) => !prev)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B56840]/40 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        gwAllowWebBridge
+                          ? "border-transparent bg-[rgb(var(--hub-accent))]"
+                          : "border-[#B8A898]/45 bg-[#9E8E7E]/30"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                          gwAllowWebBridge
+                            ? "translate-x-4"
+                            : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                    <div>
+                      <span className="block text-xs font-medium text-hub-text">
+                        Разрешить Web-Bridge
+                      </span>
+                      <span className="block text-[10px] text-hub-textMuted">
+                        Разрешает запросам с этим ключом использовать веб-чаты
+                        Контура D
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      gwCreating || !gwKeyName.trim() || !onCreateGatewayKey
+                    }
+                    onClick={() => void handleCreateGatewayKeyClick()}
+                    className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {gwCreating
+                        ? "Генерация..."
+                        : "Выпустить ключ sk-omni-*"}
+                    </span>
+                  </button>
+                </div>
+
+                {createdGatewayKey && (
+                  <div className="glass-code-surface mt-3.5 rounded-2xl border border-hub-warn/35 p-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-hub-warn" />
+                        <div>
+                          <div className="text-xs font-semibold text-hub-text">
+                            Ключ «{createdGatewayKey.name}» создан — скопируйте
+                            сейчас
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                            Этот секрет показывается один раз. После закрытия
+                            баннера восстановить его невозможно.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCreatedGatewayKey(null)}
+                        aria-label="Скрыть новый ключ"
+                        className="topbar-glass-pill tactile-btn rounded-xl px-2.5 py-1 text-[11px] text-hub-textSecondary hover:text-hub-text"
+                      >
+                        Я сохранил
+                      </button>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B8A898]/30 bg-white/45 px-3 py-2">
+                      <code className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-hub-ok select-all">
+                        {createdGatewayKey.api_key}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            "gw-new-key",
+                            createdGatewayKey.api_key,
+                          )
+                        }
+                        className="btn-amber-glass tactile-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs"
+                      >
+                        {copiedId === "gw-new-key" ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {copiedId === "gw-new-key"
+                            ? "Скопировано"
+                            : "Копировать ключ"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Active & Revoked Keys Table */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Внешние ключи ({gatewayKeys.length})
+                    </h3>
+                    <p className="text-[11px] text-hub-textMuted">
+                      Активных: {activeGatewayKeysCount} · Мгновенный отзыв и
+                      счётчики расхода по каждому клиенту.
+                    </p>
+                  </div>
+                  {onRefreshGatewayKeys && (
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshGatewayKeys()}
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-hub-text"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-[#8C4A28]" />
+                      <span>Обновить</span>
+                    </button>
+                  )}
+                </div>
+
+                {gatewayKeys.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#B8A898]/50 bg-white/25 px-4 py-6 text-center text-xs text-hub-textMuted">
+                    Пока нет выпущенных ключей <code className="font-mono">sk-omni-*</code>.
+                    Создайте ключ выше для подключения Cursor, Continue, Cline,
+                    Aider или Python SDK.
+                  </div>
+                ) : (
+                  <div className="glass-code-surface overflow-x-auto rounded-2xl">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="border-b border-[#B8A898]/30 bg-[#EAE3DA]/50 text-[11px] text-hub-textSecondary">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-medium">
+                            Клиент / Ключ
+                          </th>
+                          <th className="px-3 py-2.5 font-medium">Профиль</th>
+                          <th className="px-3 py-2.5 font-medium">Запросы</th>
+                          <th className="px-3 py-2.5 font-medium">Токены</th>
+                          <th className="px-3 py-2.5 font-medium">
+                            Последнее исп.
+                          </th>
+                          <th className="px-3 py-2.5 font-medium">Статус</th>
+                          <th className="px-3.5 py-2.5 text-right font-medium">
+                            Действие
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#B8A898]/25">
+                        {gatewayKeys.map((gk) => (
+                          <tr
+                            key={gk.id}
+                            className="transition hover:bg-white/35"
+                          >
+                            <td className="px-3.5 py-2.5">
+                              <div className="font-medium text-hub-text">
+                                {gk.name}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <code className="font-mono text-[10px] text-hub-textMuted">
+                                  {gk.key_prefix}
+                                </code>
+                                <span className="rounded-full bg-white/45 px-1.5 py-0.5 text-[9px] text-hub-textSecondary">
+                                  {gk.rpm_limit > 0
+                                    ? `${gk.rpm_limit} RPM`
+                                    : "Без RPM"}
+                                </span>
+                                {gk.allow_web_bridge && (
+                                  <span className="rounded-full bg-[rgba(181,104,64,0.14)] px-1.5 py-0.5 text-[9px] font-medium text-[#8C4A28]">
+                                    Web-Bridge
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-hub-textSecondary">
+                              {gk.default_profile}
+                            </td>
+                            <td className="tabular-nums px-3 py-2.5 font-mono text-[11px] text-hub-text">
+                              {gk.total_requests}
+                            </td>
+                            <td
+                              title={`${gk.total_tokens} токенов`}
+                              className="tabular-nums px-3 py-2.5 font-mono text-[11px] text-hub-text"
+                            >
+                              {formatCompactTokens(gk.total_tokens)}
+                            </td>
+                            <td className="tabular-nums px-3 py-2.5 text-[11px] text-hub-textMuted">
+                              {gk.last_used_at
+                                ? new Date(gk.last_used_at).toLocaleString(
+                                    "ru-RU",
+                                  )
+                                : "Не использовался"}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {gk.is_revoked ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-hub-errBg px-2 py-0.5 text-[10px] font-medium text-hub-err">
+                                  <XCircle className="h-3 w-3" />
+                                  Отозван
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-hub-okBg px-2 py-0.5 text-[10px] font-medium text-hub-ok">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Активен
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right">
+                              <button
+                                type="button"
+                                disabled={
+                                  gk.is_revoked ||
+                                  revokingGatewayKeyId === gk.id ||
+                                  !onRevokeGatewayKey
+                                }
+                                onClick={() =>
+                                  void handleRevokeGatewayKeyClick(gk.id)
+                                }
+                                className="tactile-btn inline-flex items-center gap-1 rounded-xl border border-hub-err/25 bg-hub-errBg px-2.5 py-1 text-[11px] font-medium text-hub-err hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>
+                                  {revokingGatewayKeyId === gk.id
+                                    ? "Отзыв..."
+                                    : "Отозвать"}
+                                </span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Collapsible Connection Snippets */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="mb-3 flex items-center gap-2">
+                  <Code2 className="h-4 w-4 text-[#8C4A28]" />
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Готовые сниппеты подключения
+                    </h3>
+                    <p className="text-[11px] text-hub-textMuted">
+                      Раскройте нужный клиент и скопируйте конфигурацию с вашим
+                      Base URL.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {gatewaySnippets.map((snippet) => {
+                    const isOpen = Boolean(openSnippets[snippet.id]);
+                    const snippetCopyKey = `gw-snippet-${snippet.id}`;
+                    return (
+                      <div
+                        key={snippet.id}
+                        className="rounded-2xl border border-[#B8A898]/30 bg-white/35"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                          <button
+                            type="button"
+                            aria-expanded={isOpen}
+                            onClick={() =>
+                              setOpenSnippets((prev) => ({
+                                ...prev,
+                                [snippet.id]: !prev[snippet.id],
+                              }))
+                            }
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            {snippet.id === "cli" ? (
+                              <Terminal className="h-3.5 w-3.5 shrink-0 text-[#8C4A28]" />
+                            ) : (
+                              <Code2 className="h-3.5 w-3.5 shrink-0 text-[#8C4A28]" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-hub-text">
+                                {snippet.title}
+                              </div>
+                              <div className="truncate text-[10px] text-hub-textMuted">
+                                {snippet.subtitle}
+                              </div>
+                            </div>
+                            <span className="ml-1 shrink-0 text-hub-textMuted">
+                              {isOpen ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyText(snippetCopyKey, snippet.code)
+                            }
+                            className="topbar-glass-pill tactile-btn inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                          >
+                            {copiedId === snippetCopyKey ? (
+                              <Check className="h-3 w-3 text-hub-ok" />
+                            ) : (
+                              <Copy className="h-3 w-3 text-[#8C4A28]" />
+                            )}
+                            <span>
+                              {copiedId === snippetCopyKey
+                                ? "Скопировано"
+                                : "Копировать"}
+                            </span>
+                          </button>
+                        </div>
+
+                        {isOpen && (
+                          <div className="border-t border-[#B8A898]/25 p-3">
+                            <pre className="glass-code-surface overflow-x-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed select-all">
+                              <code>{snippet.code}</code>
+                            </pre>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
