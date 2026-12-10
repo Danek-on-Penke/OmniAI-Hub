@@ -37,6 +37,7 @@ export type SettingsTab =
   | "proxies"
   | "extension"
   | "openai_gateway"
+  | "mcp_hub"
   | "appearance"
   | "profile";
 export const ENABLE_PERSONAL_THEMES =

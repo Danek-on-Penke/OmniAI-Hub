@@ -60,6 +60,14 @@ import type {
   GatewayKeyListResponse,
   GeoCheckResult,
   HandoffClientInfo,
+  LocalMcpServerInfo,
+  McpServerCreateRequest,
+  McpServerStatus,
+  McpToolCallResult,
+  McpToolInfo,
+  McpToolPatchRequest,
+  McpToolsCallDirectRequest,
+  McpTransport,
   OriginCountryCode,
   PairedDeviceInfo,
   PairingStartResponse,
@@ -176,6 +184,21 @@ interface SettingsModalProps {
   ) => Promise<GatewayKeyCreatedResponse>;
   onRevokeGatewayKey?: (keyId: string) => Promise<GatewayKeyInfo>;
   onRefreshGatewayKeys?: () => Promise<void>;
+  localMcpInfo?: LocalMcpServerInfo;
+  mcpServers?: McpServerStatus[];
+  onRegisterMcpServer?: (
+    body: McpServerCreateRequest,
+  ) => Promise<McpServerStatus>;
+  onDeleteMcpServer?: (serverId: string) => Promise<void>;
+  onSyncMcpServer?: (serverId: string) => Promise<McpServerStatus>;
+  onPatchMcpTool?: (
+    toolId: string,
+    body: McpToolPatchRequest,
+  ) => Promise<McpToolInfo>;
+  onCallMcpTool?: (
+    body: McpToolsCallDirectRequest,
+  ) => Promise<McpToolCallResult>;
+  onRefreshMcpHub?: () => Promise<void>;
 }
 
 const DEFAULT_CUSTOM_WEB_RECIPE_YAML = `schema_version: "1.0"
@@ -465,6 +488,14 @@ export function SettingsModal({
   onCreateGatewayKey,
   onRevokeGatewayKey,
   onRefreshGatewayKeys,
+  localMcpInfo,
+  mcpServers = [],
+  onRegisterMcpServer,
+  onDeleteMcpServer,
+  onSyncMcpServer,
+  onPatchMcpTool,
+  onCallMcpTool,
+  onRefreshMcpHub,
 }: SettingsModalProps) {
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
@@ -561,6 +592,37 @@ export function SettingsModal({
     cli: false,
   });
 
+  // MCP Hub (Stage 7B) state
+  const [mcpIdeTab, setMcpIdeTab] = useState<"cursor" | "vscode" | "antigravity">(
+    "cursor",
+  );
+  const [mcpAddOpen, setMcpAddOpen] = useState(false);
+  const [mcpName, setMcpName] = useState("");
+  const [mcpTransport, setMcpTransport] = useState<McpTransport>("stdio");
+  const [mcpCommandOrUrl, setMcpCommandOrUrl] = useState("");
+  const [mcpArgsText, setMcpArgsText] = useState("");
+  const [mcpSecretRows, setMcpSecretRows] = useState<
+    { id: string; key: string; value: string }[]
+  >([]);
+  const [mcpMutatingText, setMcpMutatingText] = useState("");
+  const [mcpSaving, setMcpSaving] = useState(false);
+  const [mcpBanner, setMcpBanner] = useState<string | null>(null);
+  const [syncingMcpId, setSyncingMcpId] = useState<string | null>(null);
+  const [deletingMcpId, setDeletingMcpId] = useState<string | null>(null);
+  const [expandedMcpServers, setExpandedMcpServers] = useState<
+    Record<string, boolean>
+  >({});
+  const [patchingToolId, setPatchingToolId] = useState<string | null>(null);
+  const [testToolTarget, setTestToolTarget] = useState<{
+    serverId: string;
+    toolName: string;
+    toolId?: string | null;
+  } | null>(null);
+  const [testArgsDraft, setTestArgsDraft] = useState("{}");
+  const [testCallBusy, setTestCallBusy] = useState(false);
+  const [testCallResult, setTestCallResult] =
+    useState<McpToolCallResult | null>(null);
+
   const liveCatalogCounters = useMemo(() => {
     let provTotal = 0;
     let provFree = 0;
@@ -585,6 +647,59 @@ export function SettingsModal({
       freeTokensPool: catalogSummary?.available_free_tokens_pool ?? 0,
     };
   }, [catalogSummary, providers]);
+
+  const mcpServerSnippetText = useMemo(() => {
+    const endpoint =
+      localMcpInfo?.tailscale_http_endpoints?.[0] ??
+      localMcpInfo?.http_endpoint ??
+      "http://127.0.0.1:18470/mcp";
+    const keyPlaceholder = createdGatewayKey?.api_key ?? "<SK_OMNI_API_KEY>";
+    const rawFromServer = localMcpInfo?.ide_snippets?.[mcpIdeTab];
+    if (rawFromServer) {
+      return rawFromServer.replace("<SK_OMNI_API_KEY>", keyPlaceholder);
+    }
+    if (mcpIdeTab === "vscode") {
+      return JSON.stringify(
+        {
+          servers: {
+            "omniai-hub": {
+              type: "http",
+              url: endpoint,
+              headers: { Authorization: `Bearer ${keyPlaceholder}` },
+            },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    if (mcpIdeTab === "antigravity") {
+      return JSON.stringify(
+        {
+          mcpServers: {
+            "omniai-hub": {
+              serverUrl: endpoint,
+              headers: { Authorization: `Bearer ${keyPlaceholder}` },
+            },
+          },
+        },
+        null,
+        2,
+      );
+    }
+    return JSON.stringify(
+      {
+        mcpServers: {
+          "omniai-hub": {
+            url: endpoint,
+            headers: { Authorization: `Bearer ${keyPlaceholder}` },
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }, [createdGatewayKey, localMcpInfo, mcpIdeTab]);
 
   useEffect(() => {
     if (!userProfile) return;
@@ -985,6 +1100,203 @@ curl ${gatewayBaseUrl}/chat/completions \\
     },
   ];
 
+  const externalMcpServers = mcpServers.filter((s) => s.direction === "client");
+
+  const applyMcpPreset = (
+    preset: "filesystem" | "github" | "fetch" | "sqlite",
+  ) => {
+    setActionError(null);
+    setMcpBanner(null);
+    setMcpAddOpen(true);
+    if (preset === "filesystem") {
+      setMcpName("filesystem");
+      setMcpTransport("stdio");
+      setMcpCommandOrUrl("npx");
+      setMcpArgsText("-y @modelcontextprotocol/server-filesystem C:/dev");
+      setMcpSecretRows([]);
+      setMcpMutatingText("write_file, edit_file, create_directory, move_file");
+    } else if (preset === "github") {
+      setMcpName("github");
+      setMcpTransport("stdio");
+      setMcpCommandOrUrl("npx");
+      setMcpArgsText("-y @modelcontextprotocol/server-github");
+      setMcpSecretRows([
+        {
+          id: "gh-token",
+          key: "GITHUB_PERSONAL_ACCESS_TOKEN",
+          value: "",
+        },
+      ]);
+      setMcpMutatingText(
+        "create_issue, create_pull_request, push_files, merge_pull_request",
+      );
+    } else if (preset === "fetch") {
+      setMcpName("fetch");
+      setMcpTransport("stdio");
+      setMcpCommandOrUrl("uvx");
+      setMcpArgsText("mcp-server-fetch");
+      setMcpSecretRows([]);
+      setMcpMutatingText("");
+    } else {
+      setMcpName("sqlite");
+      setMcpTransport("stdio");
+      setMcpCommandOrUrl("uvx");
+      setMcpArgsText("mcp-server-sqlite --db-path C:/dev/data.db");
+      setMcpSecretRows([]);
+      setMcpMutatingText("write_query, create_table");
+    }
+  };
+
+  const handleSaveNewMcpServer = async () => {
+    if (!onRegisterMcpServer) return;
+    if (!mcpName.trim() || !mcpCommandOrUrl.trim()) {
+      setActionError("Укажите имя и команду (или URL) MCP-сервера.");
+      return;
+    }
+    setActionError(null);
+    setMcpBanner(null);
+    setMcpSaving(true);
+    try {
+      const parsedArgs = mcpArgsText
+        .split(/\r?\n|\s+/)
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const parsedMutating = mcpMutatingText
+        .split(/[,\r\n]+/)
+        .map((m) => m.trim())
+        .filter(Boolean);
+      const secretMap: Record<string, string> = {};
+      for (const row of mcpSecretRows) {
+        const k = row.key.trim();
+        const v = row.value.trim();
+        if (k && v) {
+          secretMap[k] = v;
+        }
+      }
+      const created = await onRegisterMcpServer({
+        name: mcpName.trim(),
+        transport: mcpTransport,
+        command_or_url: mcpCommandOrUrl.trim(),
+        args: mcpTransport === "stdio" ? parsedArgs : [],
+        env: mcpTransport === "stdio" ? secretMap : {},
+        headers: mcpTransport !== "stdio" ? secretMap : {},
+        mutating_tools: parsedMutating,
+      });
+      setMcpAddOpen(false);
+      setMcpName("");
+      setMcpCommandOrUrl("");
+      setMcpArgsText("");
+      setMcpSecretRows([]);
+      setMcpMutatingText("");
+      setExpandedMcpServers((prev) => ({ ...prev, [created.id]: true }));
+      setMcpBanner(
+        `MCP-сервер «${created.name}» добавлен. Секреты сохранены в SecretVault.`,
+      );
+      if (onSyncMcpServer) {
+        setSyncingMcpId(created.id);
+        try {
+          const synced = await onSyncMcpServer(created.id);
+          setMcpBanner(
+            `MCP-сервер «${synced.name}» подключён: найдено ${synced.tools_count} инструментов.`,
+          );
+        } finally {
+          setSyncingMcpId(null);
+        }
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMcpSaving(false);
+    }
+  };
+
+  const handleSyncMcpClick = async (serverId: string) => {
+    if (!onSyncMcpServer) return;
+    setActionError(null);
+    setMcpBanner(null);
+    setSyncingMcpId(serverId);
+    try {
+      const synced = await onSyncMcpServer(serverId);
+      setExpandedMcpServers((prev) => ({ ...prev, [serverId]: true }));
+      if (synced.health_status === "CONNECTED") {
+        setMcpBanner(
+          `Синхронизирован «${synced.name}»: доступно ${synced.tools_count} инструментов.`,
+        );
+      } else {
+        setActionError(
+          synced.last_error ||
+            `Не удалось синхронизировать MCP-сервер «${synced.name}».`,
+        );
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncingMcpId(null);
+    }
+  };
+
+  const handleDeleteMcpClick = async (serverId: string) => {
+    if (!onDeleteMcpServer) return;
+    setActionError(null);
+    setMcpBanner(null);
+    setDeletingMcpId(serverId);
+    try {
+      await onDeleteMcpServer(serverId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingMcpId(null);
+    }
+  };
+
+  const handleToggleMcpToolFlag = async (
+    tool: McpToolInfo,
+    patch: McpToolPatchRequest,
+  ) => {
+    if (!onPatchMcpTool || !tool.id) return;
+    setActionError(null);
+    setPatchingToolId(tool.id);
+    try {
+      await onPatchMcpTool(tool.id, patch);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPatchingToolId(null);
+    }
+  };
+
+  const handleRunTestMcpCall = async () => {
+    if (!onCallMcpTool || !testToolTarget) return;
+    setActionError(null);
+    setTestCallBusy(true);
+    setTestCallResult(null);
+    try {
+      let parsedArgs: Record<string, unknown> = {};
+      if (testArgsDraft.trim()) {
+        const parsed = JSON.parse(testArgsDraft) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          parsedArgs = parsed as Record<string, unknown>;
+        } else {
+          throw new Error("Аргументы должны быть JSON-объектом {}.");
+        }
+      }
+      const res = await onCallMcpTool(
+        testToolTarget.toolId
+          ? { tool_id: testToolTarget.toolId, arguments: parsedArgs }
+          : {
+              server_id: testToolTarget.serverId,
+              tool_name: testToolTarget.toolName,
+              arguments: parsedArgs,
+            },
+      );
+      setTestCallResult(res);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTestCallBusy(false);
+    }
+  };
+
   const tabs: {
     id: SettingsTab;
     label: string;
@@ -1017,6 +1329,13 @@ curl ${gatewayBaseUrl}/chat/completions \\
       label: "Внешний API (OpenAI)",
       icon: Plug,
       count: activeGatewayKeysCount > 0 ? activeGatewayKeysCount : undefined,
+    },
+    {
+      id: "mcp_hub",
+      label: "MCP Hub",
+      icon: Server,
+      count:
+        externalMcpServers.length > 0 ? externalMcpServers.length : undefined,
     },
     {
       id: "profile",
@@ -3808,6 +4127,806 @@ curl ${gatewayBaseUrl}/chat/completions \\
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "mcp_hub" && (
+            <div className="space-y-4">
+              {/* 1. Встроенный MCP-сервер OmniAI (для IDE) */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-xs font-semibold text-hub-text">
+                        MCP-сервер OmniAI (для IDE)
+                      </h3>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-hub-ok/15 px-2.5 py-0.5 text-[10px] font-semibold text-hub-ok">
+                        <Activity className="h-3 w-3" />
+                        Онлайн · Streamable HTTP / JSON-RPC 2.0
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-hub-textMuted">
+                      Подключите Cursor, VS Code или Antigravity к вашей базе
+                      знаний Obsidian, скиллам и роутеру 500+ моделей через ключи{" "}
+                      <code className="rounded bg-black/5 px-1 font-mono text-[10px]">
+                        sk-omni-*
+                      </code>
+                      .
+                    </p>
+                  </div>
+
+                  {onRefreshMcpHub && (
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshMcpHub()}
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Обновить</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Endpoints & Tailscale */}
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="glass-inner-subtle flex items-center justify-between gap-2 rounded-xl px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-medium text-hub-textMuted">
+                        Локальный Endpoint
+                      </div>
+                      <code className="block truncate font-mono text-[11px] font-semibold text-hub-text select-all">
+                        {localMcpInfo?.http_endpoint ??
+                          "http://127.0.0.1:18470/mcp"}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(
+                          "mcp-local-url",
+                          localMcpInfo?.http_endpoint ??
+                            "http://127.0.0.1:18470/mcp",
+                        )
+                      }
+                      className="topbar-glass-pill tactile-btn inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-hub-text"
+                    >
+                      {copiedId === "mcp-local-url" ? (
+                        <Check className="h-3 w-3 text-hub-ok" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-[#8C4A28]" />
+                      )}
+                      <span>Копия</span>
+                    </button>
+                  </div>
+
+                  <div className="glass-inner-subtle flex items-center justify-between gap-2 rounded-xl px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-medium text-hub-textMuted">
+                        Удалённый доступ (Tailscale / Tunnel)
+                      </div>
+                      {localMcpInfo?.tunnel_enabled &&
+                      (localMcpInfo.tailscale_http_endpoints?.length ?? 0) >
+                        0 ? (
+                        <code className="block truncate font-mono text-[11px] font-semibold text-hub-ok select-all">
+                          {localMcpInfo.tailscale_http_endpoints?.[0]}
+                        </code>
+                      ) : (
+                        <span className="block text-[11px] text-hub-textMuted">
+                          Туннель выключен (только 127.0.0.1)
+                        </span>
+                      )}
+                    </div>
+                    {localMcpInfo?.tunnel_enabled &&
+                      localMcpInfo.tailscale_http_endpoints?.[0] && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(
+                              "mcp-ts-url",
+                              localMcpInfo.tailscale_http_endpoints?.[0] ?? "",
+                            )
+                          }
+                          className="topbar-glass-pill tactile-btn inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium text-hub-text"
+                        >
+                          {copiedId === "mcp-ts-url" ? (
+                            <Check className="h-3 w-3 text-hub-ok" />
+                          ) : (
+                            <Copy className="h-3 w-3 text-[#8C4A28]" />
+                          )}
+                          <span>Копия</span>
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                {/* Published IDE Tools */}
+                <div className="mt-3">
+                  <div className="mb-1.5 text-[11px] font-semibold text-hub-textSecondary">
+                    Опубликованные инструменты OmniAI MCP (
+                    {localMcpInfo?.published_tools?.length ?? 5})
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {(localMcpInfo?.published_tools ?? []).map((tool) => (
+                      <div
+                        key={tool.name}
+                        className="glass-inner-subtle flex items-start justify-between gap-2 rounded-xl px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <code className="font-mono text-[11px] font-semibold text-hub-text">
+                              {tool.name}
+                            </code>
+                            {tool.is_mutating ? (
+                              <span className="rounded-full bg-hub-warn/15 px-1.5 py-0.5 text-[9px] font-semibold text-hub-warn">
+                                Запись + Аудит
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-hub-ok/12 px-1.5 py-0.5 text-[9px] font-semibold text-hub-ok">
+                                SafePath
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[10px] text-hub-textMuted">
+                            {tool.description}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 1-click JSON snippets for Cursor / VS Code / Antigravity */}
+                <div className="glass-inner-subtle mt-3.5 overflow-hidden rounded-2xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "cursor", label: "Cursor (.cursor/mcp.json)" },
+                          { id: "vscode", label: "VS Code (.vscode/mcp.json)" },
+                          { id: "antigravity", label: "Antigravity" },
+                        ] as const
+                      ).map((ide) => (
+                        <button
+                          key={ide.id}
+                          type="button"
+                          onClick={() => setMcpIdeTab(ide.id)}
+                          className={`rounded-xl px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            mcpIdeTab === ide.id
+                              ? "btn-amber-glass"
+                              : "text-hub-textSecondary hover:text-hub-text"
+                          }`}
+                        >
+                          {ide.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(
+                          `mcp-ide-${mcpIdeTab}`,
+                          mcpServerSnippetText,
+                        )
+                      }
+                      className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-text"
+                    >
+                      {copiedId === `mcp-ide-${mcpIdeTab}` ? (
+                        <Check className="h-3 w-3 text-hub-ok" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-[#8C4A28]" />
+                      )}
+                      <span>
+                        {copiedId === `mcp-ide-${mcpIdeTab}`
+                          ? "Скопировано"
+                          : "Копировать в 1 клик"}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="border-t border-[#B8A898]/25 p-3">
+                    <pre className="glass-code-surface overflow-x-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed select-all">
+                      <code>{mcpServerSnippetText}</code>
+                    </pre>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Подключённые внешние MCP-серверы (Клиент) */}
+              <div className="glass-inner-card rounded-[20px] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-hub-text">
+                      Подключённые MCP-серверы (Клиент)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-hub-textMuted">
+                      Внешние инструменты для моделей с{" "}
+                      <code className="rounded bg-black/5 px-1 font-mono text-[10px]">
+                        supports_tools
+                      </code>{" "}
+                      или вызова{" "}
+                      <code className="rounded bg-black/5 px-1 font-mono text-[10px]">
+                        @mcp:&lt;tool&gt;
+                      </code>
+                      . Результаты проходят{" "}
+                      <span className="font-medium text-hub-textSecondary">
+                        DLP Secret Scrubber
+                      </span>
+                      .
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError(null);
+                      setMcpAddOpen((prev) => !prev);
+                    }}
+                    className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>+ Добавить MCP-сервер</span>
+                  </button>
+                </div>
+
+                {/* Быстрые пресеты */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-medium text-hub-textMuted">
+                    Быстрые пресеты:
+                  </span>
+                  {(
+                    [
+                      { id: "filesystem", label: "Filesystem" },
+                      { id: "github", label: "GitHub" },
+                      { id: "fetch", label: "Fetch" },
+                      { id: "sqlite", label: "SQLite" },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyMcpPreset(preset.id)}
+                      className="topbar-glass-pill tactile-btn rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-textSecondary hover:text-hub-text"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                {mcpBanner && (
+                  <div className="mt-3 flex items-center gap-2 rounded-2xl border border-hub-ok/35 bg-hub-ok/10 px-3 py-2 text-xs text-hub-ok">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{mcpBanner}</span>
+                  </div>
+                )}
+
+                {mcpAddOpen && (
+                  <div className="glass-inner-subtle mt-3.5 space-y-3 rounded-2xl p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-hub-text">
+                        Новый внешний MCP-сервер
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMcpAddOpen(false)}
+                        className="text-[11px] text-hub-textMuted hover:text-hub-text"
+                      >
+                        Скрыть
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                          Имя сервера
+                        </label>
+                        <input
+                          type="text"
+                          value={mcpName}
+                          onChange={(e) => setMcpName(e.target.value)}
+                          placeholder="github, filesystem, my-tools..."
+                          className="glass-input w-full rounded-xl px-3 py-1.5 text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                          Транспорт (JSON-RPC 2.0)
+                        </label>
+                        <div className="flex gap-1.5">
+                          {(
+                            [
+                              { id: "stdio", label: "stdio (локальный)" },
+                              { id: "http", label: "HTTP (Streamable)" },
+                            ] as const
+                          ).map((tr) => (
+                            <button
+                              key={tr.id}
+                              type="button"
+                              onClick={() => setMcpTransport(tr.id)}
+                              className={`flex-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                                mcpTransport === tr.id
+                                  ? "btn-amber-glass"
+                                  : "topbar-glass-pill text-hub-textSecondary"
+                              }`}
+                            >
+                              {tr.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                          {mcpTransport === "stdio"
+                            ? "Команда (shell=False)"
+                            : "Endpoint URL"}
+                        </label>
+                        <input
+                          type="text"
+                          value={mcpCommandOrUrl}
+                          onChange={(e) => setMcpCommandOrUrl(e.target.value)}
+                          placeholder={
+                            mcpTransport === "stdio"
+                              ? "npx, uvx, python..."
+                              : "http://127.0.0.1:8080/mcp"
+                          }
+                          className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {mcpTransport === "stdio" && (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                          Аргументы (через пробел или по строке)
+                        </label>
+                        <input
+                          type="text"
+                          value={mcpArgsText}
+                          onChange={(e) => setMcpArgsText(e.target.value)}
+                          placeholder="-y @modelcontextprotocol/server-github"
+                          className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    )}
+
+                    {/* Секретные ENV / HTTP-заголовки -> SecretVault */}
+                    <div>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1 text-[11px] font-medium text-hub-textSecondary">
+                          <Lock className="h-3 w-3 text-[#8C4A28]" />
+                          {mcpTransport === "stdio"
+                            ? "Секретные переменные окружения (SecretVault)"
+                            : "Секретные HTTP-заголовки (SecretVault)"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMcpSecretRows((prev) => [
+                              ...prev,
+                              {
+                                id: `${Date.now()}-${prev.length}`,
+                                key:
+                                  mcpTransport === "stdio"
+                                    ? "API_TOKEN"
+                                    : "Authorization",
+                                value: "",
+                              },
+                            ])
+                          }
+                          className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium text-hub-text"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Добавить секрет</span>
+                        </button>
+                      </div>
+
+                      {mcpSecretRows.length > 0 && (
+                        <div className="space-y-1.5">
+                          {mcpSecretRows.map((row) => (
+                            <div
+                              key={row.id}
+                              className="grid grid-cols-1 gap-1.5 sm:grid-cols-12"
+                            >
+                              <input
+                                type="text"
+                                value={row.key}
+                                onChange={(e) =>
+                                  setMcpSecretRows((prev) =>
+                                    prev.map((item) =>
+                                      item.id === row.id
+                                        ? { ...item, key: e.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                placeholder={
+                                  mcpTransport === "stdio"
+                                    ? "GITHUB_TOKEN"
+                                    : "Authorization"
+                                }
+                                className="glass-input rounded-xl px-2.5 py-1 font-mono text-[11px] sm:col-span-5"
+                              />
+                              <input
+                                type="password"
+                                value={row.value}
+                                onChange={(e) =>
+                                  setMcpSecretRows((prev) =>
+                                    prev.map((item) =>
+                                      item.id === row.id
+                                        ? { ...item, value: e.target.value }
+                                        : item,
+                                    ),
+                                  )
+                                }
+                                placeholder="Секрет сохраняется в SecretVault..."
+                                className="glass-input rounded-xl px-2.5 py-1 font-mono text-[11px] sm:col-span-6"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMcpSecretRows((prev) =>
+                                    prev.filter((item) => item.id !== row.id),
+                                  )
+                                }
+                                aria-label="Удалить строку секрета"
+                                className="topbar-glass-pill tactile-btn flex items-center justify-center rounded-xl px-2 py-1 text-hub-danger sm:col-span-1"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <label className="mb-1 block text-[11px] font-medium text-hub-textSecondary">
+                          Инструменты с подтверждением HITL (через запятую, опц.)
+                        </label>
+                        <input
+                          type="text"
+                          value={mcpMutatingText}
+                          onChange={(e) => setMcpMutatingText(e.target.value)}
+                          placeholder="write_file, delete_issue"
+                          className="glass-input w-full rounded-xl px-3 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          mcpSaving ||
+                          !mcpName.trim() ||
+                          !mcpCommandOrUrl.trim() ||
+                          !onRegisterMcpServer
+                        }
+                        onClick={() => void handleSaveNewMcpServer()}
+                        className="btn-amber-glass tactile-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>
+                          {mcpSaving
+                            ? "Подключение..."
+                            : "Сохранить и синхронизировать"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Карточки серверов */}
+                <div className="mt-3.5 space-y-2.5">
+                  {externalMcpServers.length === 0 ? (
+                    <div className="glass-inner-subtle rounded-2xl px-4 py-4 text-center text-xs text-hub-textMuted">
+                      Внешние MCP-серверы пока не подключены. Нажмите{" "}
+                      <span className="font-semibold text-hub-textSecondary">
+                        «+ Добавить MCP-сервер»
+                      </span>{" "}
+                      или выберите один из быстрых пресетов выше.
+                    </div>
+                  ) : (
+                    externalMcpServers.map((srv) => {
+                      const toolsList = srv.tools ?? [];
+                      const isExpanded = Boolean(expandedMcpServers[srv.id]);
+                      const secretKeys = [
+                        ...(srv.env_secret_keys ?? []),
+                        ...(srv.headers_secret_keys ?? []),
+                      ];
+                      const healthTone =
+                        srv.health_status === "CONNECTED"
+                          ? "bg-hub-ok/15 text-hub-ok"
+                          : srv.health_status === "ERROR"
+                            ? "bg-hub-danger/15 text-hub-danger"
+                            : "bg-[#9E8E7E]/20 text-hub-textSecondary";
+
+                      return (
+                        <div
+                          key={srv.id}
+                          className="glass-inner-subtle overflow-hidden rounded-2xl p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-semibold text-hub-text">
+                                  {srv.name}
+                                </span>
+                                <span className="rounded-full border border-[#B8A898]/35 px-2 py-0.5 font-mono text-[10px] font-medium text-hub-textSecondary">
+                                  {srv.transport}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${healthTone}`}
+                                >
+                                  {srv.health_status}
+                                </span>
+                                <span className="text-[10px] text-hub-textMuted">
+                                  {toolsList.length} инстр.
+                                </span>
+                              </div>
+                              <div className="mt-1 truncate font-mono text-[11px] text-hub-textMuted">
+                                {srv.command_or_url}
+                                {srv.args.length > 0
+                                  ? ` ${srv.args.join(" ")}`
+                                  : ""}
+                              </div>
+                              {secretKeys.length > 0 && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                  {secretKeys.map((sk) => (
+                                    <span
+                                      key={sk}
+                                      className="inline-flex items-center gap-1 rounded-full bg-hub-ok/10 px-2 py-0.5 font-mono text-[9px] font-medium text-hub-ok"
+                                    >
+                                      <Lock className="h-2.5 w-2.5" />
+                                      {sk}: Vault
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {srv.last_error && (
+                                <div className="mt-1.5 rounded-xl bg-hub-danger/10 px-2.5 py-1 text-[10px] text-hub-danger">
+                                  {srv.last_error}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={syncingMcpId === srv.id}
+                                onClick={() => void handleSyncMcpClick(srv.id)}
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-hub-text disabled:opacity-45"
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 text-[#8C4A28] ${
+                                    syncingMcpId === srv.id
+                                      ? "animate-spin"
+                                      : ""
+                                  }`}
+                                />
+                                <span>Синхронизировать инструменты</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedMcpServers((prev) => ({
+                                    ...prev,
+                                    [srv.id]: !isExpanded,
+                                  }))
+                                }
+                                className="topbar-glass-pill tactile-btn inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] text-hub-textSecondary"
+                              >
+                                <span>Инструменты</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={deletingMcpId === srv.id}
+                                onClick={() =>
+                                  void handleDeleteMcpClick(srv.id)
+                                }
+                                aria-label={`Удалить MCP-сервер ${srv.name}`}
+                                className="topbar-glass-pill tactile-btn rounded-xl p-1.5 text-hub-danger hover:bg-hub-danger/15 disabled:opacity-45"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="mt-3 space-y-2 border-t border-[#B8A898]/25 pt-2.5">
+                              {toolsList.length === 0 ? (
+                                <div className="text-[11px] text-hub-textMuted">
+                                  Инструменты ещё не синхронизированы. Нажмите
+                                  «Синхронизировать инструменты».
+                                </div>
+                              ) : (
+                                toolsList.map((tool) => {
+                                  const isEnabled = tool.enabled ?? true;
+                                  const reqApproval =
+                                    tool.require_approval ?? tool.is_mutating;
+                                  const isBusy = Boolean(
+                                    tool.id && patchingToolId === tool.id,
+                                  );
+
+                                  return (
+                                    <div
+                                      key={tool.id ?? tool.name}
+                                      className="rounded-xl border border-[#B8A898]/25 bg-white/30 px-3 py-2 dark:bg-black/20"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <code className="font-mono text-[11px] font-semibold text-hub-text">
+                                              {tool.name}
+                                            </code>
+                                            {tool.is_mutating && (
+                                              <span className="rounded-full bg-hub-warn/15 px-1.5 py-0.5 text-[9px] font-semibold text-hub-warn">
+                                                Изменяющий
+                                              </span>
+                                            )}
+                                          </div>
+                                          {tool.description && (
+                                            <p className="mt-0.5 text-[10px] text-hub-textMuted">
+                                              {tool.description}
+                                            </p>
+                                          )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-3">
+                                          {/* Вкл */}
+                                          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-hub-textSecondary">
+                                            <span>Вкл</span>
+                                            <button
+                                              type="button"
+                                              role="switch"
+                                              aria-checked={isEnabled}
+                                              disabled={isBusy || !tool.id}
+                                              onClick={() =>
+                                                void handleToggleMcpToolFlag(
+                                                  tool,
+                                                  { enabled: !isEnabled },
+                                                )
+                                              }
+                                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+                                                isEnabled
+                                                  ? "border-transparent bg-[rgb(var(--hub-accent))]"
+                                                  : "border-[#B8A898]/45 bg-[#9E8E7E]/30"
+                                              }`}
+                                            >
+                                              <span
+                                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                                  isEnabled
+                                                    ? "translate-x-3.5"
+                                                    : "translate-x-0.5"
+                                                }`}
+                                              />
+                                            </button>
+                                          </label>
+
+                                          {/* Подтверждение */}
+                                          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-hub-textSecondary">
+                                            <span>Подтверждение</span>
+                                            <button
+                                              type="button"
+                                              role="switch"
+                                              aria-checked={reqApproval}
+                                              disabled={isBusy || !tool.id}
+                                              onClick={() =>
+                                                void handleToggleMcpToolFlag(
+                                                  tool,
+                                                  {
+                                                    require_approval:
+                                                      !reqApproval,
+                                                  },
+                                                )
+                                              }
+                                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+                                                reqApproval
+                                                  ? "border-transparent bg-hub-warn"
+                                                  : "border-[#B8A898]/45 bg-[#9E8E7E]/30"
+                                              }`}
+                                            >
+                                              <span
+                                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                                  reqApproval
+                                                    ? "translate-x-3.5"
+                                                    : "translate-x-0.5"
+                                                }`}
+                                              />
+                                            </button>
+                                          </label>
+
+                                          {onCallMcpTool && (
+                                            <button
+                                              type="button"
+                                              disabled={!isEnabled}
+                                              onClick={() => {
+                                                setTestToolTarget({
+                                                  serverId: srv.id,
+                                                  toolName: tool.name,
+                                                  toolId: tool.id,
+                                                });
+                                                setTestArgsDraft("{}");
+                                                setTestCallResult(null);
+                                              }}
+                                              className="topbar-glass-pill tactile-btn rounded-lg px-2 py-0.5 text-[10px] font-medium text-hub-text disabled:opacity-40"
+                                            >
+                                              Тест
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {testToolTarget?.serverId === srv.id &&
+                                        testToolTarget.toolName ===
+                                          tool.name && (
+                                          <div className="mt-2 space-y-2 border-t border-[#B8A898]/20 pt-2">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <input
+                                                type="text"
+                                                value={testArgsDraft}
+                                                onChange={(e) =>
+                                                  setTestArgsDraft(
+                                                    e.target.value,
+                                                  )
+                                                }
+                                                placeholder='{"query": "test"}'
+                                                className="glass-input min-w-0 flex-1 rounded-xl px-2.5 py-1 font-mono text-[11px]"
+                                              />
+                                              <button
+                                                type="button"
+                                                disabled={testCallBusy}
+                                                onClick={() =>
+                                                  void handleRunTestMcpCall()
+                                                }
+                                                className="btn-amber-glass tactile-btn rounded-xl px-3 py-1 text-[11px]"
+                                              >
+                                                {testCallBusy
+                                                  ? "Вызов..."
+                                                  : "Выполнить"}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setTestToolTarget(null)
+                                                }
+                                                className="text-[10px] text-hub-textMuted hover:text-hub-text"
+                                              >
+                                                Закрыть
+                                              </button>
+                                            </div>
+                                            {testCallResult && (
+                                              <pre className="glass-code-surface max-h-40 overflow-auto rounded-xl p-2.5 font-mono text-[10px]">
+                                                <code>
+                                                  {JSON.stringify(
+                                                    testCallResult,
+                                                    null,
+                                                    2,
+                                                  )}
+                                                </code>
+                                              </pre>
+                                            )}
+                                          </div>
+                                        )}
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </div>

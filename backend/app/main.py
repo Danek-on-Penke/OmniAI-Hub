@@ -56,7 +56,7 @@ from app.core.yaml_loader import (
 )
 from app.handoff.service import HandoffService
 from app.mcp.client_manager import McpClientManager
-from app.mcp.local_server import create_local_mcp_bundle
+from app.mcp.server import create_stage7b_local_mcp_bundle
 from app.memory.context_builder import ContextBuilder
 from app.memory.obsidian_indexer import ObsidianIndexerService
 from app.memory.obsidian_search import ObsidianSearchService
@@ -289,11 +289,17 @@ def create_app(
             redactor=redactor,
             ws_emit=ws_hub.broadcast,
         )
-        local_mcp_bundle = create_local_mcp_bundle(
+        local_mcp_bundle = create_stage7b_local_mcp_bundle(
             obsidian_search=obsidian_search,
             project_service=project_service,
             skill_loader=skill_loader,
             redactor=redactor,
+            audit=audit,
+            stage1_router=stage1_router,
+            registry=registry,
+            circuit_breaker=circuit_breaker,
+            quota_ledger=quota_ledger,
+            settings=resolved_settings,
         )
         mcp_client_manager = McpClientManager(
             db=db,
@@ -306,6 +312,7 @@ def create_app(
             local_mcp_server=local_mcp_bundle.mcp_server,
         )
         await mcp_client_manager.ensure_local_server_registered()
+        await mcp_client_manager.preload_secrets()
 
         dag_planner = DagPlannerService(
             repo_root=resolved_settings.repo_root,

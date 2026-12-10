@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import time
 from typing import Any
 from uuid import uuid4
@@ -22,6 +23,7 @@ from app.core.models import (
     CostPreference,
     CostTier,
     ExecutionMode,
+    McpToolCallRequest,
     MegapromptDeconstruction,
     MegapromptPrepareRequest,
     MegapromptPrepareResponse,
@@ -38,9 +40,99 @@ from app.core.security import PathSecurityError
 from app.memory.embeddings import estimate_tokens
 from app.network.proxy_router import classify_proxy_network_error
 from app.providers.base import ProviderCallError
+from app.providers.direct_api import DirectApiAdapter
 from app.router.stage1_router import RouteExhaustedError, SelectedRoute
 from app.services.translator import is_native_russian_model
 from app.web_bridge.arbiter import WebBridgeProviderAdapter
+
+_INLINE_MCP_MENTION_RE = re.compile(
+    r"(?:^|\s)@mcp:([a-zA-Z0-9_.\-:]+)(?:\((\{.*?\})\))?",
+    re.DOTALL,
+)
+
+
+def _extract_mcp_mentions(
+    prompt: str,
+    explicit_tools: list[str] | None = None,
+) -> list[tuple[str, dict[str, Any]]]:
+    mentions: list[tuple[str, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for match in _INLINE_MCP_MENTION_RE.finditer(prompt):
+        name = match.group(1).strip()
+        raw_json = match.group(2)
+        args: dict[str, Any] = {}
+        if raw_json:
+            with contextlib.suppress(json.JSONDecodeError):
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    args = parsed
+        key = f"{name}:{json.dumps(args, sort_keys=True)}"
+        if name and key not in seen:
+            seen.add(key)
+            mentions.append((name, args))
+    for item in explicit_tools or []:
+        clean = item.strip()
+        if clean and not any(m[0] == clean for m in mentions):
+            mentions.append((clean, {}))
+    return mentions
+
+
+def _extract_mcp_result_text(content: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for blk in content:
+        if isinstance(blk, dict):
+            if isinstance(blk.get("text"), str):
+                parts.append(blk["text"])
+            else:
+                parts.append(json.dumps(blk, ensure_ascii=False))
+        else:
+            parts.append(str(blk))
+    return "\n".join(p for p in parts if p).strip()
+
+
+def _merge_openai_tool_calls_delta(
+    acc: dict[int, dict[str, Any]],
+    deltas: list[dict[str, Any]],
+) -> None:
+    for item in deltas:
+        idx = int(item.get("index", 0) or 0)
+        entry = acc.setdefault(
+            idx,
+            {
+                "id": "",
+                "type": "function",
+                "function": {"name": "", "arguments": ""},
+            },
+        )
+        if item.get("id"):
+            entry["id"] = str(item["id"])
+        fn = item.get("function")
+        if isinstance(fn, dict):
+            if fn.get("name"):
+                entry["function"]["name"] = str(fn["name"])
+            if fn.get("arguments"):
+                entry["function"]["arguments"] += str(fn["arguments"])
+
+
+def _should_scrub_mcp_output(
+    *,
+    provider: ProviderStatus,
+    model: ProviderModel,
+    dlp_enabled: bool,
+    dlp_allow_paid_zero_retention: bool,
+) -> tuple[bool, str]:
+    apply_dlp, reason = should_apply_dlp(
+        provider,
+        model,
+        dlp_enabled=dlp_enabled,
+        dlp_allow_paid_zero_retention=dlp_allow_paid_zero_retention,
+    )
+    if apply_dlp:
+        return True, reason
+    origin = (model.origin_country or provider.origin_country or "").strip().upper()
+    if provider.contour != Contour.LOCAL_RUNTIME and origin != "LOCAL" and model.is_free:
+        return True, "free_cloud_mcp_mandatory_dlp"
+    return False, reason
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat & Router"])
 
@@ -204,6 +296,7 @@ async def _stream_chat_task(
     system_prompt: str = "",
     translated_user_prompt: str | None = None,
     round_trip_translate: bool = False,
+    mcp_tool_entries: list[dict[str, Any]] | None = None,
 ) -> None:
     t0 = time.perf_counter()
     accumulated: list[str] = []
@@ -291,38 +384,184 @@ async def _stream_chat_task(
                         message_id=assistant_message_id,
                     )
                 else:
-                    stream_iter = adapter.stream_chat(
-                        provider=current_route.provider,
-                        model_slug=current_route.model.model_slug,
-                        messages=dispatch_history,
-                    )
+                    stream_iter = None
+
+                mcp_egress_dlp, mcp_dlp_reason = _should_scrub_mcp_output(
+                    provider=current_route.provider,
+                    model=current_route.model,
+                    dlp_enabled=container.settings.dlp_enabled,
+                    dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
+                )
+                model_supports_tools = bool(
+                    current_route.model.supports_tools
+                    or "tool_use" in current_route.model.modalities
+                )
+                use_mcp_tool_loop = (
+                    isinstance(adapter, DirectApiAdapter)
+                    and bool(mcp_tool_entries)
+                    and model_supports_tools
+                )
 
                 try:
-                    async for chunk in stream_iter:
-                        if chunk.delta_text:
-                            if first_token_ms is None:
-                                first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
-                            accumulated.append(chunk.delta_text)
-                            await container.ws_hub.broadcast(
-                                WsDirection.SERVER_TO_CLIENT,
-                                WsEventType.CHAT_DELTA,
+                    if use_mcp_tool_loop and isinstance(adapter, DirectApiAdapter):
+                        openai_tools = [entry["openai_tool"] for entry in (mcp_tool_entries or [])]
+                        tool_lookup = {
+                            str(entry["function_name"]): entry["tool_info"]
+                            for entry in (mcp_tool_entries or [])
+                        }
+                        loop_messages: list[dict[str, Any]] = [dict(item) for item in dispatch_history]
+                        for _round_idx in range(4):
+                            tool_calls_acc: dict[int, dict[str, Any]] = {}
+                            round_text_parts: list[str] = []
+                            async for chunk in adapter.stream_chat(
+                                provider=current_route.provider,
+                                model_slug=current_route.model.model_slug,
+                                messages=dispatch_history,
+                                raw_openai_messages=loop_messages,
+                                tools=openai_tools,
+                                tool_choice="auto",
+                            ):
+                                if chunk.tool_calls_delta:
+                                    _merge_openai_tool_calls_delta(tool_calls_acc, chunk.tool_calls_delta)
+                                if chunk.delta_text:
+                                    if first_token_ms is None:
+                                        first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
+                                    accumulated.append(chunk.delta_text)
+                                    round_text_parts.append(chunk.delta_text)
+                                    await container.ws_hub.broadcast(
+                                        WsDirection.SERVER_TO_CLIENT,
+                                        WsEventType.CHAT_DELTA,
+                                        {
+                                            "conversation_id": conversation_id,
+                                            "message_id": assistant_message_id,
+                                            "delta_text": chunk.delta_text,
+                                            "is_reasoning": chunk.is_reasoning,
+                                        },
+                                    )
+                                if chunk.ttft_ms is not None:
+                                    first_token_ms = chunk.ttft_ms
+                                if chunk.key_slot_used is not None:
+                                    used_key_slot = chunk.key_slot_used
+                                if chunk.prompt_tokens is not None:
+                                    prompt_tokens += chunk.prompt_tokens
+                                if chunk.completion_tokens is not None:
+                                    completion_tokens += chunk.completion_tokens
+                                if chunk.reasoning_tokens is not None:
+                                    reasoning_tokens += chunk.reasoning_tokens
+
+                            if not tool_calls_acc:
+                                break
+
+                            ordered_calls = [tool_calls_acc[idx] for idx in sorted(tool_calls_acc)]
+                            loop_messages.append(
                                 {
-                                    "conversation_id": conversation_id,
-                                    "message_id": assistant_message_id,
-                                    "delta_text": chunk.delta_text,
-                                    "is_reasoning": chunk.is_reasoning,
-                                },
+                                    "role": "assistant",
+                                    "content": "".join(round_text_parts) or None,
+                                    "tool_calls": ordered_calls,
+                                }
                             )
-                        if chunk.ttft_ms is not None:
-                            first_token_ms = chunk.ttft_ms
-                        if chunk.key_slot_used is not None:
-                            used_key_slot = chunk.key_slot_used
-                        if chunk.prompt_tokens is not None:
-                            prompt_tokens = chunk.prompt_tokens
-                        if chunk.completion_tokens is not None:
-                            completion_tokens = chunk.completion_tokens
-                        if chunk.reasoning_tokens is not None:
-                            reasoning_tokens = chunk.reasoning_tokens
+                            for tc in ordered_calls:
+                                fn_meta = tc.get("function") or {}
+                                fn_name = str(fn_meta.get("name") or "")
+                                raw_fn_args = str(fn_meta.get("arguments") or "{}")
+                                try:
+                                    parsed_args = json.loads(raw_fn_args) if raw_fn_args.strip() else {}
+                                    if not isinstance(parsed_args, dict):
+                                        parsed_args = {}
+                                except json.JSONDecodeError:
+                                    parsed_args = {}
+
+                                target_tool = tool_lookup.get(fn_name)
+                                if target_tool is None or not target_tool.server_id:
+                                    tool_out_text = f"MCP tool {fn_name!r} is unavailable or disabled."
+                                else:
+                                    try:
+                                        mcp_res = await container.mcp_client_manager.call_tool(
+                                            server_id=target_tool.server_id,
+                                            body=McpToolCallRequest(
+                                                tool_name=target_tool.name,
+                                                arguments=parsed_args,
+                                            ),
+                                        )
+                                        if mcp_res.status == "APPROVAL_REQUIRED":
+                                            tool_out_text = (
+                                                f"[APPROVAL_REQUIRED approval_id={mcp_res.approval_id}] "
+                                                f"Tool {target_tool.server_name}.{target_tool.name} awaits HITL approval."
+                                            )
+                                        else:
+                                            tool_out_text = _extract_mcp_result_text(mcp_res.content) or "{}"
+                                    except Exception as mcp_exc:
+                                        tool_out_text = f"MCP tool error: {container.redactor.redact(str(mcp_exc))}"
+
+                                if mcp_egress_dlp:
+                                    mcp_scrub = scrub_secrets_for_egress(tool_out_text)
+                                    if mcp_scrub.redacted_count > 0:
+                                        tool_out_text = mcp_scrub.text
+                                        await container.audit.log_event(
+                                            event_type="DLP_SECRET_REDACTED",
+                                            actor="dlp_guard",
+                                            severity=AuditSeverity.WARN,
+                                            target_type="provider",
+                                            target_id=current_route.provider.id,
+                                            payload={
+                                                "source": "mcp_tool_loop",
+                                                "tool_name": fn_name,
+                                                "model_id": current_route.model.id,
+                                                "redacted_count": mcp_scrub.redacted_count,
+                                                "categories": mcp_scrub.matched_categories,
+                                                "policy_reason": mcp_dlp_reason,
+                                            },
+                                        )
+                                        conn_dlp = await container.db.open_connection()
+                                        try:
+                                            await conn_dlp.execute(
+                                                "UPDATE routing_receipts SET dlp_redacted_count = dlp_redacted_count + ? WHERE id = ?;",
+                                                (mcp_scrub.redacted_count, active_receipt.id),
+                                            )
+                                            await conn_dlp.commit()
+                                        finally:
+                                            await conn_dlp.close()
+
+                                loop_messages.append(
+                                    {
+                                        "role": "tool",
+                                        "tool_call_id": str(tc.get("id") or f"call_{fn_name}"),
+                                        "name": fn_name,
+                                        "content": tool_out_text,
+                                    }
+                                )
+                    else:
+                        if stream_iter is None:
+                            stream_iter = adapter.stream_chat(
+                                provider=current_route.provider,
+                                model_slug=current_route.model.model_slug,
+                                messages=dispatch_history,
+                            )
+                        async for chunk in stream_iter:
+                            if chunk.delta_text:
+                                if first_token_ms is None:
+                                    first_token_ms = round((time.perf_counter() - attempt_t0) * 1000.0, 2)
+                                accumulated.append(chunk.delta_text)
+                                await container.ws_hub.broadcast(
+                                    WsDirection.SERVER_TO_CLIENT,
+                                    WsEventType.CHAT_DELTA,
+                                    {
+                                        "conversation_id": conversation_id,
+                                        "message_id": assistant_message_id,
+                                        "delta_text": chunk.delta_text,
+                                        "is_reasoning": chunk.is_reasoning,
+                                    },
+                                )
+                            if chunk.ttft_ms is not None:
+                                first_token_ms = chunk.ttft_ms
+                            if chunk.key_slot_used is not None:
+                                used_key_slot = chunk.key_slot_used
+                            if chunk.prompt_tokens is not None:
+                                prompt_tokens = chunk.prompt_tokens
+                            if chunk.completion_tokens is not None:
+                                completion_tokens = chunk.completion_tokens
+                            if chunk.reasoning_tokens is not None:
+                                reasoning_tokens = chunk.reasoning_tokens
                 except ProviderCallError:
                     raise
                 except Exception as raw_net_exc:
@@ -716,6 +955,100 @@ async def _start_completion(
                 },
             )
 
+    active_mcp_tools = await container.mcp_client_manager.get_active_chat_tools()
+    mcp_mentions = _extract_mcp_mentions(req.prompt, req.mentioned_mcp_tools)
+    model_supports_tools = bool(
+        selected.model.supports_tools or "tool_use" in selected.model.modalities
+    )
+    mcp_dlp_active, mcp_dlp_reason = _should_scrub_mcp_output(
+        provider=selected.provider,
+        model=selected.model,
+        dlp_enabled=container.settings.dlp_enabled,
+        dlp_allow_paid_zero_retention=container.settings.dlp_allow_paid_zero_retention,
+    )
+    if active_mcp_tools and (mcp_mentions or model_supports_tools):
+        mcp_lookup_by_ref: dict[str, Any] = {}
+        for entry in active_mcp_tools:
+            t_info = entry["tool_info"]
+            mcp_lookup_by_ref.setdefault(t_info.name.lower(), t_info)
+            if t_info.server_name:
+                mcp_lookup_by_ref[f"{t_info.server_name}:{t_info.name}".lower()] = t_info
+                mcp_lookup_by_ref[f"{t_info.server_name}.{t_info.name}".lower()] = t_info
+            if t_info.id:
+                mcp_lookup_by_ref[t_info.id.lower()] = t_info
+
+        mcp_context_sections: list[str] = []
+        if mcp_mentions:
+            cleaned_query = _INLINE_MCP_MENTION_RE.sub("", req.prompt).strip()
+            for mentioned_ref, parsed_args in mcp_mentions:
+                matched_tool = mcp_lookup_by_ref.get(mentioned_ref.lower())
+                if matched_tool is None or not matched_tool.server_id:
+                    continue
+                resolved_args = dict(parsed_args)
+                if not resolved_args and cleaned_query:
+                    props = (matched_tool.input_schema or {}).get("properties") or {}
+                    for cand_key in ("query", "text", "input", "prompt", "message", "path"):
+                        if cand_key in props:
+                            resolved_args[cand_key] = cleaned_query
+                            break
+                try:
+                    call_res = await container.mcp_client_manager.call_tool(
+                        server_id=matched_tool.server_id,
+                        body=McpToolCallRequest(
+                            tool_name=matched_tool.name,
+                            arguments=resolved_args,
+                        ),
+                    )
+                    if call_res.status == "APPROVAL_REQUIRED":
+                        raw_tool_text = (
+                            f"[APPROVAL_REQUIRED approval_id={call_res.approval_id}] "
+                            f"MCP tool {matched_tool.server_name}.{matched_tool.name} awaits HITL approval."
+                        )
+                    else:
+                        raw_tool_text = _extract_mcp_result_text(call_res.content) or "{}"
+                except Exception as mcp_exc:
+                    raw_tool_text = f"MCP tool execution error: {container.redactor.redact(str(mcp_exc))}"
+
+                if mcp_dlp_active:
+                    scrub_res = scrub_secrets_for_egress(raw_tool_text)
+                    if scrub_res.redacted_count > 0:
+                        raw_tool_text = scrub_res.text
+                        dlp_redacted_count += scrub_res.redacted_count
+                        await container.audit.log_event(
+                            event_type="DLP_SECRET_REDACTED",
+                            actor="dlp_guard",
+                            severity=AuditSeverity.WARN,
+                            target_type="provider",
+                            target_id=selected.provider.id,
+                            payload={
+                                "source": "mcp_mention",
+                                "tool_name": matched_tool.name,
+                                "model_id": selected.model.id,
+                                "redacted_count": scrub_res.redacted_count,
+                                "categories": scrub_res.matched_categories,
+                                "policy_reason": mcp_dlp_reason,
+                            },
+                        )
+
+                mcp_context_sections.append(
+                    f"### MCP Tool `{matched_tool.server_name}.{matched_tool.name}` Output\n{raw_tool_text}"
+                )
+
+        if model_supports_tools:
+            tool_lines = [
+                f"- `{entry['function_name']}` ({entry['tool_info'].server_name}): {entry['tool_info'].description}"
+                for entry in active_mcp_tools[:20]
+            ]
+            mcp_context_sections.append(
+                "### Active MCP Tools\n" + "\n".join(tool_lines)
+            )
+
+        if mcp_context_sections:
+            addition = "\n\n[MCP Hub Context]\n" + "\n\n".join(mcp_context_sections)
+            system_prompt_for_egress = (
+                f"{system_prompt_for_egress}{addition}" if system_prompt_for_egress else addition.strip()
+            )
+
     tr_cfg = container.translator_service.config
     effective_round_trip = (
         req.translation_round_trip
@@ -854,6 +1187,7 @@ async def _start_completion(
             system_prompt=system_prompt_for_egress,
             translated_user_prompt=translated_user_prompt,
             round_trip_translate=effective_round_trip if translation_applied else False,
+            mcp_tool_entries=active_mcp_tools if model_supports_tools else None,
         )
     )
     container.ws_hub.register_stream(assistant_msg_id, task)

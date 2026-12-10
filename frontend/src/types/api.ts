@@ -69,7 +69,7 @@ export type ObsidianEmbeddingMode =
 
 export type McpDirection = "client" | "local_server";
 
-export type McpTransport = "stdio" | "streamable_http" | "sse";
+export type McpTransport = "stdio" | "http" | "streamable_http" | "sse";
 
 export type McpHealthStatus = "CONNECTED" | "DISCONNECTED" | "ERROR";
 
@@ -701,19 +701,46 @@ export interface SkillReferenceResponse {
 }
 
 export interface McpToolInfo {
+  id?: string | null;
+  server_id?: string | null;
+  server_name?: string | null;
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
   is_mutating: boolean;
+  enabled?: boolean;
+  require_approval?: boolean;
+  updated_at?: string | null;
 }
 
 export interface McpServerCreateRequest {
   name: string;
   transport: McpTransport;
-  command_or_url: string;
+  command_or_url?: string;
+  command?: string;
+  url?: string;
   args?: string[];
   env_refs?: Record<string, string>;
+  env?: Record<string, string>;
+  headers_refs?: Record<string, string>;
+  headers?: Record<string, string>;
   mutating_tools?: string[];
+  enabled?: boolean;
+}
+
+export interface McpServerUpdateRequest {
+  name?: string | null;
+  transport?: McpTransport | null;
+  command_or_url?: string | null;
+  command?: string | null;
+  url?: string | null;
+  args?: string[] | null;
+  env_refs?: Record<string, string> | null;
+  env?: Record<string, string> | null;
+  headers_refs?: Record<string, string> | null;
+  headers?: Record<string, string> | null;
+  mutating_tools?: string[] | null;
+  enabled?: boolean | null;
 }
 
 export interface McpServerStatus {
@@ -724,12 +751,21 @@ export interface McpServerStatus {
   command_or_url: string;
   args: string[];
   env_refs: Record<string, string>;
+  headers_refs?: Record<string, string>;
+  env_secret_keys?: string[];
+  headers_secret_keys?: string[];
   mutating_tools: string[];
   enabled: boolean;
   health_status: McpHealthStatus;
   last_connected_at?: string | null;
   tools_count: number;
   last_error?: string | null;
+  tools?: McpToolInfo[];
+}
+
+export interface McpToolPatchRequest {
+  enabled?: boolean | null;
+  require_approval?: boolean | null;
 }
 
 export interface McpToolCallRequest {
@@ -738,14 +774,24 @@ export interface McpToolCallRequest {
   approval_id?: string | null;
 }
 
+export interface McpToolsCallDirectRequest {
+  tool_id?: string | null;
+  server_id?: string | null;
+  tool_name?: string | null;
+  arguments?: Record<string, unknown>;
+  approval_id?: string | null;
+}
+
 export interface McpToolCallResult {
   server_id: string;
   tool_name: string;
+  tool_id?: string | null;
   status: "COMPLETED" | "APPROVAL_REQUIRED" | "DENIED" | "ERROR";
   guardrail_decision: GuardrailDecision;
   approval_id?: string | null;
   content: Record<string, unknown>[];
   is_error: boolean;
+  dlp_redacted_count?: number;
 }
 
 export interface LocalMcpServerInfo {
@@ -753,7 +799,11 @@ export interface LocalMcpServerInfo {
   stdio_command: string;
   stdio_args: string[];
   tools: McpToolInfo[];
+  published_tools?: McpToolInfo[];
+  tailscale_http_endpoints?: string[];
+  tunnel_enabled?: boolean;
   client_snippets: Record<string, string>;
+  ide_snippets?: Record<string, string>;
 }
 
 export interface ApprovalRequestItem {

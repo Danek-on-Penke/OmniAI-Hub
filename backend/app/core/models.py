@@ -156,6 +156,7 @@ class McpDirection(StrEnum):
 
 class McpTransport(StrEnum):
     STDIO = "stdio"
+    HTTP = "http"
     STREAMABLE_HTTP = "streamable_http"
     SSE = "sse"
 
@@ -525,6 +526,7 @@ class ChatPromptRequest(BaseModel):
     mentioned_files: list[str] = Field(default_factory=list)
     mentioned_obsidian_notes: list[str] = Field(default_factory=list)
     mentioned_skills: list[str] = Field(default_factory=list)
+    mentioned_mcp_tools: list[str] = Field(default_factory=list)
     translation_enabled: bool | None = None
     translation_round_trip: bool | None = None
     requires_tools: bool = False
@@ -1017,19 +1019,50 @@ class SkillReferenceResponse(BaseModel):
 
 
 class McpToolInfo(BaseModel):
+    id: str | None = None
+    server_id: str | None = None
+    server_name: str | None = None
     name: str
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
     is_mutating: bool = False
+    enabled: bool = True
+    require_approval: bool = False
+    updated_at: str | None = None
 
 
 class McpServerCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     transport: McpTransport
-    command_or_url: str = Field(min_length=1)
+    command_or_url: str | None = None
+    command: str | None = None
+    url: str | None = None
     args: list[str] = Field(default_factory=list)
     env_refs: dict[str, str] = Field(default_factory=dict)
+    env_secret_refs: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
+    headers_refs: dict[str, str] = Field(default_factory=dict)
+    headers_secret_refs: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
     mutating_tools: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+
+class McpServerUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    transport: McpTransport | None = None
+    command_or_url: str | None = None
+    command: str | None = None
+    url: str | None = None
+    args: list[str] | None = None
+    env_refs: dict[str, str] | None = None
+    env_secret_refs: dict[str, str] | None = None
+    env: dict[str, str] | None = None
+    headers_refs: dict[str, str] | None = None
+    headers_secret_refs: dict[str, str] | None = None
+    headers: dict[str, str] | None = None
+    mutating_tools: list[str] | None = None
+    enabled: bool | None = None
 
 
 class McpServerStatus(BaseModel):
@@ -1040,12 +1073,21 @@ class McpServerStatus(BaseModel):
     command_or_url: str
     args: list[str] = Field(default_factory=list)
     env_refs: dict[str, str] = Field(default_factory=dict)
+    headers_refs: dict[str, str] = Field(default_factory=dict)
+    env_secret_keys: list[str] = Field(default_factory=list)
+    headers_secret_keys: list[str] = Field(default_factory=list)
     mutating_tools: list[str] = Field(default_factory=list)
     enabled: bool = True
     health_status: McpHealthStatus
     last_connected_at: str | None = None
     tools_count: int = 0
     last_error: str | None = None
+    tools: list[McpToolInfo] = Field(default_factory=list)
+
+
+class McpToolPatchRequest(BaseModel):
+    enabled: bool | None = None
+    require_approval: bool | None = None
 
 
 class McpToolCallRequest(BaseModel):
@@ -1054,14 +1096,33 @@ class McpToolCallRequest(BaseModel):
     approval_id: str | None = None
 
 
+class McpToolsCallDirectRequest(BaseModel):
+    tool_id: str | None = None
+    server_id: str | None = None
+    tool_name: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    approval_id: str | None = None
+
+
 class McpToolCallResult(BaseModel):
     server_id: str
     tool_name: str
+    tool_id: str | None = None
     status: Literal["COMPLETED", "APPROVAL_REQUIRED", "DENIED", "ERROR"]
     guardrail_decision: GuardrailDecision
     approval_id: str | None = None
     content: list[dict[str, Any]] = Field(default_factory=list)
     is_error: bool = False
+    dlp_redacted_count: int = 0
+
+
+class McpSyncResponse(BaseModel):
+    server: McpServerStatus
+    tools: list[McpToolInfo] = Field(default_factory=list)
+
+
+class McpToolsListResponse(BaseModel):
+    tools: list[McpToolInfo] = Field(default_factory=list)
 
 
 class LocalMcpServerInfo(BaseModel):
@@ -1069,7 +1130,11 @@ class LocalMcpServerInfo(BaseModel):
     stdio_command: str
     stdio_args: list[str] = Field(default_factory=list)
     tools: list[McpToolInfo] = Field(default_factory=list)
+    published_tools: list[McpToolInfo] = Field(default_factory=list)
+    tailscale_http_endpoints: list[str] = Field(default_factory=list)
+    tunnel_enabled: bool = False
     client_snippets: dict[str, str] = Field(default_factory=dict)
+    ide_snippets: dict[str, str] = Field(default_factory=dict)
 
 
 class ApprovalRequestItem(BaseModel):
@@ -1326,6 +1391,7 @@ class MegapromptPrepareRequest(BaseModel):
     mentioned_files: list[str] = Field(default_factory=list)
     mentioned_obsidian_notes: list[str] = Field(default_factory=list)
     mentioned_skills: list[str] = Field(default_factory=list)
+    mentioned_mcp_tools: list[str] = Field(default_factory=list)
     translation_enabled: bool | None = None
     translation_round_trip: bool | None = None
     requires_tools: bool = False

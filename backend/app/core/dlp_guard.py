@@ -26,7 +26,7 @@ _SLACK_KEY_RE = re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{16,}\b")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 
 _ENV_ASSIGNMENT_RE = re.compile(
-    r"(?im)((?:^|[ \t]+)(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|AUTH_TOKEN|PRIVATE_KEY|TOKEN|CLIENT_SECRET)[ \t]*=[ \t]*)(\"[^\r\n\"]+\"|'[^\r\n']+'|[^\s#\r\n]+)"
+    r"(?im)((?:^|[ \t\"'`\\])(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_KEY|AUTH_TOKEN|PRIVATE_KEY|TOKEN|CLIENT_SECRET)[ \t]*=[ \t]*)(\"[^\r\n\"]+\"|'[^\r\n']+'|[^\s#\"'\r\n,;}\]]+)"
 )
 
 _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

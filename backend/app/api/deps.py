@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from app.core.security import SecretRedactor, SecretVault
     from app.handoff.service import HandoffService
     from app.mcp.client_manager import McpClientManager
-    from app.mcp.local_server import LocalMcpBundle
+    from app.mcp.server import LocalMcpBundle
     from app.memory.context_builder import ContextBuilder
     from app.memory.obsidian_indexer import ObsidianIndexerService
     from app.memory.obsidian_search import ObsidianSearchService

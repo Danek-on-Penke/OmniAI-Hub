@@ -40,9 +40,12 @@ import type {
   LocalMcpServerInfo,
   McpServerCreateRequest,
   McpServerStatus,
+  McpServerUpdateRequest,
   McpToolCallRequest,
   McpToolCallResult,
   McpToolInfo,
+  McpToolPatchRequest,
+  McpToolsCallDirectRequest,
   MediaStatusResponse,
   MediaTranscribeEngine,
   MediaTranscribeResponse,
@@ -800,10 +803,30 @@ export class HubApiClient {
     });
   }
 
+  updateMcpServer(
+    serverId: string,
+    body: McpServerUpdateRequest,
+  ): Promise<McpServerStatus> {
+    return this.request<McpServerStatus>(
+      `/mcp/servers/${encodeURIComponent(serverId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
   deleteMcpServer(serverId: string): Promise<void> {
     return this.request<void>(`/mcp/servers/${encodeURIComponent(serverId)}`, {
       method: "DELETE",
     });
+  }
+
+  syncMcpServer(serverId: string): Promise<McpServerStatus> {
+    return this.request<McpServerStatus>(
+      `/mcp/servers/${encodeURIComponent(serverId)}/sync`,
+      { method: "POST" },
+    );
   }
 
   reconnectMcpServer(serverId: string): Promise<McpServerStatus> {
@@ -817,6 +840,39 @@ export class HubApiClient {
     return this.request<McpToolInfo[]>(
       `/mcp/servers/${encodeURIComponent(serverId)}/tools`,
     );
+  }
+
+  listAllMcpTools(options?: {
+    server_id?: string;
+    enabled_only?: boolean;
+  }): Promise<McpToolInfo[]> {
+    const params = new URLSearchParams();
+    if (options?.server_id) params.set("server_id", options.server_id);
+    if (options?.enabled_only) params.set("enabled_only", "true");
+    const qs = params.toString();
+    return this.request<McpToolInfo[]>(`/mcp/tools${qs ? `?${qs}` : ""}`);
+  }
+
+  patchMcpTool(
+    toolId: string,
+    body: McpToolPatchRequest,
+  ): Promise<McpToolInfo> {
+    return this.request<McpToolInfo>(
+      `/mcp/tools/${encodeURIComponent(toolId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  callMcpToolDirect(
+    body: McpToolsCallDirectRequest,
+  ): Promise<McpToolCallResult> {
+    return this.request<McpToolCallResult>("/mcp/tools/call", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   callMcpServerTool(

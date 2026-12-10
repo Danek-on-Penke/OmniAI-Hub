@@ -713,6 +713,18 @@ export function App() {
     enabled: Boolean(apiClient && authStatus === "ready"),
   });
 
+  const localMcpInfoQuery = useQuery({
+    queryKey: ["mcp-local"],
+    queryFn: () => apiClient!.getLocalMcpInfo(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
+  const mcpServersQuery = useQuery({
+    queryKey: ["mcp-servers"],
+    queryFn: () => apiClient!.listMcpServers(),
+    enabled: Boolean(apiClient && authStatus === "ready"),
+  });
+
   const switchNode = useCallback(
     async (nodeId: string) => {
       let nextCreds: SessionCredentials | null = null;
@@ -1562,6 +1574,34 @@ export function App() {
         }}
         onRefreshGatewayKeys={async () => {
           await queryClient.invalidateQueries({ queryKey: ["gateway-keys"] });
+        }}
+        localMcpInfo={localMcpInfoQuery.data}
+        mcpServers={mcpServersQuery.data ?? []}
+        onRegisterMcpServer={async (body) => {
+          const res = await apiClient.registerMcpServer(body);
+          await queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+          return res;
+        }}
+        onDeleteMcpServer={async (serverId) => {
+          await apiClient.deleteMcpServer(serverId);
+          await queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+        }}
+        onSyncMcpServer={async (serverId) => {
+          const res = await apiClient.syncMcpServer(serverId);
+          await queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+          return res;
+        }}
+        onPatchMcpTool={async (toolId, body) => {
+          const res = await apiClient.patchMcpTool(toolId, body);
+          await queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+          return res;
+        }}
+        onCallMcpTool={(body) => apiClient.callMcpToolDirect(body)}
+        onRefreshMcpHub={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["mcp-local"] }),
+            queryClient.invalidateQueries({ queryKey: ["mcp-servers"] }),
+          ]);
         }}
       />
       </div>

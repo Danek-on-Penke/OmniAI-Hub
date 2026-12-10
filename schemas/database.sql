@@ -420,15 +420,32 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     id                  TEXT PRIMARY KEY,
     name                TEXT NOT NULL UNIQUE,
     direction           TEXT NOT NULL CHECK (direction IN ('client', 'local_server')),
-    transport           TEXT NOT NULL CHECK (transport IN ('stdio', 'streamable_http', 'sse')),
+    transport           TEXT NOT NULL CHECK (transport IN ('stdio', 'http', 'streamable_http', 'sse')),
     command_or_url      TEXT NOT NULL,
     args_json           TEXT NOT NULL DEFAULT '[]',
     env_refs_json       TEXT NOT NULL DEFAULT '{}',
+    headers_refs_json   TEXT NOT NULL DEFAULT '{}',
     mutating_tools_json TEXT NOT NULL DEFAULT '[]',
     enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     health_status       TEXT NOT NULL DEFAULT 'DISCONNECTED' CHECK (health_status IN ('CONNECTED', 'DISCONNECTED', 'ERROR')),
     last_connected_at   TEXT,
-    created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    last_error          TEXT,
+    created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tools (
+    id                  TEXT PRIMARY KEY,
+    server_id           TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    tool_name           TEXT NOT NULL,
+    description         TEXT NOT NULL DEFAULT '',
+    input_schema_json   TEXT NOT NULL DEFAULT '{}',
+    enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    require_approval    INTEGER NOT NULL DEFAULT 0 CHECK (require_approval IN (0, 1)),
+    is_mutating         INTEGER NOT NULL DEFAULT 0 CHECK (is_mutating IN (0, 1)),
+    created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (server_id, tool_name)
 );
 
 -- -----------------------------------------------------------------------------
@@ -650,3 +667,4 @@ CREATE INDEX IF NOT EXISTS idx_usage_ledger_conv ON usage_ledger(conversation_id
 CREATE INDEX IF NOT EXISTS idx_usage_ledger_proj ON usage_ledger(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_seq ON audit_logs(seq_no);
+CREATE INDEX IF NOT EXISTS idx_mcp_tools_server_enabled ON mcp_tools(server_id, enabled);

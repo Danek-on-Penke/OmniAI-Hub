@@ -1590,16 +1590,34 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, transport, command_or_url]
+              required: [name, transport]
               properties:
                 name: { type: string }
-                transport: { type: string, enum: [stdio, streamable_http, sse] }
-                command_or_url: { type: string }
+                transport: { type: string, enum: [stdio, http, streamable_http, sse] }
+                command_or_url: { type: string, nullable: true }
+                command: { type: string, nullable: true }
+                url: { type: string, nullable: true }
                 args: { type: array, items: { type: string } }
                 env_refs:
                   type: object
                   additionalProperties: { type: string }
+                env_secret_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                env:
+                  type: object
+                  additionalProperties: { type: string }
+                headers_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                headers_secret_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                headers:
+                  type: object
+                  additionalProperties: { type: string }
                 mutating_tools: { type: array, items: { type: string } }
+                enabled: { type: boolean }
       responses:
         "201":
           description: MCP-сервер зарегистрирован
@@ -1608,6 +1626,55 @@ paths:
               schema: { $ref: "#/components/schemas/McpServerStatus" }
 
   /mcp/servers/{server_id}:
+    put:
+      tags: [Memory & Skills & MCP]
+      summary: Обновление параметров внешнего MCP-сервера
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, nullable: true }
+                transport: { type: string, enum: [stdio, http, streamable_http, sse], nullable: true }
+                command_or_url: { type: string, nullable: true }
+                command: { type: string, nullable: true }
+                url: { type: string, nullable: true }
+                args: { type: array, items: { type: string }, nullable: true }
+                env_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                env_secret_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                env:
+                  type: object
+                  additionalProperties: { type: string }
+                headers_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                headers_secret_refs:
+                  type: object
+                  additionalProperties: { type: string }
+                headers:
+                  type: object
+                  additionalProperties: { type: string }
+                mutating_tools: { type: array, items: { type: string }, nullable: true }
+                enabled: { type: boolean, nullable: true }
+      responses:
+        "200":
+          description: Конфигурация MCP-сервера обновлена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpServerStatus" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
     delete:
       tags: [Memory & Skills & MCP]
       summary: Удаление внешнего MCP-сервера
@@ -1619,6 +1686,24 @@ paths:
       responses:
         "204":
           description: MCP-сервер удалён
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /mcp/servers/{server_id}/sync:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Синхронизация MCP-сервера (initialize + tools/list) и кэширование инструментов в SQLite
+      parameters:
+        - name: server_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Сервер синхронизирован
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpServerStatus" }
         "404":
           $ref: "#/components/responses/ErrorResponse"
 
@@ -1683,6 +1768,80 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/McpToolCallResult" }
         "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /mcp/tools:
+    get:
+      tags: [Memory & Skills & MCP]
+      summary: Список инструментов подключённых MCP-серверов из SQLite
+      parameters:
+        - name: server_id
+          in: query
+          schema: { type: string }
+        - name: enabled_only
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Список MCP-инструментов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/McpToolInfo" }
+
+  /mcp/tools/{tool_id}:
+    patch:
+      tags: [Memory & Skills & MCP]
+      summary: Переключение флагов enabled / require_approval для MCP-инструмента
+      parameters:
+        - name: tool_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean, nullable: true }
+                require_approval: { type: boolean, nullable: true }
+      responses:
+        "200":
+          description: Параметры MCP-инструмента обновлены
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpToolInfo" }
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /mcp/tools/call:
+    post:
+      tags: [Memory & Skills & MCP]
+      summary: Ручной вызов MCP-инструмента (из UI или по tool_id) с Guardrails и аудитом
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tool_id: { type: string, nullable: true }
+                server_id: { type: string, nullable: true }
+                tool_name: { type: string, nullable: true }
+                arguments: { type: object }
+                approval_id: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Результат вызова инструмента (или запрос подтверждения HITL)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/McpToolCallResult" }
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
           $ref: "#/components/responses/ErrorResponse"
 
   /approvals:
@@ -3376,10 +3535,16 @@ components:
       type: object
       required: [name, description, is_mutating]
       properties:
+        id: { type: string, nullable: true }
+        server_id: { type: string, nullable: true }
+        server_name: { type: string, nullable: true }
         name: { type: string }
         description: { type: string }
         input_schema: { type: object }
         is_mutating: { type: boolean }
+        enabled: { type: boolean }
+        require_approval: { type: boolean }
+        updated_at: { type: string, nullable: true }
 
     McpServerStatus:
       type: object
@@ -3388,18 +3553,30 @@ components:
         id: { type: string }
         name: { type: string }
         direction: { type: string, enum: [client, local_server] }
-        transport: { type: string, enum: [stdio, streamable_http, sse] }
+        transport: { type: string, enum: [stdio, http, streamable_http, sse] }
         command_or_url: { type: string }
         args: { type: array, items: { type: string } }
         env_refs:
           type: object
           additionalProperties: { type: string }
+        headers_refs:
+          type: object
+          additionalProperties: { type: string }
+        env_secret_keys:
+          type: array
+          items: { type: string }
+        headers_secret_keys:
+          type: array
+          items: { type: string }
         mutating_tools: { type: array, items: { type: string } }
         enabled: { type: boolean }
         health_status: { type: string, enum: [CONNECTED, DISCONNECTED, ERROR] }
         last_connected_at: { type: string, format: date-time, nullable: true }
         tools_count: { type: integer }
         last_error: { type: string, nullable: true }
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/McpToolInfo" }
 
     McpToolCallResult:
       type: object
@@ -3407,11 +3584,13 @@ components:
       properties:
         server_id: { type: string }
         tool_name: { type: string }
+        tool_id: { type: string, nullable: true }
         status: { type: string, enum: [COMPLETED, APPROVAL_REQUIRED, DENIED, ERROR] }
         guardrail_decision: { type: string, enum: [AUTO_ALLOW, ASK_USER, HARD_DENY] }
         approval_id: { type: string, nullable: true }
         content: { type: array, items: { type: object } }
         is_error: { type: boolean }
+        dlp_redacted_count: { type: integer }
 
     LocalMcpServerInfo:
       type: object
@@ -3423,7 +3602,17 @@ components:
         tools:
           type: array
           items: { $ref: "#/components/schemas/McpToolInfo" }
+        published_tools:
+          type: array
+          items: { $ref: "#/components/schemas/McpToolInfo" }
+        tailscale_http_endpoints:
+          type: array
+          items: { type: string }
+        tunnel_enabled: { type: boolean }
         client_snippets:
+          type: object
+          additionalProperties: { type: string }
+        ide_snippets:
           type: object
           additionalProperties: { type: string }
 

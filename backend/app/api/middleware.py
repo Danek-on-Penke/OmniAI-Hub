@@ -56,6 +56,10 @@ def _is_openai_compat_path(path: str) -> bool:
     return path == "/v1" or path.startswith("/v1/")
 
 
+def _is_mcp_gateway_path(path: str) -> bool:
+    return path == "/mcp" or path.startswith("/mcp/")
+
+
 _ALLOWED_IDE_ORIGIN_SCHEMES = ("vscode-webview://", "vscode-file://", "app://", "file://")
 
 
@@ -89,7 +93,7 @@ def _is_origin_allowed(
                 )
             ):
                 return True
-    if scope_type == "http" and _is_openai_compat_path(path):
+    if scope_type == "http" and (_is_openai_compat_path(path) or _is_mcp_gateway_path(path)):
         orig_low = origin.strip().lower()
         if orig_low.startswith(_ALLOWED_IDE_ORIGIN_SCHEMES):
             return True
@@ -395,7 +399,9 @@ class GatewaySecurityMiddleware:
                     else None
                 )
                 if gateway_key_rec is not None:
-                    if scope_type != "http" or not _is_openai_compat_path(path):
+                    if scope_type != "http" or not (
+                        _is_openai_compat_path(path) or _is_mcp_gateway_path(path)
+                    ):
                         await container.audit.log_event(
                             event_type="AUTH_FAILURE",
                             actor="gateway_middleware",
@@ -409,7 +415,7 @@ class GatewaySecurityMiddleware:
                                 send,
                                 403,
                                 "GATEWAY_KEY_SCOPE_FORBIDDEN",
-                                "External sk-omni-* API key is restricted to /v1/* OpenAI endpoints.",
+                                "External sk-omni-* API key is restricted to /v1/* and /mcp endpoints.",
                             )
                         else:
                             await _reject_ws(send, scope, 403, 4403, "Gateway key scope forbidden")

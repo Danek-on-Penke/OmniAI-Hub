@@ -234,11 +234,144 @@ class DatabaseManager:
             await self._migrate_stage6a_catalog_and_multikey(conn)
             await self._migrate_stage6b_web_bridge(conn)
             await self._migrate_stage7a_gateway_keys(conn)
+            await self._migrate_stage7b_mcp_hub(conn)
             await apply_connection_pragmas(conn)
             await conn.commit()
             return vec_loaded
         finally:
             await conn.close()
+
+    @staticmethod
+    async def _migrate_stage7b_mcp_hub(conn: aiosqlite.Connection) -> None:
+        """Idempotently migrate mcp_servers (http transport + headers/error) and ensure mcp_tools exists."""
+        cur = await conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name = 'mcp_servers';"
+        )
+        srv_row = await cur.fetchone()
+        await cur.close()
+
+        if srv_row is not None:
+            table_sql = str(srv_row[1] or "")
+            info_cur = await conn.execute("PRAGMA table_info(mcp_servers);")
+            existing_cols = {str(col[1]) for col in await info_cur.fetchall()}
+            await info_cur.close()
+
+            needs_rebuild = (
+                "'http'" not in table_sql
+                or "headers_refs_json" not in existing_cols
+                or "last_error" not in existing_cols
+                or "updated_at" not in existing_cols
+            )
+            if needs_rebuild:
+                saved_tools: list[tuple[Any, ...]] = []
+                t_cur = await conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mcp_tools';"
+                )
+                has_tools = (await t_cur.fetchone()) is not None
+                await t_cur.close()
+                if has_tools:
+                    rows_cur = await conn.execute(
+                        """
+                        SELECT id, server_id, tool_name, description, input_schema_json,
+                               enabled, require_approval, is_mutating, created_at, updated_at
+                        FROM mcp_tools;
+                        """
+                    )
+                    saved_tools = [tuple(r) for r in await rows_cur.fetchall()]
+                    await rows_cur.close()
+                    await conn.execute("DROP TABLE mcp_tools;")
+
+                await conn.execute(
+                    """
+                    CREATE TABLE mcp_servers__stage7b_new (
+                        id                  TEXT PRIMARY KEY,
+                        name                TEXT NOT NULL UNIQUE,
+                        direction           TEXT NOT NULL CHECK (direction IN ('client', 'local_server')),
+                        transport           TEXT NOT NULL CHECK (transport IN ('stdio', 'http', 'streamable_http', 'sse')),
+                        command_or_url      TEXT NOT NULL,
+                        args_json           TEXT NOT NULL DEFAULT '[]',
+                        env_refs_json       TEXT NOT NULL DEFAULT '{}',
+                        headers_refs_json   TEXT NOT NULL DEFAULT '{}',
+                        mutating_tools_json TEXT NOT NULL DEFAULT '[]',
+                        enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                        health_status       TEXT NOT NULL DEFAULT 'DISCONNECTED' CHECK (health_status IN ('CONNECTED', 'DISCONNECTED', 'ERROR')),
+                        last_connected_at   TEXT,
+                        last_error          TEXT,
+                        created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    );
+                    """
+                )
+                headers_expr = "headers_refs_json" if "headers_refs_json" in existing_cols else "'{}'"
+                error_expr = "last_error" if "last_error" in existing_cols else "NULL"
+                updated_expr = "updated_at" if "updated_at" in existing_cols else "created_at"
+                await conn.execute(
+                    f"""
+                    INSERT INTO mcp_servers__stage7b_new (
+                        id, name, direction, transport, command_or_url,
+                        args_json, env_refs_json, headers_refs_json,
+                        mutating_tools_json, enabled, health_status,
+                        last_connected_at, last_error, created_at, updated_at
+                    )
+                    SELECT
+                        id, name, direction, transport, command_or_url,
+                        args_json, env_refs_json, {headers_expr},
+                        mutating_tools_json, enabled, health_status,
+                        last_connected_at, {error_expr}, created_at, {updated_expr}
+                    FROM mcp_servers;
+                    """
+                )
+                await conn.execute("DROP TABLE mcp_servers;")
+                await conn.execute("ALTER TABLE mcp_servers__stage7b_new RENAME TO mcp_servers;")
+
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS mcp_tools (
+                        id                  TEXT PRIMARY KEY,
+                        server_id           TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+                        tool_name           TEXT NOT NULL,
+                        description         TEXT NOT NULL DEFAULT '',
+                        input_schema_json   TEXT NOT NULL DEFAULT '{}',
+                        enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                        require_approval    INTEGER NOT NULL DEFAULT 0 CHECK (require_approval IN (0, 1)),
+                        is_mutating         INTEGER NOT NULL DEFAULT 0 CHECK (is_mutating IN (0, 1)),
+                        created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        UNIQUE (server_id, tool_name)
+                    );
+                    """
+                )
+                if saved_tools:
+                    await conn.executemany(
+                        """
+                        INSERT INTO mcp_tools (
+                            id, server_id, tool_name, description, input_schema_json,
+                            enabled, require_approval, is_mutating, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        """,
+                        saved_tools,
+                    )
+
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS mcp_tools (
+                id                  TEXT PRIMARY KEY,
+                server_id           TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+                tool_name           TEXT NOT NULL,
+                description         TEXT NOT NULL DEFAULT '',
+                input_schema_json   TEXT NOT NULL DEFAULT '{}',
+                enabled             INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                require_approval    INTEGER NOT NULL DEFAULT 0 CHECK (require_approval IN (0, 1)),
+                is_mutating         INTEGER NOT NULL DEFAULT 0 CHECK (is_mutating IN (0, 1)),
+                created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                UNIQUE (server_id, tool_name)
+            );
+            """
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_mcp_tools_server_enabled ON mcp_tools(server_id, enabled);"
+        )
 
     @staticmethod
     async def _migrate_usage_ledger_snapshots(
